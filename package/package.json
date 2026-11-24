@@ -1,0 +1,47 @@
+{
+  "name": "@local/superagent-fleet",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Superagent Fleet for DSH: Fleet chat as the single entry, bots with long-term memory, one-sentence dispatch, and a legacy console in managed retirement",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "host/*.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-workspace",
+        "@deepseek-ai/dsh-client-ui-input-trigger"
+      ]
+    }
+  },
+  "engines": {
+    "dsh": ">=0.2.2-rc.2"
+  },
+  "scripts": {
+    "test": "node -e \"import('node:fs').then(async({globSync})=>{const{spawnSync}=await import('node:child_process');const files=[...globSync('test/unit/*.test.mjs'),...globSync('test/integration/*.test.mjs')].sort();const r=spawnSync(process.execPath,['--test',...files],{stdio:'inherit'});process.exit(r.status??1);})\""
+  },
+  "license": "UNLICENSED"
+}

@@ -1,0 +1,204 @@
+// v0.3 架构重构集成测试：
+// 1. 两阶段知情初始化确认（主工作区 + 全局通用记忆/本地知识库 + 统一沙箱工作区）
+// 2. 接管业务项目前扫描预览与确认（不未经确认修改已有 AGENTS.md）
+// 3. 项目记忆归位工作区（.memory/ 一等公民）与受控 Dreamer（独立 chore(memory) commit）
+// 4. Router 瘦身（systemPrompt 名录注入）与统一可复用沙箱工作区路由
+// 5. AGENTS.md v9 防提示注入护栏
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+
+import { SuperagentFleetService } from '../../host/service.js';
+import { buildRouteTable } from '../../host/routes.js';
+import { registerTools } from '../../host/tools.js';
+
+const execFileAsync = promisify(execFile);
+
+function makeFakeWorkspaceRegistry(initial = []) {
+  const list = [...initial];
+  return {
+    list: () => list,
+    get: (id) => list.find((w) => w.id === id) ?? null,
+    create: async (p, title) => {
+      const hit = list.find((w) => path.resolve(w.path) === path.resolve(p));
+      if (hit) return hit;
+      const ws = { id: `ws-${list.length + 1}`, path: p, title: title || path.basename(p), sessionIds: [] };
+      list.push(ws);
+      return ws;
+    },
+  };
+}
+
+function makeFakeSessions(controlRoot, workspaceRegistry) {
+  const sessions = new Map();
+  let seq = 1;
+  return {
+    list: async () => [...sessions.values()],
+    get: async (id) => sessions.get(id) ?? null,
+    create: async ({ workspaceId, cwd }) => {
+      const id = `sess-${seq++}`;
+      const ws = workspaceId ? workspaceRegistry.get(workspaceId) : null;
+      const session = { sessionId: id, workspaceId: workspaceId ?? null, cwd: cwd ?? ws?.path ?? controlRoot, title: 'session' };
+      sessions.set(id, session);
+      return session;
+    },
+    rename: async ({ sessionId, title }) => {
+      const s = sessions.get(sessionId);
+      if (s) s.title = title;
+      return { ok: true };
+    },
+    prompt: async () => ({ accepted: true, status: 'queued' }),
+    events: async () => [],
+    runtimeOf: async () => ({ runtime: 'idle', queueLength: 0 }),
+    stopAgent: async () => ({ ok: true, state: 'stopped' }),
+  };
+}
+
+async function setup(t) {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'fleet-v03-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const controlRoot = path.join(tmp, 'control');
+  const wsA = path.join(tmp, 'project-a');
+  const wsB = path.join(tmp, 'project-b');
+  await mkdir(wsA, { recursive: true });
+  await mkdir(wsB, { recursive: true });
+  // wsB 预先有用户手写的 AGENTS.md
+  await writeFile(path.join(wsB, 'AGENTS.md'), '# Project B Rules\n\nDo not touch.\n', 'utf8');
+
+  const workspaceRegistry = makeFakeWorkspaceRegistry([
+    { id: 'proj-a', path: wsA, title: 'Project A', sessionIds: [] },
+    { id: 'proj-b', path: wsB, title: 'Project B', sessionIds: [] },
+  ]);
+  const service = new SuperagentFleetService({
+    controlRoot,
+    workspaceRegistry,
+    sessions: makeFakeSessions(controlRoot, workspaceRegistry),
+  });
+  return { tmp, controlRoot, wsA, wsB, workspaceRegistry, service };
+}
+
+test('两阶段知情初始化（阶段 A）：preview 无副作用；confirmBootstrap 必须 userConfirmed:true 并建全局记忆与沙箱', async (t) => {
+  const { tmp, controlRoot, service } = await setup(t);
+  const customGlobal = path.join(tmp, 'my-knowledge-base');
+  const customSandbox = path.join(tmp, 'my-sandbox');
+
+  const preview = await service.bootstrapPreview();
+  assert.equal(preview.initializedConfirmed, false);
+  assert.equal(preview.current.controlRoot, controlRoot);
+
+  await assert.rejects(
+    () => service.confirmBootstrap({ globalMemoryRoot: customGlobal, sandboxWorkspacePath: customSandbox, userConfirmed: false }),
+    (err) => err.code === 'CONFIRMATION_REQUIRED',
+  );
+
+  const confirmed = await service.confirmBootstrap({
+    globalMemoryRoot: customGlobal,
+    sandboxWorkspacePath: customSandbox,
+    userConfirmed: true,
+  });
+  assert.equal(confirmed.initializedConfirmed, true);
+  assert.equal(confirmed.globalMemoryRoot, customGlobal);
+  assert.equal(confirmed.sandboxWorkspacePath, customSandbox);
+
+  const globalNow = await readFile(path.join(customGlobal, '.memory', 'NOW.md'), 'utf8');
+  assert.match(globalNow, /Global Memory/);
+
+  const home = await service.panelHome();
+  assert.equal(home.initializedConfirmed, true);
+  assert.equal(home.globalMemoryRoot, customGlobal);
+  assert.equal(home.sandboxWorkspacePath, customSandbox);
+});
+
+test('两阶段知情初始化（阶段 B）：接管前扫描预览；已有 AGENTS.md 未确认时不修改，确认后备份并合并记忆地图', async (t) => {
+  const { wsB, service } = await setup(t);
+  await service.bootstrap();
+
+  const preview = await service.previewAdoptWorkspace({ workspaceId: 'proj-b' });
+  assert.equal(preview.scan.hasAgentsMd, true);
+  assert.equal(preview.requiresUserConfirm, true);
+  assert.equal(preview.plannedActions.find((a) => a.file === 'AGENTS.md')?.action, 'merge');
+
+  // 未传 userConfirmed：绝不修改已有 AGENTS.md
+  const res1 = await service.adoptWorkspace({ workspaceId: 'proj-b', userConfirmed: false });
+  assert.equal(res1.pendingAgentsMergeConfirm, true);
+  const before = await readFile(path.join(wsB, 'AGENTS.md'), 'utf8');
+  assert.equal(before, '# Project B Rules\n\nDo not touch.\n');
+
+  // 传 userConfirmed: true：备份原文件并在末尾追加记忆地图
+  const res2 = await service.adoptWorkspace({ workspaceId: 'proj-b', userConfirmed: true });
+  assert.equal(res2.pendingAgentsMergeConfirm, false);
+  const after = await readFile(path.join(wsB, 'AGENTS.md'), 'utf8');
+  assert.match(after, /# Project B Rules/);
+  assert.match(after, /## 记忆地图（\.memory\/）/);
+  const nowDoc = await readFile(path.join(wsB, '.memory', 'NOW.md'), 'utf8');
+  assert.match(nowDoc, /Project B/);
+});
+
+test('Dreamer：区分 Upsert 与 timeline Append-only，并仅暂存/提交 chore(memory) commit（不碰脏业务代码）', async (t) => {
+  const { wsA, service } = await setup(t);
+  await service.bootstrap();
+  await service.adoptWorkspace({ workspaceId: 'proj-a', userConfirmed: true });
+
+  // 初始化 Git 仓库并制造一个未暂存的业务脏文件
+  await execFileAsync('git', ['init'], { cwd: wsA });
+  await execFileAsync('git', ['config', 'user.email', 'test@example.com'], { cwd: wsA });
+  await execFileAsync('git', ['config', 'user.name', 'Test'], { cwd: wsA });
+  await writeFile(path.join(wsA, 'app.js'), 'console.log(1);\n', 'utf8');
+  await execFileAsync('git', ['add', 'app.js'], { cwd: wsA });
+  await execFileAsync('git', ['commit', '-m', 'init'], { cwd: wsA });
+  await writeFile(path.join(wsA, 'app.js'), 'console.log(2);\n', 'utf8');
+
+  const res = await service.dreamWorkspace({
+    workspaceId: 'proj-a',
+    summary: 'update baseline and milestone',
+    upserts: { 'NOW.md': '# NOW\n\n> 更新日期：2026-11-23\n\n- 已上线 v0.3\n' },
+    timelineNote: '完成 v0.3 记忆迁回工作区验证',
+    commitMemory: true,
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.committed, true);
+  assert.equal(res.message, 'chore(memory): update baseline and milestone');
+
+  const log = await execFileAsync('git', ['log', '-1', '--stat'], { cwd: wsA });
+  assert.match(log.stdout, /chore\(memory\): update baseline and milestone/);
+  assert.doesNotMatch(log.stdout, /app\.js/, '业务脏文件绝不被混入 memory commit');
+});
+
+test('Router 瘦身与统一可复用沙箱工作区路由 + HTTP 路由集成', async (t) => {
+  const { controlRoot, wsA, service } = await setup(t);
+  await service.confirmBootstrap({ userConfirmed: true });
+  await service.adoptWorkspace({ workspaceId: 'proj-a', userConfirmed: true });
+
+  // 名录节仅对主工作区普通会话注入
+  const mainCtx = { agent: { session: { id: 'main-1', header: { cwd: controlRoot } } } };
+  const otherCtx = { agent: { session: { id: 'other-1', header: { cwd: wsA } } } };
+  const dirText = service.readRouterDirectorySection(mainCtx);
+  assert.match(dirText, /Fleet 路由名录/);
+  assert.match(dirText, /Project A/);
+  assert.match(dirText, /统一沙箱工作区/);
+  assert.equal(service.readRouterDirectorySection(otherCtx), '');
+
+  // 无归属重任务落入统一沙箱工作区
+  const d1 = await service.dispatchFromRouter({ text: '做个临时性能基准测试', useSandbox: true });
+  assert.equal(d1.ok, true);
+  assert.equal(d1.workspaceName, 'fleet-sandbox');
+
+  // HTTP 路由 smoke：bootstrap/preview & adopt-preview
+  const routes = buildRouteTable(service);
+  const bpRoute = routes.find((r) => r.path === '/api/superagent-fleet/bootstrap/preview');
+  const apRoute = routes.find((r) => r.path === '/api/superagent-fleet/workspaces/adopt-preview');
+  assert.ok(bpRoute && apRoute);
+  const bpRes = await (await bpRoute.run({})).json();
+  assert.equal(bpRes.ok, true);
+  assert.equal(bpRes.data.initializedConfirmed, true);
+
+  // 工具 smoke：registerTools 不抛且包含 fleet_dispatch.use_sandbox
+  const tools = registerTools({ tools: { register: () => () => {} }, effect: (fn) => fn() }, service);
+  const dispatchTool = tools.find((x) => x.name === 'fleet_dispatch');
+  assert.ok(dispatchTool.parameters.properties.use_sandbox);
+});

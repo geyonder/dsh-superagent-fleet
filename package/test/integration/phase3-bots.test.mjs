@@ -1,0 +1,302 @@
+// 第三阶段 M3 集成测试：一句话建 Bot、Bot 直接对话、多 Bot 负责人、记忆边界。
+// 契约来源：docs/archive/phase3/第三阶段技术方案.md 第 7-11 节。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, rm, readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import { SuperagentFleetService } from '../../host/service.js';
+import { buildToolDefinitions } from '../../host/tools.js';
+import { buildRouteTable } from '../../host/routes.js';
+import { detectSecret } from '../../host/home.js';
+
+const FIXED = new Date('2026-11-19T10:00:00Z');
+
+async function expectCode(fn, code) {
+  await assert.rejects(fn, (error) => {
+    assert.equal(error.code, code, `expected ${code}, got ${error.code}: ${error.message}`);
+    return true;
+  });
+}
+
+function fakeRegistry(entries) {
+  return {
+    async create(p, title) {
+      const found = entries.find((e) => e.path === p);
+      if (found) return found;
+      const ws = { id: 'ws-generated', path: p, title: title ?? '', sessionIds: [] };
+      entries.push(ws);
+      return ws;
+    },
+    get(id) { return entries.find((e) => e.id === id); },
+    list() { return entries.slice(); },
+    async resolveByPath(p) { return entries.find((e) => e.path === p) ?? undefined; },
+  };
+}
+
+function fakeSessions({ pathFor = () => '/tmp/x' } = {}) {
+  const store = new Map();
+  let seq = 0;
+  const calls = { created: [], renamed: [], prompts: [] };
+  return {
+    calls, store,
+    async list() { return [...store.values()].map((s) => ({ sessionId: s.sessionId, cwd: s.cwd, running: s.running, agentAvailable: true })); },
+    async get(sessionId) { const s = store.get(sessionId); return s ? { sessionId: s.sessionId, cwd: s.cwd, running: s.running, agentAvailable: true } : null; },
+    async runtimeOf(sessionId) {
+      const s = store.get(sessionId);
+      if (!s) return { sessionId, exists: false, running: false, active: false, pendingInput: [], runtime: 'stale' };
+      return { sessionId, exists: true, running: s.running, active: true, pendingInput: [], runtime: s.running ? 'running' : 'idle' };
+    },
+    async create(request) {
+      const sessionId = request.sessionId ?? `session-${String(++seq).padStart(3, '0')}`;
+      store.set(sessionId, { sessionId, cwd: request.cwd ?? pathFor(String(request.workspaceId ?? '')), running: false, events: [], title: null });
+      calls.created.push(request);
+      return { sessionId, agentPreset: request.agentPreset ?? null };
+    },
+    async rename({ sessionId, title }) { store.get(sessionId).title = title; calls.renamed.push({ sessionId, title }); return { title, seq: 1 }; },
+    async prompt({ sessionId, requestId, mode, text }) {
+      const s = store.get(sessionId);
+      s.events.push({ event: { seq: s.events.length + 1, type: 'user/message', data: { source: { rpcId: requestId }, content: [{ type: 'text', text }] } } });
+      s.running = true;
+      calls.prompts.push({ sessionId, requestId, mode, text });
+      return { accepted: true };
+    },
+    async events({ sessionId }) { return { records: store.get(sessionId)?.events ?? [], hasMore: false }; },
+    async isIdle(sessionId) { return !store.get(sessionId)?.running; },
+    async isBlankSession(sessionId) {
+      const records = store.get(sessionId)?.events ?? [];
+      return !records.some((r) => r.event?.type === 'turn/start');
+    },
+  };
+}
+
+async function setup(t) {
+  const scratch = await mkdtemp(path.join(os.tmpdir(), 'fleet-m3-'));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const wsA = path.join(scratch, 'proj-a');
+  await mkdir(wsA, { recursive: true });
+  const registry = fakeRegistry([{ id: 'proj-a', path: wsA, title: 'proj-a', sessionIds: [] }]);
+  const sessions = fakeSessions({ pathFor: () => wsA });
+  const service = new SuperagentFleetService({
+    controlRoot: path.join(scratch, 'fleet-home'),
+    workspaceRegistry: registry,
+    sessions,
+    now: () => FIXED,
+  });
+  await service.bootstrap();
+  await service.updateSettings({ defaultDocsBase: 'workspace' }); // 本文件焦点非 docsBase 落位：显式选回业务仓库（2026-11-22 UX 模块四起默认 auto）
+  await service.adoptWorkspace({ workspaceId: 'proj-a' });
+  return { service, sessions, wsA, scratch };
+}
+
+// ---------- P3-6：一句话建 Bot ----------
+
+test('一句话建 Bot：提案 → 面板确认 → 落盘 + 初始规则入库；拒绝不入库', async (t) => {
+  const { service, sessions } = await setup(t);
+  const router = await sessions.create({ cwd: service.controlRoot });
+  const tools = buildToolDefinitions(service);
+  const byName = Object.fromEntries(tools.map((d) => [d.name, d]));
+
+  // 仅主对话
+  const denied = await byName.fleet_bot_create.execute(
+    { name: '部署助手', description: 'd' },
+    { agent: { id: 'session-other' } },
+  );
+  assert.equal(denied.code, 'ROUTER_ONLY');
+
+  const proposed = await byName.fleet_bot_create.execute(
+    {
+      name: '部署助手',
+      description: '负责 NAS 部署与回滚',
+      instructions: '# 部署助手\n先看发布清单，再动 NAS。',
+      initialRules: ['发布前必须二次比对版本号', '回滚前先备份'],
+      capabilities: ['部署', '回滚'],
+    },
+    { agent: { id: router.sessionId } },
+  );
+  assert.equal(proposed.needsConfirmation, true);
+  assert.ok(proposed.proposalId);
+
+  // 未确认前 Bot 不存在
+  const botsBefore = await service.listFleetBots();
+  assert.ok(!botsBefore.bots.some((b) => b.name === '部署助手'));
+
+  // 确认 → 落盘 + 规则入库（来源 user，ref=提案 id）
+  const confirmed = await service.confirmBotCreation({ proposalId: proposed.proposalId, userConfirmed: true });
+  assert.equal(confirmed.ok, true);
+  assert.equal(confirmed.bot.name, '部署助手');
+  assert.deepEqual(confirmed.bot.capabilities, ['部署', '回滚']);
+  const memory = await service.getFleetBotMemory({ botId: confirmed.bot.id });
+  const rules = memory.memory.entries.filter((e) => e.kind === 'rule');
+  assert.equal(rules.length, 2);
+  assert.equal(rules[0].source.type, 'user');
+  assert.equal(rules[0].source.ref, proposed.proposalId);
+  // AGENTS.md 投影存在（Bot 会话上下文注入用，D-037）
+  assert.ok(existsSync(path.join(service.home.botDir(confirmed.bot.id), 'AGENTS.md')));
+
+  // 拒绝路径
+  const proposed2 = await service.proposeBotCreation({ name: '访客 Bot' });
+  await service.rejectBotCreation({ proposalId: proposed2.proposalId });
+  await expectCode(
+    () => service.confirmBotCreation({ proposalId: proposed2.proposalId, userConfirmed: true }),
+    'PROPOSAL_NOT_PENDING',
+  );
+  // 重复确认同一提案 → NOT_PENDING
+  await expectCode(
+    () => service.confirmBotCreation({ proposalId: proposed.proposalId, userConfirmed: true }),
+    'PROPOSAL_NOT_PENDING',
+  );
+  // 提案列表只剩 pending
+  const proposals = await service.listBotCreationProposals();
+  assert.equal(proposals.proposals.length, 0);
+});
+
+test('一句话建 Bot：密钥进 initialRules 被拒（P3-10）', async (t) => {
+  const { service } = await setup(t);
+  await expectCode(
+    () => service.proposeBotCreation({ name: '坏 Bot', initialRules: ['API key is sk-abcdefghij1234567890'] }),
+    'SECRET_DETECTED',
+  );
+});
+
+// ---------- P3-7：Bot 直接对话 ----------
+
+test('Bot 直接对话：cwd=bot 目录创建固定会话并改名；重复 ensure 复用；项目 Bot 走工作区会话（2026-11-22 UX 模块二）', async (t) => {
+  const { service, sessions } = await setup(t);
+  const bot = (await service.createFleetBot({
+    name: '部署助手', kind: 'expert', description: '负责 NAS 部署', instructions: '# 部署助手\n守护 DSM。',
+  })).bot;
+
+  const unsupported = await service.getBotChatStatus({ botId: 'temp' })
+    .catch(() => null);
+  // proj-a 的项目 Bot：不再拒绝——定位/创建所属工作区的普通会话（2026-11-22 UX 模块二）。
+  const projBot = (await service.listDiscoveredWorkspaces()).find((w) => w.id === 'proj-a').projectBotId;
+  const projChat = await service.ensureBotChatSession({ botId: projBot });
+  assert.equal(projChat.ok, true);
+  assert.equal(projChat.created, true);
+  const projRequest = sessions.calls.created.at(-1);
+  assert.equal(projRequest.workspaceId, 'proj-a', '项目 Bot 会话建在所属工作区');
+  assert.equal(projRequest.cwd, undefined, 'workspaceId 与 cwd 互斥');
+
+  const first = await service.ensureBotChatSession({ botId: bot.id });
+  assert.equal(first.created, true);
+  assert.equal(first.title, 'Bot · 部署助手');
+  const createdRequest = sessions.calls.created.at(-1);
+  assert.equal(createdRequest.cwd, service.home.botDirPath(bot.id), '会话必须落在 Bot 目录');
+  assert.equal(createdRequest.workspaceId, undefined, 'cwd 与 workspaceId 互斥（D-037 核验 2）');
+  // AGENTS.md 投影在 cwd（dsh-agent-instructions 会读入）
+  const agentsDoc = await readFile(path.join(service.home.botDirPath(bot.id), 'AGENTS.md'), 'utf8');
+  assert.match(agentsDoc, /# Bot：部署助手/);
+  assert.match(agentsDoc, /守护 DSM/);
+
+  const second = await service.ensureBotChatSession({ botId: bot.id });
+  assert.equal(second.created, false);
+  assert.equal(second.sessionId, first.sessionId);
+
+  // 会话被删 → 重建
+  sessions.store.delete(first.sessionId);
+  const third = await service.ensureBotChatSession({ botId: bot.id });
+  assert.equal(third.created, true);
+  assert.notEqual(third.sessionId, first.sessionId);
+  assert.ok(unsupported === null || unsupported !== undefined);
+});
+
+// ---------- P3-9：多 Bot 协作 ----------
+
+test('多 Bot 派发：默认项目 Bot 负责；多专家无项目 Bot → NEED_OWNER；ownerBotId 校验', async (t) => {
+  const { service, sessions } = await setup(t);
+  const projBot = (await service.listDiscoveredWorkspaces()).find((w) => w.id === 'proj-a').projectBotId;
+  const expertA = (await service.createFleetBot({ name: '专家甲', kind: 'expert' })).bot;
+  const expertB = (await service.createFleetBot({ name: '专家乙', kind: 'expert' })).bot;
+
+  // 多 Bot 且含项目 Bot → 默认项目 Bot 负责
+  const r1 = await service.dispatchFromRouter({
+    text: '协作任务', botIds: [projBot, expertA.id],
+  });
+  const d1 = await service.getTaskDetail(r1.taskId);
+  assert.equal(d1.ownerBotId, projBot);
+  assert.equal(d1.fleetBots.length, 2);
+
+  // D-002：同工作区同时只能有一个 active 任务。清掉第一个再继续。
+  sessions.store.get(r1.sessionId).running = false;
+  await service.cancelTask({ taskId: r1.taskId, userConfirmed: true, reason: '测试腾位' });
+  await service.archiveTask({ taskId: r1.taskId, userConfirmed: true });
+
+  // 多专家 Bot（无项目 Bot）→ NEED_OWNER
+  await expectCode(
+    () => service.dispatchFromRouter({ text: '协作任务', botIds: [expertA.id, expertB.id] }),
+    'NEED_OWNER',
+  );
+  // 显式指定负责人 → 通过
+  const r2 = await service.dispatchFromRouter({
+    text: '协作任务二', botIds: [expertA.id, expertB.id], ownerBotId: expertB.id,
+  });
+  const d2 = await service.getTaskDetail(r2.taskId);
+  assert.equal(d2.ownerBotId, expertB.id);
+  // ownerBotId 不在 botIds → 拒绝
+  await expectCode(
+    () => service.dispatchFromRouter({ text: 'x', botIds: [expertA.id, expertB.id], ownerBotId: 'ghost' }),
+    'INVALID_INPUT',
+  );
+});
+
+// ---------- P3-10：记忆边界 ----------
+
+test('记忆边界：密钥写入拒绝（多模式）', () => {
+  assert.equal(detectSecret('正常的部署记录'), null);
+  assert.ok(detectSecret('key 是 sk-abcdefghij1234567890abc'));
+  assert.ok(detectSecret('-----BEGIN RSA PRIVATE KEY-----'));
+  assert.ok(detectSecret('访问 https://user:pass@example.com/api'));
+  assert.ok(detectSecret('Authorization: Bearer abc.def'));
+  assert.ok(detectSecret('AKIAIOSFODNN7EXAMPLE'));
+});
+
+test('记忆边界：容量上限（条目数 / 字节）', async (t) => {
+  const { service } = await setup(t);
+  const bot = (await service.createFleetBot({ name: '容量 Bot', kind: 'expert' })).bot;
+  // 造一个大文件顶到字节上限（直接写 memory.json 模拟已有内容）
+  const { writeFile } = await import('node:fs/promises');
+  const big = { version: 2, entries: Array.from({ length: 499 }, (_, i) => ({
+    id: `m-bulk-${i}`, kind: 'experience', mode: 'evidence',
+    content: 'x'.repeat(1000), source: { type: 'legacy', ref: null },
+    importance: 0.4, lastUsedAt: '2026-11-19T00:00:00.000Z', useCount: 0,
+    createdAt: '2026-11-19T00:00:00.000Z', revokedAt: null, dormantAt: null,
+    supersededBy: null, conflictsWith: [],
+  })) };
+  await writeFile(path.join(service.home.botDir(bot.id), 'memory.json'), JSON.stringify(big), 'utf8');
+  await expectCode(
+    () => service.addFleetMemory({ botId: bot.id, kind: 'experience', content: 'y'.repeat(2000) }),
+    'MEMORY_FULL',
+  );
+});
+
+// ---------- 路由 ----------
+
+test('新路由：create-proposals / create confirm-reject / chat ensure', async (t) => {
+  const { service } = await setup(t);
+  const bot = (await service.createFleetBot({ name: '路由 Bot', kind: 'expert' })).bot;
+  const table = buildRouteTable(service);
+  const call = async (method, p, body) => {
+    const pathname = p.split('?')[0];
+    const route = table.find((r) => r.method === method && r.path === `/api/superagent-fleet/${pathname}`);
+    assert.ok(route, `route ${method} ${p} must exist`);
+    const response = await route.run(body ?? {}, {}, { url: `http://localhost/api/superagent-fleet/${p}` });
+    return { status: response.status, json: await response.json() };
+  };
+  await service.proposeBotCreation({ name: '提案 Bot', description: 'd' });
+  const list = await call('GET', 'fleet-bot/create-proposals');
+  assert.equal(list.json.data.proposals.length, 1);
+  const noConfirm = await call('POST', 'fleet-bot/create/confirm', { proposalId: list.json.data.proposals[0].proposalId });
+  assert.equal(noConfirm.status, 400, '缺 userConfirmed 必须拒绝');
+  const confirmed = await call('POST', 'fleet-bot/create/confirm', { proposalId: list.json.data.proposals[0].proposalId, userConfirmed: true });
+  assert.equal(confirmed.json.ok, true);
+  assert.ok(confirmed.json.data.bot.id);
+  const chat = await call('GET', `fleet-bot/chat?botId=${bot.id}`);
+  assert.equal(chat.json.data.supported, true);
+  assert.equal(chat.json.data.exists, false);
+  const ensured = await call('POST', 'fleet-bot/chat/ensure', { botId: bot.id });
+  assert.equal(ensured.json.data.created, true);
+  assert.match(ensured.json.data.title, /Bot · 路由 Bot/);
+});

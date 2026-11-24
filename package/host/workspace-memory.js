@@ -1,0 +1,461 @@
+// 工作区本地记忆引擎（.memory/ 一等公民 + Dreamer）。
+// 契约来源：.memory/decisions.md（2026-11-23 方向校准）与 AGENTS.md 记忆读写协议。
+// 原则：
+// - 工作区本地 AGENTS.md（L0）+ .memory/（L1）为项目记忆唯一真相，废除中心化 memory.json 事实源。
+// - 现状类（NOW.md / architecture.md / pitfalls.md）原地覆盖；timeline.md 只追加不删旧。
+// - 私人笔记可落 .memory/local/（不强求入 Git）。
+// - Dreamer 整理仅操作 AGENTS.md 与 .memory/，可选单独提交 chore(memory) commit。
+
+import { mkdir, readFile, rename, writeFile, stat, open } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import path from 'node:path';
+import { detectSecret } from './home.js';
+
+export const MEMORY_FILES = Object.freeze([
+  'NOW.md',
+  'architecture.md',
+  'decisions.md',
+  'pitfalls.md',
+  'timeline.md',
+]);
+
+export const MEMORY_LINE_BUDGETS = Object.freeze({
+  'AGENTS.md': 120,
+  'NOW.md': 60,
+  'architecture.md': 200,
+  'decisions.md': 200,
+  'pitfalls.md': 200,
+  'timeline.md': 300,
+});
+
+async function writeTextAtomic(file, content) {
+  await mkdir(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp.${process.pid}.${Math.random().toString(16).slice(2, 8)}`;
+  const handle = await open(tmp, 'w', 0o600);
+  try {
+    await handle.writeFile(content, 'utf8');
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+  await rename(tmp, file);
+}
+
+async function readTextOrNull(file) {
+  try {
+    return await readFile(file, 'utf8');
+  } catch (error) {
+    if (error && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) return null;
+    throw error;
+  }
+}
+
+function countLines(text) {
+  if (!text) return 0;
+  return text.split(/\r?\n/).length;
+}
+
+function formatDate(now = new Date()) {
+  const d = now instanceof Date ? now : new Date(now);
+  return d.toISOString().slice(0, 10);
+}
+
+function defaultGitRunner(cwd, args) {
+  return new Promise((resolve) => {
+    execFile('git', args, {
+      cwd,
+      timeout: 10_000,
+      maxBuffer: 512 * 1024,
+      env: { ...process.env, LC_ALL: 'C' },
+    }, (error, stdout, stderr) => {
+      if (error) {
+        resolve({ code: typeof error.code === 'number' ? error.code : 1, stdout: String(stdout ?? ''), stderr: String(stderr ?? error.message ?? '') });
+        return;
+      }
+      resolve({ code: 0, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') });
+    });
+  });
+}
+
+// 扫描目标工作区现有 AGENTS.md / .memory/ / .gitignore 状态（接管预览用，只读无副作用）。
+export async function scanWorkspaceMemory(workspacePath) {
+  const root = path.resolve(workspacePath);
+  const agentsPath = path.join(root, 'AGENTS.md');
+  const memoryDir = path.join(root, '.memory');
+  const gitignorePath = path.join(root, '.gitignore');
+
+  const agentsText = await readTextOrNull(agentsPath);
+  const hasAgentsMd = agentsText !== null;
+  const hasMemoryMapInAgents = hasAgentsMd && /\.memory\//.test(agentsText);
+  const hasMemoryDir = existsSync(memoryDir);
+
+  const memoryFiles = [];
+  for (const name of MEMORY_FILES) {
+    const filePath = path.join(memoryDir, name);
+    const text = await readTextOrNull(filePath);
+    memoryFiles.push({
+      name,
+      exists: text !== null,
+      lines: countLines(text),
+      bytes: text ? Buffer.byteLength(text, 'utf8') : 0,
+    });
+  }
+
+  const localDirExists = existsSync(path.join(memoryDir, 'local'));
+  const gitignoreText = await readTextOrNull(gitignorePath);
+  const hasGitDir = existsSync(path.join(root, '.git'));
+  const gitignoreHasLocal = gitignoreText !== null && /\.memory\/local/.test(gitignoreText);
+
+  return {
+    workspacePath: root,
+    hasAgentsMd,
+    agentsMdLines: countLines(agentsText),
+    hasMemoryMapInAgents,
+    hasMemoryDir,
+    localDirExists,
+    hasGitDir,
+    hasGitignore: gitignoreText !== null,
+    gitignoreHasLocal,
+    memoryFiles,
+  };
+}
+
+export function buildWorkspaceAgentsTemplate({ title, dateStr } = {}) {
+  const projectTitle = title || 'Project';
+  const today = dateStr || formatDate();
+  return `# ${projectTitle}
+
+> 初始化日期：${today} ｜ 由 Superagent Fleet 接管配置，可自由编辑。
+
+## 记忆地图（.memory/）
+
+按需逐级读取，不要一次全读：
+
+| 场景 | 读取文件 | 更新规则 |
+| --- | --- | --- |
+| 当前状态与下一步 | \`.memory/NOW.md\` | 原地覆盖（≤60 行） |
+| 模块骨架与接口契约 | \`.memory/architecture.md\` | 原地覆盖（≤200 行） |
+| 核心决策与取舍 | \`.memory/decisions.md\` | 保留现行口径与演进因果 |
+| 踩坑与环境边界 | \`.memory/pitfalls.md\` | 原地覆盖（≤200 行） |
+| 里程碑演进线 | \`.memory/timeline.md\` | 只追加，不删除历史 |
+
+## 安全规则
+
+- 严禁把任何真实密钥、密码、令牌写入 \`AGENTS.md\` 或 \`.memory/\`。
+`;
+}
+
+export function buildWorkspaceMemorySkeleton(fileName, { title, dateStr } = {}) {
+  const projectTitle = title || 'Project';
+  const today = dateStr || formatDate();
+  switch (fileName) {
+    case 'NOW.md':
+      return `# NOW（${projectTitle} 当前工作面）\n\n> 更新日期：${today}\n\n## 当前基线\n\n- （待补充）\n\n## 下一步\n\n- （待补充）\n`;
+    case 'architecture.md':
+      return `# Architecture（${projectTitle} 架构骨架）\n\n> 更新日期：${today}\n\n## 模块与契约\n\n- （待补充）\n`;
+    case 'decisions.md':
+      return `# Decisions（${projectTitle} 核心决策）\n\n> 更新日期：${today}\n\n## 现行决策\n\n- （待补充）\n`;
+    case 'pitfalls.md':
+      return `# Pitfalls（${projectTitle} 踩坑记录）\n\n> 更新日期：${today}\n\n## 已知边界\n\n- （待补充）\n`;
+    case 'timeline.md':
+      return `# Timeline（${projectTitle} 演进时间线，只追加）\n\n## ${today}\n\n- 初始化工作区 \`.memory/\` 记忆体系。\n`;
+    default:
+      return `# ${fileName}\n\n> 更新日期：${today}\n`;
+  }
+}
+
+// 接管落盘：安全初始化或合并工作区 AGENTS.md 与 .memory/（不覆盖已有内容）。
+export async function ensureWorkspaceMemoryScaffold(workspacePath, {
+  title = 'Project',
+  createAgentsIfMissing = true,
+  mergeAgentsMemoryMap = true,
+  createMemoryFiles = true,
+  ensureLocalDir = false,
+  now = new Date(),
+} = {}) {
+  const root = path.resolve(workspacePath);
+  const dateStr = formatDate(now);
+  const scan = await scanWorkspaceMemory(root);
+  const actions = [];
+
+  const agentsPath = path.join(root, 'AGENTS.md');
+  if (!scan.hasAgentsMd && createAgentsIfMissing) {
+    await writeTextAtomic(agentsPath, buildWorkspaceAgentsTemplate({ title, dateStr }));
+    actions.push({ file: 'AGENTS.md', action: 'created' });
+  } else if (scan.hasAgentsMd && mergeAgentsMemoryMap && !scan.hasMemoryMapInAgents) {
+    const existing = await readFile(agentsPath, 'utf8');
+    const backupPath = `${agentsPath}.bak-fleet-${dateStr}`;
+    if (!existsSync(backupPath)) {
+      await writeFile(backupPath, existing, 'utf8');
+    }
+    const appendix = `\n\n## 记忆地图（.memory/）\n\n- \`.memory/NOW.md\`：当前状态与下一步（原地覆盖）\n- \`.memory/architecture.md\`：模块骨架与接口（原地覆盖）\n- \`.memory/decisions.md\`：核心决策与取舍\n- \`.memory/pitfalls.md\`：环境与踩坑记录（原地覆盖）\n- \`.memory/timeline.md\`：里程碑演进线（只追加）\n`;
+    await writeTextAtomic(agentsPath, existing.replace(/\s*$/, '') + appendix);
+    actions.push({ file: 'AGENTS.md', action: 'merged', backupPath });
+  } else {
+    actions.push({ file: 'AGENTS.md', action: 'kept' });
+  }
+
+  if (createMemoryFiles) {
+    const memoryDir = path.join(root, '.memory');
+    await mkdir(memoryDir, { recursive: true });
+    for (const file of scan.memoryFiles) {
+      if (file.exists) {
+        actions.push({ file: `.memory/${file.name}`, action: 'kept' });
+        continue;
+      }
+      const target = path.join(memoryDir, file.name);
+      await writeTextAtomic(target, buildWorkspaceMemorySkeleton(file.name, { title, dateStr }));
+      actions.push({ file: `.memory/${file.name}`, action: 'created' });
+    }
+  }
+
+  if (ensureLocalDir) {
+    await mkdir(path.join(root, '.memory', 'local'), { recursive: true });
+    actions.push({ file: '.memory/local/', action: 'ensured' });
+  }
+
+  return { ok: true, workspacePath: root, actions };
+}
+
+// 读取工作区本地记忆（AGENTS.md + .memory/*.md），返回结构化文档列表与条目视图。
+export async function readWorkspaceMemory(workspacePath, { kind = null, query = null, includeLocal = true } = {}) {
+  const root = path.resolve(workspacePath);
+  const files = [];
+  const entries = [];
+
+  const candidates = [
+    { name: 'AGENTS.md', filePath: path.join(root, 'AGENTS.md'), defaultKind: 'rule', scope: 'shared' },
+    { name: '.memory/NOW.md', filePath: path.join(root, '.memory', 'NOW.md'), defaultKind: 'profile', scope: 'shared' },
+    { name: '.memory/architecture.md', filePath: path.join(root, '.memory', 'architecture.md'), defaultKind: 'profile', scope: 'shared' },
+    { name: '.memory/decisions.md', filePath: path.join(root, '.memory', 'decisions.md'), defaultKind: 'rule', scope: 'shared' },
+    { name: '.memory/pitfalls.md', filePath: path.join(root, '.memory', 'pitfalls.md'), defaultKind: 'rule', scope: 'shared' },
+    { name: '.memory/timeline.md', filePath: path.join(root, '.memory', 'timeline.md'), defaultKind: 'experience', scope: 'shared' },
+  ];
+  if (includeLocal) {
+    candidates.push({
+      name: '.memory/local/notes.md',
+      filePath: path.join(root, '.memory', 'local', 'notes.md'),
+      defaultKind: 'belief',
+      scope: 'private',
+    });
+  }
+
+  const q = typeof query === 'string' && query.trim() ? query.trim().toLowerCase() : null;
+
+  for (const item of candidates) {
+    const content = await readTextOrNull(item.filePath);
+    if (content === null) continue;
+    files.push({
+      name: item.name,
+      path: item.filePath,
+      lines: countLines(content),
+      content,
+    });
+    const lines = content.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i += 1) {
+      const raw = lines[i].trim();
+      if (!raw.startsWith('- ') && !raw.startsWith('* ')) continue;
+      const text = raw.slice(2).trim();
+      if (!text || text === '（待补充）') continue;
+      if (kind && item.defaultKind !== kind) continue;
+      if (q && !text.toLowerCase().includes(q) && !item.name.toLowerCase().includes(q)) continue;
+      entries.push({
+        id: `${item.name}:${i + 1}`,
+        file: item.name,
+        line: i + 1,
+        kind: item.defaultKind,
+        scope: item.scope,
+        content: text,
+      });
+    }
+  }
+
+  return { workspacePath: root, files, entries };
+}
+
+// 写入一条工作区记忆（按 kind 与 scope 落入对应 .memory/ 文件）。
+export async function writeWorkspaceMemoryEntry(workspacePath, {
+  kind = 'experience',
+  content,
+  scope = 'shared',
+  source = 'agent',
+  now = new Date(),
+} = {}) {
+  const text = String(content ?? '').trim();
+  if (!text) throw new Error('memory content is required');
+  const secretLabel = detectSecret(text);
+  if (secretLabel) {
+    const err = new Error(`refusing to store suspected secret (${secretLabel})`);
+    err.code = 'SECRET_DETECTED';
+    throw err;
+  }
+
+  const root = path.resolve(workspacePath);
+  const dateStr = formatDate(now);
+  let targetRel;
+  if (scope === 'private') {
+    targetRel = path.join('.memory', 'local', 'notes.md');
+  } else if (kind === 'experience') {
+    targetRel = path.join('.memory', 'timeline.md');
+  } else if (kind === 'profile') {
+    targetRel = path.join('.memory', 'architecture.md');
+  } else if (kind === 'rule') {
+    targetRel = path.join('.memory', 'decisions.md');
+  } else {
+    targetRel = path.join('.memory', 'NOW.md');
+  }
+
+  const targetPath = path.join(root, targetRel);
+  let existing = await readTextOrNull(targetPath);
+  if (existing === null) {
+    const baseName = path.basename(targetRel);
+    existing = MEMORY_FILES.includes(baseName)
+      ? buildWorkspaceMemorySkeleton(baseName, { title: path.basename(root), dateStr })
+      : `# Local Notes\n\n> 更新日期：${dateStr}\n`;
+  }
+
+  const line = `- [${dateStr}] (${source}) ${text}`;
+  const updated = `${existing.replace(/\s*$/, '')}\n${line}\n`;
+  await writeTextAtomic(targetPath, updated);
+
+  return {
+    ok: true,
+    file: targetRel.replace(/\\/g, '/'),
+    path: targetPath,
+    line,
+  };
+}
+
+// 校验记忆文件行数预算。
+export async function checkWorkspaceMemoryBudgets(workspacePath) {
+  const root = path.resolve(workspacePath);
+  const warnings = [];
+  for (const [rel, limit] of Object.entries(MEMORY_LINE_BUDGETS)) {
+    const filePath = rel === 'AGENTS.md' ? path.join(root, 'AGENTS.md') : path.join(root, '.memory', rel);
+    const text = await readTextOrNull(filePath);
+    if (text === null) continue;
+    const lines = countLines(text);
+    if (lines > limit) {
+      warnings.push({ file: rel, lines, limit });
+    }
+  }
+  return warnings;
+}
+
+// 受控 Dreamer：单工作区整理（区分 Upsert 与 timeline Append-only），可选单独提交 chore(memory)。
+export async function dreamWorkspaceMemory(workspacePath, {
+  summary = 'consolidate session memory',
+  upserts = {},
+  timelineNote = null,
+  commitMemory = false,
+  dryRun = false,
+  now = new Date(),
+  gitRunner = defaultGitRunner,
+} = {}) {
+  const root = path.resolve(workspacePath);
+  const dateStr = formatDate(now);
+  const cleanSummary = String(summary || 'consolidate session memory').replace(/[\r\n]+/g, ' ').trim().slice(0, 100);
+
+  // 秘钥预检
+  for (const [key, val] of Object.entries(upserts ?? {})) {
+    if (typeof val === 'string') {
+      const secret = detectSecret(val);
+      if (secret) {
+        const err = new Error(`refusing to store suspected secret in ${key} (${secret})`);
+        err.code = 'SECRET_DETECTED';
+        throw err;
+      }
+    }
+  }
+  if (typeof timelineNote === 'string' && timelineNote.trim()) {
+    const secret = detectSecret(timelineNote);
+    if (secret) {
+      const err = new Error(`refusing to store suspected secret in timelineNote (${secret})`);
+      err.code = 'SECRET_DETECTED';
+      throw err;
+    }
+  }
+
+  const allowedUpserts = ['NOW.md', 'architecture.md', 'pitfalls.md', 'decisions.md'];
+  const plannedWrites = [];
+
+  for (const fileName of allowedUpserts) {
+    const nextContent = upserts?.[fileName];
+    if (typeof nextContent !== 'string' || !nextContent.trim()) continue;
+    plannedWrites.push({
+      file: `.memory/${fileName}`,
+      mode: 'upsert',
+      path: path.join(root, '.memory', fileName),
+      content: nextContent.endsWith('\n') ? nextContent : `${nextContent}\n`,
+    });
+  }
+
+  if (typeof timelineNote === 'string' && timelineNote.trim()) {
+    const timelinePath = path.join(root, '.memory', 'timeline.md');
+    let existing = await readTextOrNull(timelinePath);
+    if (existing === null) {
+      existing = buildWorkspaceMemorySkeleton('timeline.md', { title: path.basename(root), dateStr });
+    }
+    const appended = `${existing.replace(/\s*$/, '')}\n- [${dateStr}] ${timelineNote.trim()}\n`;
+    plannedWrites.push({
+      file: '.memory/timeline.md',
+      mode: 'append',
+      path: timelinePath,
+      content: appended,
+    });
+  }
+
+  if (dryRun) {
+    return {
+      ok: true,
+      dryRun: true,
+      workspacePath: root,
+      plannedWrites: plannedWrites.map((w) => ({ file: w.file, mode: w.mode, lines: countLines(w.content) })),
+      committed: false,
+    };
+  }
+
+  for (const write of plannedWrites) {
+    await writeTextAtomic(write.path, write.content);
+  }
+
+  const warnings = await checkWorkspaceMemoryBudgets(root);
+
+  let commitResult = { committed: false, reason: commitMemory ? 'no-changes' : 'not-requested' };
+  if (commitMemory && existsSync(path.join(root, '.git'))) {
+    // 只暂存 AGENTS.md 与 .memory/（绝不污染业务代码；若 .memory/local/ 被 gitignore，git add 会自动忽略或我们只加显式路径）
+    const pathsToAdd = [];
+    if (existsSync(path.join(root, 'AGENTS.md'))) pathsToAdd.push('AGENTS.md');
+    for (const f of MEMORY_FILES) {
+      if (existsSync(path.join(root, '.memory', f))) pathsToAdd.push(path.join('.memory', f));
+    }
+    if (pathsToAdd.length > 0) {
+      const addRes = await gitRunner(root, ['add', '--', ...pathsToAdd]);
+      if (addRes.code !== 0) {
+        commitResult = { committed: false, reason: 'git-add-failed', stderr: addRes.stderr.trim() };
+      } else {
+        const diffRes = await gitRunner(root, ['diff', '--cached', '--quiet', '--', ...pathsToAdd]);
+        if (diffRes.code === 0) {
+          commitResult = { committed: false, reason: 'nothing-to-commit' };
+        } else {
+          const commitRes = await gitRunner(root, ['commit', '-m', `chore(memory): ${cleanSummary}`, '--', ...pathsToAdd]);
+          if (commitRes.code === 0) {
+            commitResult = { committed: true, message: `chore(memory): ${cleanSummary}` };
+          } else {
+            commitResult = { committed: false, reason: 'git-commit-failed', stderr: commitRes.stderr.trim() };
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    dryRun: false,
+    workspacePath: root,
+    written: plannedWrites.map((w) => w.file),
+    warnings,
+    ...commitResult,
+  };
+}
