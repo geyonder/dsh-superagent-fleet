@@ -1448,8 +1448,14 @@ window.__ModuleLoader__.load({
       const systemPaths = new Set(
         [home?.controlRoot, home?.sandboxWorkspacePath].map(normalizePath).filter(Boolean),
       );
+      const expertsPrefix = home?.globalMemoryRoot ? `${normalizePath(home.globalMemoryRoot)}/experts/` : null;
       const allItems = discovered ?? [];
-      const userWorkspaces = allItems.filter((ws) => !systemPaths.has(normalizePath(ws.path)));
+      const userWorkspaces = allItems.filter((ws) => {
+        const np = normalizePath(ws.path);
+        if (systemPaths.has(np)) return false;
+        if (expertsPrefix && np.startsWith(expertsPrefix)) return false;
+        return true;
+      });
       const hiddenSystemCount = allItems.length - userWorkspaces.length;
 
       const adoptedCount = userWorkspaces.filter((w) => w.adopted).length;

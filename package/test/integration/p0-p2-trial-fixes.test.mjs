@@ -89,7 +89,7 @@ async function setup(t, { now = () => FIXED } = {}) {
   await mkdir(wsA, { recursive: true });
   const controlRoot = path.join(tmp, 'fleet-home');
   const registry = makeRegistry([{ id: 'proj-a', path: wsA, title: 'proj-a', sessionIds: [] }]);
-  const sessions = makeSessions({ pathFor: (id) => (id === 'proj-a' ? wsA : tmp) });
+  const sessions = makeSessions({ pathFor: (id) => registry.get(id)?.path ?? tmp });
   const service = new SuperagentFleetService({
     controlRoot,
     workspaceRegistry: registry,
@@ -353,9 +353,11 @@ test('P2：统一目录型 Bot（knowledge 模板自由文档 + archive/ + 收�
   // knowledge 模板不再强塞工程五件套（NOW.md / architecture.md）
   assert.equal(existsSync(path.join(expDir, '.memory')), false);
 
-  // 1. 专家 Bot 会话 cwd 即知识目录，且放行 Bot 自会话工具
+  // 1. 专家 Bot 会话登记至 workspaceRegistry 且 cwd 指向知识目录，放行 Bot 自会话工具
   const chat = await service.ensureBotChatSession({ botId });
-  assert.equal(sessions.calls.created.at(-1).cwd, expDir);
+  assert.ok(chat.workspaceId);
+  assert.equal((await service.workspaceRegistry.resolveByPath(expDir))?.id, chat.workspaceId);
+  assert.equal(sessions.store.get(chat.sessionId)?.cwd, expDir);
   assert.equal((await service.isBotSelfSession(chat.sessionId, botId)).ok, true);
 
   // 2. fleet_bot_ingest_doc：收编外部零散文档 + 密钥分级提醒（SECRET_WARNING）与知情放行 + 删源二次确认

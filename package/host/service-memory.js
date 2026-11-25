@@ -478,8 +478,20 @@ export async function getBotChatStatus(svc, { botId } = {}) {
   const raw = await svc.home.readBotRaw(botId);
   const chatSessionId = raw?.chatSessionId ?? null;
   let exists = false;
-  if (chatSessionId && svc.sessions) {
-    try { exists = (await svc.sessions.get(chatSessionId)) !== null; } catch { exists = false; }
+  let workspaceId = null;
+  if (botDir && svc.workspaceRegistry && typeof svc.workspaceRegistry.resolveByPath === 'function') {
+    try {
+      const ws = await svc.workspaceRegistry.resolveByPath(botDir);
+      workspaceId = ws?.id ?? null;
+    } catch { workspaceId = null; }
+  }
+  if (chatSessionId && svc.sessions && botDir) {
+    try {
+      const s = await svc.sessions.get(chatSessionId);
+      const cwdMatches = Boolean(s && typeof s.cwd === 'string' && path.resolve(s.cwd) === path.resolve(botDir));
+      const workspaceReady = !svc.workspaceRegistry || Boolean(workspaceId);
+      exists = cwdMatches && workspaceReady;
+    } catch { exists = false; }
   }
   return {
     ok: true,
@@ -488,6 +500,7 @@ export async function getBotChatStatus(svc, { botId } = {}) {
     supported: bot.kind === 'expert',
     chatSessionId,
     exists,
+    workspaceId,
     title: `Bot · ${bot.name}`,
     cwd: bot.kind === 'expert' ? botDir : null,
   };
@@ -499,7 +512,7 @@ export async function ensureBotChatSession(svc, { botId } = {}) {
     throw new FleetServiceError('CHAT_UNSUPPORTED', '项目 Bot 绑定工作区，请直接到该项目对话里 @ 它');
   }
   if (status.chatSessionId && status.exists) {
-    return { ok: true, botId, sessionId: status.chatSessionId, created: false, title: status.title };
+    return { ok: true, botId, sessionId: status.chatSessionId, created: false, title: status.title, workspaceId: status.workspaceId ?? null };
   }
   const sessions = svc.requireSessions();
   if (status.kind === 'project') {
@@ -507,16 +520,25 @@ export async function ensureBotChatSession(svc, { botId } = {}) {
     try {
       await sessions.rename({ sessionId: created.sessionId, title: status.title });
     } catch { /* 改名失败不阻断 */ }
-    return { ok: true, botId, sessionId: created.sessionId, created: true, title: status.title, cwd: status.cwd };
+    return { ok: true, botId, sessionId: created.sessionId, created: true, title: status.title, cwd: status.cwd, workspaceId: status.workspaceId };
   }
   const bot = await svc.home.getBot(botId);
   if (bot) await syncExpertToGlobalMemorySafe(svc, bot);
-  const created = await sessions.create({ cwd: status.cwd });
+  // DSH 0.2.2+ 仅 cwd 建会话而不登记 workspaceRegistry 时，打开会话会落入「选择一个工作区开始」空界面；
+  // 需先确保目录在 workspaceRegistry 登记，再按 workspaceId 建会话。
+  let wsId = status.workspaceId ?? null;
+  if (!wsId && svc.workspaceRegistry && typeof svc.workspaceRegistry.create === 'function' && status.cwd) {
+    const ws = await svc.workspaceRegistry.create(status.cwd, status.title);
+    wsId = ws?.id ?? null;
+  }
+  const created = wsId
+    ? await sessions.create({ workspaceId: wsId })
+    : await sessions.create({ cwd: status.cwd });
   try {
     await sessions.rename({ sessionId: created.sessionId, title: status.title });
   } catch { /* 改名失败不阻断 */ }
   await svc.home.setBotChatSession(botId, created.sessionId);
-  return { ok: true, botId, sessionId: created.sessionId, created: true, title: status.title, cwd: status.cwd };
+  return { ok: true, botId, sessionId: created.sessionId, created: true, title: status.title, cwd: status.cwd, workspaceId: wsId };
 }
 
 // ---------- 记忆教条 / 遗忘 / 检索 / 补丁 / 做梦 / 统一目录收编 ----------
@@ -624,7 +646,7 @@ export async function teachFleetMemory(svc, { botId, kind, content, ref = null, 
             source: 'user',
             template: existsSync(path.join(expDir, '.memory')) ? 'project' : 'knowledge',
             now: svc.now(),
-          }).catch(() => {});
+          }).catch(() => { });
         }
       }
       await svc.writeDispatchReceipt(`teach-direct-${entry.id}`, {
@@ -690,7 +712,7 @@ export async function teachFleetMemory(svc, { botId, kind, content, ref = null, 
         source: 'user',
         template: existsSync(path.join(expDir, '.memory')) ? 'project' : 'knowledge',
         now: svc.now(),
-      }).catch(() => {});
+      }).catch(() => { });
     }
   }
   return {
@@ -843,7 +865,7 @@ export async function applyFleetMemoryPatch(svc, { botId, patchId, userConfirmed
             source: patch.sourceType || 'user',
             template: tpl,
             now: svc.now(),
-          }).catch(() => {});
+          }).catch(() => { });
         }
       }
     }

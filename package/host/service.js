@@ -1052,11 +1052,23 @@ export class SuperagentFleetService {
       const discovered = (await this.listDiscoveredWorkspaces()).filter((w) => w.source === 'dsh');
       const controlCanon = this.#canonicalControlRoot();
       const sandboxPath = this.home.effectiveSandboxPath(settings);
-      const workspaces = discovered.filter((w) => path.resolve(w.path) !== controlCanon && path.resolve(w.path) !== path.resolve(sandboxPath));
-      const adopted = workspaces.filter((w) => w.adopted).slice(0, 12);
-      const unadopted = workspaces.filter((w) => !w.adopted).slice(0, 8);
+      const expertsBase = path.resolve(this.home.effectiveGlobalMemoryRoot(settings), 'experts');
       const bots = await this.home.listBots();
       const experts = bots.filter((b) => b.kind === 'expert').slice(0, 12);
+      const expertPaths = new Set();
+      for (const b of bots.filter((x) => x.kind === 'expert')) {
+        const bDir = await memOps.resolveBotWorkspacePath(this, b).catch(() => null);
+        if (bDir) expertPaths.add(path.resolve(bDir));
+      }
+      const workspaces = discovered.filter((w) => {
+        const p = path.resolve(w.path);
+        return p !== controlCanon
+          && p !== path.resolve(sandboxPath)
+          && !p.startsWith(expertsBase + path.sep)
+          && !expertPaths.has(p);
+      });
+      const adopted = workspaces.filter((w) => w.adopted).slice(0, 12);
+      const unadopted = workspaces.filter((w) => !w.adopted).slice(0, 8);
 
       const lines = ['[Fleet 路由名录（按归属优先路由）]'];
       if (adopted.length > 0) {

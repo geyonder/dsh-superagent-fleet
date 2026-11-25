@@ -22,11 +22,12 @@ async function expectCode(fn, code) {
 }
 
 function fakeRegistry(entries) {
+  let seq = 0;
   return {
     async create(p, title) {
       const found = entries.find((e) => e.path === p);
       if (found) return found;
-      const ws = { id: 'ws-generated', path: p, title: title ?? '', sessionIds: [] };
+      const ws = { id: `ws-generated-${++seq}`, path: p, title: title ?? '', sessionIds: [] };
       entries.push(ws);
       return ws;
     },
@@ -78,7 +79,7 @@ async function setup(t) {
   const wsA = path.join(scratch, 'proj-a');
   await mkdir(wsA, { recursive: true });
   const registry = fakeRegistry([{ id: 'proj-a', path: wsA, title: 'proj-a', sessionIds: [] }]);
-  const sessions = fakeSessions({ pathFor: () => wsA });
+  const sessions = fakeSessions({ pathFor: (id) => registry.get(id)?.path ?? wsA });
   const service = new SuperagentFleetService({
     controlRoot: path.join(scratch, 'fleet-home'),
     workspaceRegistry: registry,
@@ -185,8 +186,11 @@ test('Bot 直接对话：cwd=bot 目录创建固定会话并改名；重复 ensu
   assert.equal(first.title, 'Bot · 部署助手');
   const createdRequest = sessions.calls.created.at(-1);
   const expectedDir = await service.resolveBotWorkspacePath(bot);
-  assert.equal(createdRequest.cwd, expectedDir, '专家 Bot 会话必须落在统一知识目录');
-  assert.equal(createdRequest.workspaceId, undefined, 'cwd 与 workspaceId 互斥（D-037 核验 2）');
+  assert.ok(first.workspaceId, '专家 Bot 会话应登记 workspaceId 以便 DSH 打开交互输入框');
+  assert.equal(createdRequest.workspaceId, first.workspaceId);
+  assert.equal(createdRequest.cwd, undefined, 'workspaceId 与 cwd 互斥');
+  const registeredWs = await service.workspaceRegistry.resolveByPath(expectedDir);
+  assert.equal(registeredWs?.id, first.workspaceId);
   // AGENTS.md 索引在知识目录（dsh-agent-instructions 会读入，且打开原生右侧边栏直接看专题文档）
   const agentsDoc = await readFile(path.join(expectedDir, 'AGENTS.md'), 'utf8');
   assert.match(agentsDoc, /# 部署助手/);
