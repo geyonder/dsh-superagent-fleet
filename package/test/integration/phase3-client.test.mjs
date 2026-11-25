@@ -51,8 +51,40 @@ test('client.js：插槽注册、API 基路径与安全约束', async () => {
   assert.doesNotMatch(client, /document\.body\.innerHTML/);
   assert.doesNotMatch(client, /ctx\.remote\.commands\.execute/);
   assert.doesNotMatch(client, /<script|eval\(/);
-  // 只使用 P0 已核验的主题 token
-  const allowed = new Set(['--dsw-alias-bg-base', '--dsw-alias-bg-layer-1', '--dsw-alias-border-l1', '--dsw-alias-label-primary', '--dsw-alias-label-secondary']);
+  // 只使用已核验的主题 token
+  const allowed = new Set([
+    '--dsw-alias-bg-base',
+    '--dsw-alias-bg-layer-1',
+    '--dsw-alias-bg-layer-2',
+    '--dsw-alias-bg-module-platform',
+    '--dsw-alias-bg-mask-1',
+    '--dsw-alias-card-fill',
+    '--dsw-alias-card-fill-hover',
+    '--dsw-alias-border-l1',
+    '--dsw-alias-border-l2',
+    '--dsw-alias-border-l3',
+    '--dsw-alias-border-selected',
+    '--dsw-alias-label-primary',
+    '--dsw-alias-label-secondary',
+    '--dsw-alias-label-tertiary',
+    '--dsw-alias-label-primary-foreground',
+    '--dsw-alias-button-primary-fill',
+    '--dsw-alias-button-primary-hover',
+    '--dsw-alias-button-elevated-fill',
+    '--dsw-alias-interactive-bg-hover',
+    '--dsw-alias-interactive-bg-active',
+    '--dsw-alias-interactive-bg-hover-danger',
+    '--dsw-alias-state-business-primary',
+    '--dsw-alias-state-business-tertiary',
+    '--dsw-alias-state-success-primary',
+    '--dsw-alias-state-success-tertiary',
+    '--dsw-alias-state-warn-primary',
+    '--dsw-alias-state-warn-label',
+    '--dsw-alias-state-warn-tertiary',
+    '--dsw-alias-state-error-primary',
+    '--dsw-alias-toast-bg',
+    '--dsw-alias-toast-label',
+  ]);
   for (const match of client.matchAll(/--dsw-[a-z0-9-]+/g)) {
     assert.ok(allowed.has(match[0]), `unverified theme token: ${match[0]}`);
   }
@@ -60,20 +92,25 @@ test('client.js：插槽注册、API 基路径与安全约束', async () => {
   //（2026-11-19：面板 DispatchDialog 随旧任务台退役），面板保留只读详情与结单操作。
   for (const testid of ['fleet-panel', 'fleet-refresh', 'fleet-onboard-init', 'fleet-plan-save',
     'fleet-auto-handoff', 'fleet-open-router', 'fleet-open-bots', 'fleet-open-settings',
-    'fleet-open-router', 'fleet-router-card', 'fleet-open-bots', 'fleet-open-settings',
+    'fleet-tab-home', 'fleet-open-workspaces', 'fleet-ws-search', 'fleet-ws-select-all',
+    'fleet-ws-batch-adopt', 'fleet-adopt-preview', 'fleet-adopt-confirm', 'fleet-adopt-cancel',
+    'fleet-bot-create-open', 'fleet-router-card',
     'fleet-state-waiting', 'fleet-state-working', 'fleet-state-review', 'fleet-back-to-router',
     'fleet-pending-badge', 'fleet-waiting-dock', 'fleet-dock-jump-']) {
     assert.ok(client.includes(`'${testid}'`) || client.includes(`"${testid}"`) || client.includes(`\`${testid}`) || client.includes(testid), `missing data-testid ${testid}`);
   }
   // P4-4 第三步：旧任务台界面代码已删除（InboxCard/CreateCard 不复存在）。
   // 2026-11-19：DispatchDialog（依赖已删除的 task/preview、task/commit 路由）一并删除。
+  // 2026-11-25：对外发布前清理旧胶囊迁移面板、死开关 syncSharedMemoryToRepo 与开发期遗留提示。
   assert.doesNotMatch(client, /function InboxCard|function CreateCard|function DispatchDialog/);
+  assert.doesNotMatch(client, /fleet-migrate|fleet-legacy-console|fleet-setting-sync-shared/);
   // 幕僚长焦点台（D-018）：列表/头部去噪——rev 不再出现在任务卡与详情头部。
   assert.doesNotMatch(client, /rev \$\{task\.revision\}/);
   assert.doesNotMatch(client, /key: 'rev', style: styles\.chip/);
   // 焦点派生字段被卡片消费
   assert.match(client, /focus\.blockerQuestion/);
   assert.match(client, /focus\.nextActionSummary/);
+  assert.match(client, /memSrc_workspace/);
 });
 
 test('client.js 工厂可执行：返回 inject/apply，词典键与 JSON 一致', async () => {
