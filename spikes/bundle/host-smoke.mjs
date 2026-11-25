@@ -47,7 +47,7 @@ const ctx = {
 apply(ctx, { controlRoot: root });
 assert.equal(fetchRegistrations.length >= 40, true, `expected route registrations, got ${fetchRegistrations.length}`);
 assert.equal(commandRegistrations.length, 4, 'fleet-init/handoff/done + 2026-11-19 新增只读 fleet-status');
-assert.equal(toolRegistrations.length, 21, '旧 4 + 阶段二 6 + 阶段三 3 + remind_cancel + adopt/bot_confirm/dream/pulse + reject/patch_confirm/patch_reject');
+assert.equal(toolRegistrations.length, 22, '旧 4 + 阶段二 6 + 阶段三 3 + remind_cancel + adopt/bot_confirm/dream/pulse + reject/patch_confirm/patch_reject + ingest_doc');
 
 // 零 Session、未初始化控制目录时 status 路由仍可应答（面板引导路径）。
 const status = fetchRegistrations.find((r) => r.path === '/api/superagent-fleet/status');
@@ -79,6 +79,7 @@ assert.deepEqual(toolRegistrations.map((t) => t.name), [
   'fleet_memory_patch_confirm', // 2026-11-25 P1
   'fleet_memory_patch_reject', // 2026-11-25 P1
   'fleet_memory_dream', // 2026-11-22 UX 模块五：语义化做梦
+  'fleet_bot_ingest_doc', // 2026-11-25 晚：目录型 Bot 文档收编
   'fleet_pulse', // 2026-11-22 UX 模块六：项目脉搏
   'fleet_progress',
   'fleet_finish',

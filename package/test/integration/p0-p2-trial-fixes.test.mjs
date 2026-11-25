@@ -331,8 +331,8 @@ test('P1：建 Bot 去重、记忆提案去重与直写自动核销、结单归�
   assert.ok(!finishPrompts.some((p) => p.text.includes('【Fleet 验收提醒】')), '立即归档时不应发请去面板验收提醒');
 });
 
-test('P2：专家 Bot 分层记忆目录（.memory/ + episodes/）与 Dreamer 完整上下文注入', async (t) => {
-  const { controlRoot, service, byName, router } = await setup(t);
+test('P2：统一目录型 Bot（knowledge 模板自由文档 + archive/ + 收编与分级密钥放行 + Dreamer 归档）', async (t) => {
+  const { tmp, controlRoot, service, byName, router, sessions } = await setup(t);
   const routerExec = { agent: { id: router.sessionId } };
   const customGlobal = path.join(controlRoot, 'global-memory');
   await service.confirmBootstrap({ globalMemoryRoot: customGlobal, userConfirmed: true });
@@ -346,19 +346,84 @@ test('P2：专家 Bot 分层记忆目录（.memory/ + episodes/）与 Dreamer �
   });
   const botId = created.bot.id;
   const expDir = path.join(customGlobal, 'experts', botId);
+  assert.equal(created.bot.template, 'knowledge');
+  assert.equal(created.bot.workspacePath, expDir);
   assert.equal(existsSync(path.join(expDir, 'AGENTS.md')), true);
-  assert.equal(existsSync(path.join(expDir, '.memory', 'architecture.md')), true);
-  assert.equal(existsSync(path.join(expDir, '.memory', 'decisions.md')), true);
+  assert.equal(existsSync(path.join(expDir, 'archive')), true);
+  // knowledge 模板不再强塞工程五件套（NOW.md / architecture.md）
+  assert.equal(existsSync(path.join(expDir, '.memory')), false);
 
-  // 通过 fleet_memory_dream 更新专家 .memory/ 与 episodes/
+  // 1. 专家 Bot 会话 cwd 即知识目录，且放行 Bot 自会话工具
+  const chat = await service.ensureBotChatSession({ botId });
+  assert.equal(sessions.calls.created.at(-1).cwd, expDir);
+  assert.equal((await service.isBotSelfSession(chat.sessionId, botId)).ok, true);
+
+  // 2. fleet_bot_ingest_doc：收编外部零散文档 + 密钥分级提醒（SECRET_WARNING）与知情放行 + 删源二次确认
+  const secretDocPath = path.join(tmp, 'strata-raw.md');
+  await writeFile(secretDocPath, '# Strata 内网文档\n- Key: sk-1234567890abcdef1234567890\n', 'utf8');
+  const warnRes = await byName.fleet_bot_ingest_doc.execute({
+    botId,
+    source_path: secretDocPath,
+    target_name: 'Strata部署与优化文档.md',
+  }, routerExec);
+  assert.equal(warnRes.ok, false);
+  assert.equal(warnRes.code, 'SECRET_WARNING');
+  assert.equal(existsSync(path.join(expDir, 'Strata部署与优化文档.md')), false);
+
+  // 经用户知情放行 allow_secrets: true 后正常写入并保留原文件
+  const okIngest = await byName.fleet_bot_ingest_doc.execute({
+    botId,
+    source_path: secretDocPath,
+    target_name: 'Strata部署与优化文档.md',
+    allow_secrets: true,
+    source_action: 'keep',
+  }, routerExec);
+  assert.equal(okIngest.ok, true);
+  assert.equal(okIngest.secretWarningCleared, true);
+  assert.equal(okIngest.sourceDeleted, false);
+  assert.equal(existsSync(secretDocPath), true);
+  assert.equal(existsSync(path.join(expDir, 'Strata部署与优化文档.md')), true);
+
+  // 删除原文件若无 user_confirmed: true，只复制不删源；确认后再删除
+  const disposableDoc = path.join(tmp, 'draft-note.md');
+  await writeFile(disposableDoc, '# 临时草稿\n待清理。\n', 'utf8');
+  const needConfirmDel = await byName.fleet_bot_ingest_doc.execute({
+    botId,
+    source_path: disposableDoc,
+    target_name: '旧草稿.md',
+    source_action: 'delete',
+  }, routerExec);
+  assert.equal(needConfirmDel.needsSourceConfirm, true);
+  assert.equal(existsSync(disposableDoc), true);
+
+  const confirmedDel = await byName.fleet_bot_ingest_doc.execute({
+    botId,
+    source_path: disposableDoc,
+    target_name: '旧草稿.md',
+    source_action: 'delete',
+    user_confirmed: true,
+  }, routerExec);
+  assert.equal(confirmedDel.sourceDeleted, true);
+  assert.equal(existsSync(disposableDoc), false);
+
+  // 3. AGENTS.md L1 索引依然硬禁止明文密钥
+  await assert.rejects(
+    () => byName.fleet_memory_dream.execute({
+      botId,
+      upserts: { 'AGENTS.md': '# Index\nsk-1234567890abcdef1234567890\n' },
+      allow_secrets: true,
+    }, routerExec),
+    (err) => err.code === 'SECRET_DETECTED',
+  );
+
+  // 4. 通过 fleet_memory_dream 写入自由文档 + 移入 archive/ + 归档讨论原片
   const dreamRes = await byName.fleet_memory_dream.execute({
     botId,
-    summary: 'enrich expert architecture',
+    summary: 'enrich knowledge docs and archive stale draft',
     upserts: {
-      'NOW.md': '# NOW\n\n- 推进方案 B 2.5G 改造\n',
-      'architecture.md': `# Architecture\n\n${longArchitecture}\n`,
-      'decisions.md': '# Decisions\n\n- 严禁新增 WAN 端口映射\n',
+      '家庭网络拓扑.md': `# 家庭网络\n\n${longArchitecture}\n`,
     },
+    archive_docs: ['旧草稿.md'],
     timelineNote: '沉淀方案 B 完整拓扑',
     episode: {
       slug: 'network-plan-b',
@@ -367,23 +432,22 @@ test('P2：专家 Bot 分层记忆目录（.memory/ + episodes/）与 Dreamer �
     },
   }, routerExec);
   assert.equal(dreamRes.ok, true);
-  assert.equal(existsSync(path.join(expDir, '.memory', 'episodes', '2026-11-25-network-plan-b.md')), true);
+  assert.equal(existsSync(path.join(expDir, '旧草稿.md')), false);
+  assert.equal(existsSync(path.join(expDir, 'archive', '旧草稿.md')), true);
+  assert.equal(existsSync(path.join(expDir, 'archive', '2026-11-25-network-plan-b.md')), true);
 
-  // getFleetBotMemory 返回 expert-memory 与全部文件
+  // getFleetBotMemory 返回统一的 directory-memory 与文档/归档清单
   const mem = await service.getFleetBotMemory({ botId });
-  assert.equal(mem.source, 'expert-memory');
-  assert.equal(mem.expertMemoryPath, expDir);
-  assert.equal(mem.episodesCount, 1);
-  assert.ok(mem.files.some((f) => f.name === '.memory/architecture.md' && f.content.includes(longArchitecture)));
+  assert.equal(mem.source, 'directory-memory');
+  assert.equal(mem.template, 'knowledge');
+  assert.equal(mem.workspacePath, expDir);
+  assert.equal(mem.episodesCount, 2); // 旧草稿.md + 2026-11-25-network-plan-b.md
+  assert.ok(mem.docs.some((d) => d.name === '家庭网络拓扑.md' && d.content.includes(longArchitecture)));
+  assert.ok(mem.docs.some((d) => d.name === 'Strata部署与优化文档.md'));
 
-  // getFleetBotContext 保留完整画像（不被 200 字单条截断）
+  // getFleetBotContext 保留完整画像（不被 200 字单条截断）且不自动塞入 archive 正文
   const ctx = await service.getFleetBotContext({ botId, maxChars: 8192 });
   assert.ok(ctx.context.includes(longArchitecture), '专家上下文不应再被 200 字截断');
-  assert.ok(ctx.context.includes('严禁新增 WAN 端口映射'));
-  assert.ok(ctx.context.includes(expDir));
-
-  // bots/<id>/AGENTS.md 包含专家分层记忆目录指针
-  const botAgents = await readFile(path.join(service.home.botDir(botId), 'AGENTS.md'), 'utf8');
-  assert.match(botAgents, /专家分层记忆目录（L1\/L2）/);
-  assert.ok(botAgents.includes(expDir));
+  assert.ok(ctx.context.includes('AGENTS.md'));
+  assert.ok(!ctx.context.includes('用户：我希望 NAS 访问速度更快'), 'archive 原片不应默认注入上下文');
 });

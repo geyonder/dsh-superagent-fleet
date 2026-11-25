@@ -68,7 +68,8 @@ export const ROUTES = [
   { method: 'GET', path: '/api/superagent-fleet/fleet-bot/memory-patches', handler: (s, b, r) => s.listFleetMemoryPatches({ botId: new URL(r.url).searchParams.get('botId'), status: new URL(r.url).searchParams.get('status') ?? 'pending' }) },
   { method: 'POST', path: '/api/superagent-fleet/fleet-bot/memory-patch/apply', handler: (s, b) => s.applyFleetMemoryPatch(b) },
   { method: 'POST', path: '/api/superagent-fleet/fleet-bot/memory-patch/reject', handler: (s, b) => s.rejectFleetMemoryPatch(b) },
-  { method: 'POST', path: '/api/superagent-fleet/fleet-bot/dream', handler: (s, b) => (b && (b.upserts || b.timelineNote || b.episode) ? s.dreamExpertBot(b) : s.dreamFleetBot(b)) },
+  { method: 'POST', path: '/api/superagent-fleet/fleet-bot/dream', handler: (s, b) => (b && (b.upserts || b.archiveDocs || b.timelineNote || b.episode) ? s.dreamExpertBot(b) : s.dreamFleetBot(b)) },
+  { method: 'POST', path: '/api/superagent-fleet/fleet-bot/ingest', handler: (s, b) => s.ingestBotDoc(b) },
 
   // ---- 第三阶段：Bot 直接对话与一句话建 Bot（P3-6/P3-7，D-037）----
   { method: 'GET', path: '/api/superagent-fleet/fleet-bot/chat', handler: (s, b, r) => s.getBotChatStatus({ botId: new URL(r.url).searchParams.get('botId') }) },

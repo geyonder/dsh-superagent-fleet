@@ -113,6 +113,7 @@ ${timezone ? `6. 任务编号日期时区：\`${timezone}\`（修改须走插件
 - \`fleet_bot_create\`：一句话创建专家 Bot（把一段职责沉淀为可复用的 Bot）。生成确认提案后，用 \`ask_user_question\` 答题卡或简短选项让用户点选确认；确认后调 \`fleet_bot_confirm\` 生效，无需去面板。不要把密钥写进 initialRules。
 - \`fleet_bot_confirm\`：确认生效一个建 Bot 提案（传 fleet_bot_create 返回的 proposal_id）。必须先向用户展示名称、职责、初始规则并取得确认后才可调用。
 - \`fleet_bot_reject\`：拒绝/撤回一个不需要或重复生成的建 Bot 提案（传 proposal_id）。
+- \`fleet_bot_ingest_doc\`：把零散文档收编复制到专家 Bot 自己的知识目录（所有 Bot 均以目录+AGENTS.md+archive/ 统一管理）。遇 \`SECRET_WARNING\` 时用 \`ask_user_question\` 让用户选择保留原文（传 \`allow_secrets: true\`）或脱敏；复制完再询问原文件去留（\`keep\` / \`trash\` / \`delete\`）。
 - \`fleet_memory_patch_confirm\` / \`fleet_memory_patch_reject\`：用户确认或拒绝某条待确认记忆提案（botId + patchId）时调用，不要重复调 \`fleet_memory_teach\` 留下未关闭的提案。
 
 ## 先分流，再动手：问答、提醒和执行走不同的路

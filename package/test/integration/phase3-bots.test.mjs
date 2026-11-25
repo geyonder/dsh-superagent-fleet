@@ -184,11 +184,12 @@ test('Bot 直接对话：cwd=bot 目录创建固定会话并改名；重复 ensu
   assert.equal(first.created, true);
   assert.equal(first.title, 'Bot · 部署助手');
   const createdRequest = sessions.calls.created.at(-1);
-  assert.equal(createdRequest.cwd, service.home.botDirPath(bot.id), '会话必须落在 Bot 目录');
+  const expectedDir = await service.resolveBotWorkspacePath(bot);
+  assert.equal(createdRequest.cwd, expectedDir, '专家 Bot 会话必须落在统一知识目录');
   assert.equal(createdRequest.workspaceId, undefined, 'cwd 与 workspaceId 互斥（D-037 核验 2）');
-  // AGENTS.md 投影在 cwd（dsh-agent-instructions 会读入）
-  const agentsDoc = await readFile(path.join(service.home.botDirPath(bot.id), 'AGENTS.md'), 'utf8');
-  assert.match(agentsDoc, /# Bot：部署助手/);
+  // AGENTS.md 索引在知识目录（dsh-agent-instructions 会读入，且打开原生右侧边栏直接看专题文档）
+  const agentsDoc = await readFile(path.join(expectedDir, 'AGENTS.md'), 'utf8');
+  assert.match(agentsDoc, /# 部署助手/);
   assert.match(agentsDoc, /守护 DSM/);
 
   const second = await service.ensureBotChatSession({ botId: bot.id });

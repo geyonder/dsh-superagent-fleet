@@ -10,10 +10,11 @@ import { atomicWriteAbs, FleetServiceError, MAX_BOT_FILE_CHARS, readdirOrEmptyLo
 import {
   readWorkspaceMemory,
   writeWorkspaceMemoryEntry,
-  dreamWorkspaceMemory,
-  ensureExpertMemoryScaffold,
-  renderExpertMemoryContext,
-  scanWorkspaceMemory,
+  dreamDirectoryMemory,
+  ensureDirectoryMemoryScaffold,
+  readDirectoryMemory,
+  renderDirectoryBotContext,
+  ingestDocToBotDirectory,
 } from './workspace-memory.js';
 
 const MAX_PLAN_BYTES = 256 * 1024;
@@ -59,6 +60,23 @@ async function syncProjectSharedMemorySafe(svc, botId) {
 
 // ---------- Fleet Bot（新对象模型） ----------
 
+export async function resolveBotWorkspacePath(svc, bot) {
+  if (!bot) return null;
+  if (bot.kind === 'project' && bot.workspaceId) {
+    const ws = (await svc.listDiscoveredWorkspaces()).find((w) => w.id === bot.workspaceId);
+    if (ws?.path) return path.resolve(ws.path);
+  }
+  if (typeof bot.workspacePath === 'string' && bot.workspacePath.trim()) {
+    return path.resolve(bot.workspacePath.trim());
+  }
+  if (bot.kind === 'expert') {
+    const settings = await svc.home.readSettings();
+    const globalRoot = svc.home.effectiveGlobalMemoryRoot(settings);
+    return path.resolve(globalRoot, 'experts', bot.dir || bot.id);
+  }
+  return null;
+}
+
 export async function listFleetBots(svc) {
   const bots = [];
   for (const bot of await svc.home.listBots()) {
@@ -66,7 +84,8 @@ export async function listFleetBots(svc) {
     try {
       contextPreview = (await getFleetBotContext(svc, { botId: bot.id, maxChars: 4096 })).context;
     } catch { /* 单 Bot 渲染失败不阻断列表 */ }
-    bots.push({ ...bot, contextPreview });
+    const workspacePath = await resolveBotWorkspacePath(svc, bot).catch(() => null);
+    bots.push({ ...bot, workspacePath, contextPreview });
   }
   return { ok: true, bots };
 }
@@ -77,13 +96,15 @@ export async function getFleetBotContext(svc, { botId, maxChars = 4096 } = {}) {
   }
   const cap = Number.isFinite(Number(maxChars)) ? Math.min(Math.max(Number(maxChars), 512), 8192) : 4096;
   const bot = await svc.home.getBot(botId);
-  if (bot?.kind === 'expert') {
-    const expDir = await expertMemoryDir(svc, bot);
-    if (existsSync(path.join(expDir, '.memory'))) {
+  const botDir = await resolveBotWorkspacePath(svc, bot);
+  if (botDir && existsSync(botDir)) {
+    const hasDirMem = existsSync(path.join(botDir, 'AGENTS.md')) || existsSync(path.join(botDir, '.memory'));
+    if (hasDirMem || bot?.kind === 'expert') {
       const mem = await svc.home.readMemory(botId).catch(() => ({ entries: [] }));
       const extraEntries = (mem.entries ?? []).filter((e) =>
-        e.revokedAt === null && e.supersededBy === null && e.dormantAt === null);
-      const context = await renderExpertMemoryContext(expDir, bot, { maxChars: cap, extraEntries });
+        e.revokedAt === null && e.supersededBy === null && e.dormantAt === null
+        && (e.kind === 'rule' || e.kind === 'profile'));
+      const context = await renderDirectoryBotContext(botDir, bot, { maxChars: cap, extraEntries });
       return { ok: true, botId, context };
     }
   }
@@ -92,10 +113,21 @@ export async function getFleetBotContext(svc, { botId, maxChars = 4096 } = {}) {
 }
 
 export async function createFleetBot(svc, body) {
-  const bot = await svc.home.createBot(body ?? {});
+  const settings = await svc.home.readSettings();
+  const payload = { ...(body ?? {}) };
+  let bot = await svc.home.createBot(payload);
   if (bot?.kind === 'expert') {
-    await syncExpertToGlobalMemorySafe(svc, bot, { instructions: body?.instructions });
+    const expDir = await resolveBotWorkspacePath(svc, bot);
+    if (expDir && bot.workspacePath !== expDir) {
+      bot = await svc.home.updateBot(bot.id, { workspacePath: expDir, template: 'knowledge' });
+    }
+    await syncExpertToGlobalMemorySafe(svc, bot, { instructions: payload.instructions, settings });
     await svc.refreshRouterDirectoryCache?.();
+  } else if (bot?.kind === 'project') {
+    const wsDir = await resolveBotWorkspacePath(svc, bot);
+    if (wsDir && bot.workspacePath !== wsDir) {
+      bot = await svc.home.updateBot(bot.id, { workspacePath: wsDir, template: 'project' });
+    }
   }
   return { ok: true, bot };
 }
@@ -118,72 +150,32 @@ export async function getFleetBotMemory(svc, { botId } = {}) {
   }
   const bot = await svc.home.getBot(botId);
   const legacyMemory = await svc.home.readMemory(botId);
-  if (bot?.kind === 'project' && bot.workspaceId) {
-    const ws = (await svc.listDiscoveredWorkspaces()).find((w) => w.id === bot.workspaceId);
-    if (ws?.path && existsSync(ws.path)) {
-      const wsMem = await readWorkspaceMemory(ws.path);
-      const scan = await scanWorkspaceMemory(ws.path);
-      const mappedEntries = wsMem.entries.map((e) => ({
-        id: e.id,
-        kind: e.kind,
-        scope: e.scope,
-        mode: 'evidence',
-        content: `[${e.file}] ${e.content}`,
-        source: { type: 'workspace', ref: e.file },
-        createdAt: null,
-        revokedAt: null,
-        supersededBy: null,
-        dormantAt: null,
-      }));
-      return {
-        ok: true,
-        bot,
-        source: 'workspace-memory',
-        workspacePath: ws.path,
-        episodesCount: scan.episodesCount,
-        files: wsMem.files,
-        memory: {
-          ...legacyMemory,
-          entries: [...mappedEntries, ...legacyMemory.entries],
-        },
-      };
-    }
-  }
-  if (bot?.kind === 'expert') {
-    const expDir = await expertMemoryDir(svc, bot);
+  if (!bot) throw new FleetServiceError('BOT_NOT_FOUND', `fleet bot not found: ${botId}`);
+
+  if (bot.kind === 'expert') {
     await syncExpertToGlobalMemorySafe(svc, bot);
-    if (existsSync(path.join(expDir, '.memory'))) {
-      const expMem = await readWorkspaceMemory(expDir);
-      const scan = await scanWorkspaceMemory(expDir);
-      const legacyTexts = new Set(legacyMemory.entries.map((e) => e.content.trim()));
-      const mappedEntries = expMem.entries
-        .filter((e) => e.file !== 'AGENTS.md' && !legacyTexts.has(e.content.trim())
-          && !legacyMemory.entries.some((le) => e.content.includes(le.content.trim())))
-        .map((e) => ({
-          id: e.id,
-          kind: e.kind,
-          scope: e.scope,
-          mode: 'evidence',
-          content: `[${e.file}] ${e.content}`,
-          source: { type: 'workspace', ref: e.file },
-          createdAt: null,
-          revokedAt: null,
-          supersededBy: null,
-          dormantAt: null,
-        }));
-      return {
-        ok: true,
-        bot,
-        source: 'expert-memory',
-        expertMemoryPath: expDir,
-        episodesCount: scan.episodesCount,
-        files: expMem.files,
-        memory: {
-          ...legacyMemory,
-          entries: [...legacyMemory.entries, ...mappedEntries],
-        },
-      };
-    }
+  }
+  const dirPath = await resolveBotWorkspacePath(svc, bot);
+  if (dirPath && existsSync(dirPath)) {
+    const dirMem = await readDirectoryMemory(dirPath, {
+      template: bot.template ?? (bot.kind === 'project' ? 'project' : 'knowledge'),
+      includeArchive: true,
+    });
+    return {
+      ok: true,
+      bot: { ...bot, workspacePath: dirPath, template: dirMem.template },
+      source: 'directory-memory',
+      template: dirMem.template,
+      workspacePath: dirPath,
+      expertMemoryPath: bot.kind === 'expert' ? dirPath : null,
+      indexFile: dirMem.indexFile,
+      docs: dirMem.docs,
+      archives: dirMem.archives,
+      episodesCount: dirMem.archivesCount,
+      files: dirMem.files,
+      legacyEntries: legacyMemory.entries,
+      memory: legacyMemory,
+    };
   }
   return { ok: true, bot, source: 'bot-json', memory: legacyMemory };
 }
@@ -380,14 +372,19 @@ export async function confirmBotCreation(svc, { proposalId, userConfirmed } = {}
   if (isProposalExpired(proposal, svc.now)) {
     throw new FleetServiceError('PROPOSAL_EXPIRED', `proposal ${proposalId} 已过期（生成超过 7 天），请让主对话重新生成`);
   }
-  const bot = await svc.home.createBot({
+  let bot = await svc.home.createBot({
     name: proposal.name,
     kind: 'expert',
+    template: 'knowledge',
     description: proposal.description,
     instructions: proposal.instructions
-      || `# ${proposal.name}\n\n负责 ${proposal.name} 相关领域的任务执行与知识沉淀，详细职责由用户在 instructions.md 中维护。\n`,
+      || `# ${proposal.name}\n\n负责 ${proposal.name} 相关领域的任务执行与知识沉淀，详细职责由用户在 AGENTS.md 与专题文档中维护。\n`,
     capabilities: proposal.capabilities,
   });
+  const expDir = await resolveBotWorkspacePath(svc, bot);
+  if (expDir && bot.workspacePath !== expDir) {
+    bot = await svc.home.updateBot(bot.id, { workspacePath: expDir, template: 'knowledge' });
+  }
   for (const rule of proposal.initialRules ?? []) {
     await svc.home.addMemoryEntry(bot.id, {
       kind: 'rule', mode: 'evidence', content: rule, source: { type: 'user', ref: proposal.proposalId },
@@ -397,7 +394,7 @@ export async function confirmBotCreation(svc, { proposalId, userConfirmed } = {}
   proposal.botId = bot.id;
   proposal.appliedAt = svc.now().toISOString();
   await atomicWriteAbs(file, `${canonicalize(proposal)}\n`);
-  await syncExpertToGlobalMemorySafe(svc, bot);
+  await syncExpertToGlobalMemorySafe(svc, bot, { instructions: proposal.instructions });
   await svc.refreshRouterDirectoryCache?.();
   await svc.writeDispatchReceipt(`bot-confirm-${proposal.proposalId}`, {
     kind: 'bot-creation-confirm', proposalId: proposal.proposalId, botId: bot.id,
@@ -477,6 +474,7 @@ export async function getBotChatStatus(svc, { botId } = {}) {
       };
     }
   }
+  const botDir = await resolveBotWorkspacePath(svc, bot);
   const raw = await svc.home.readBotRaw(botId);
   const chatSessionId = raw?.chatSessionId ?? null;
   let exists = false;
@@ -491,7 +489,7 @@ export async function getBotChatStatus(svc, { botId } = {}) {
     chatSessionId,
     exists,
     title: `Bot · ${bot.name}`,
-    cwd: bot.kind === 'expert' ? svc.home.botDirPath(botId) : null,
+    cwd: bot.kind === 'expert' ? botDir : null,
   };
 }
 
@@ -511,6 +509,8 @@ export async function ensureBotChatSession(svc, { botId } = {}) {
     } catch { /* 改名失败不阻断 */ }
     return { ok: true, botId, sessionId: created.sessionId, created: true, title: status.title, cwd: status.cwd };
   }
+  const bot = await svc.home.getBot(botId);
+  if (bot) await syncExpertToGlobalMemorySafe(svc, bot);
   const created = await sessions.create({ cwd: status.cwd });
   try {
     await sessions.rename({ sessionId: created.sessionId, title: status.title });
@@ -519,38 +519,17 @@ export async function ensureBotChatSession(svc, { botId } = {}) {
   return { ok: true, botId, sessionId: created.sessionId, created: true, title: status.title, cwd: status.cwd };
 }
 
-// ---------- 记忆教条 / 遗忘 / 检索 / 补丁 / 做梦 / 双层同步 ----------
+// ---------- 记忆教条 / 遗忘 / 检索 / 补丁 / 做梦 / 统一目录收编 ----------
 
 async function expertMemoryDir(svc, bot) {
-  const settings = await svc.home.readSettings();
-  const globalRoot = svc.home.effectiveGlobalMemoryRoot(settings);
-  return path.join(globalRoot, 'experts', bot.dir || bot.id);
-}
-
-async function refreshExpertAgentsPointer(svc, bot, expDir) {
-  try {
-    const botAgentsPath = path.join(svc.home.botDir(bot.id), 'AGENTS.md');
-    const existing = await readFile(botAgentsPath, 'utf8').catch(() => '');
-    const marker = '## 专家分层记忆目录（L1/L2）';
-    const bodyWithoutOld = existing.includes(marker)
-      ? existing.slice(0, existing.indexOf(marker)).replace(/\s*$/, '')
-      : existing.replace(/\s*$/, '');
-    const pointer = [
-      '',
-      '',
-      marker,
-      `- 分层记忆目录：\`${expDir}/.memory/\`（\`NOW.md\`、\`architecture.md\`、\`decisions.md\`、\`pitfalls.md\`、\`timeline.md\`）`,
-      `- 冷原片归档：\`${expDir}/.memory/episodes/\`（仅复盘顺链接按需阅读）`,
-      '- 需要完整领域画像或决策详情时，请直接读取上述文件，不要只看摘要。',
-    ].join('\n');
-    await atomicWriteAbs(botAgentsPath, `${bodyWithoutOld}${pointer}\n`);
-  } catch { /* 刷新指针尽力而为 */ }
+  return resolveBotWorkspacePath(svc, bot);
 }
 
 async function syncExpertToGlobalMemorySafe(svc, bot, { instructions = null } = {}) {
   if (!bot || bot.kind !== 'expert') return;
   try {
-    const expDir = await expertMemoryDir(svc, bot);
+    const expDir = await resolveBotWorkspacePath(svc, bot);
+    if (!expDir) return;
     let instrText = typeof instructions === 'string' ? instructions : '';
     if (!instrText) {
       instrText = await readFile(path.join(svc.home.botDir(bot.id), 'instructions.md'), 'utf8').catch(() => '');
@@ -560,7 +539,8 @@ async function syncExpertToGlobalMemorySafe(svc, bot, { instructions = null } = 
     const active = (mem.entries ?? []).filter((e) => e.revokedAt === null && e.supersededBy === null && e.dormantAt === null);
     const initialRules = active.filter((e) => e.kind === 'rule' || e.kind === 'belief').map((e) => e.content);
     const initialProfiles = active.filter((e) => e.kind === 'profile').map((e) => e.content);
-    await ensureExpertMemoryScaffold(expDir, {
+    await ensureDirectoryMemoryScaffold(expDir, {
+      template: existsSync(path.join(expDir, '.memory')) ? 'project' : 'knowledge',
       name: bot.name,
       description: bot.description ?? '',
       instructions: instrText,
@@ -568,8 +548,7 @@ async function syncExpertToGlobalMemorySafe(svc, bot, { instructions = null } = 
       initialProfiles,
       now: svc.now(),
     });
-    await refreshExpertAgentsPointer(svc, bot, expDir);
-  } catch { /* 全局记忆同步尽力而为 */ }
+  } catch { /* 目录同步尽力而为 */ }
 }
 
 export async function teachFleetMemory(svc, { botId, kind, content, ref = null, userConfirmed = false } = {}) {
@@ -636,10 +615,17 @@ export async function teachFleetMemory(svc, { botId, kind, content, ref = null, 
       await svc.home.closeMatchingMemoryPatches(botId, { kind, content, refId: entry.id });
       await syncExpertToGlobalMemorySafe(svc, bot);
       if (bot.kind === 'expert') {
-        const expDir = await expertMemoryDir(svc, bot);
-        await writeWorkspaceMemoryEntry(expDir, {
-          kind, content, scope: 'shared', source: 'user', now: svc.now(),
-        }).catch(() => {});
+        const expDir = await resolveBotWorkspacePath(svc, bot);
+        if (expDir) {
+          await writeWorkspaceMemoryEntry(expDir, {
+            kind,
+            content,
+            scope: 'shared',
+            source: 'user',
+            template: existsSync(path.join(expDir, '.memory')) ? 'project' : 'knowledge',
+            now: svc.now(),
+          }).catch(() => {});
+        }
       }
       await svc.writeDispatchReceipt(`teach-direct-${entry.id}`, {
         kind: 'memory-teach-direct', botId, entryId: entry.id, memoryKind: kind, ref,
@@ -695,10 +681,17 @@ export async function teachFleetMemory(svc, { botId, kind, content, ref = null, 
   await svc.home.closeMatchingMemoryPatches(botId, { kind, content, refId: entry.id });
   await syncExpertToGlobalMemorySafe(svc, bot);
   if (bot.kind === 'expert') {
-    const expDir = await expertMemoryDir(svc, bot);
-    await writeWorkspaceMemoryEntry(expDir, {
-      kind, content, scope: 'shared', source: 'user', now: svc.now(),
-    }).catch(() => {});
+    const expDir = await resolveBotWorkspacePath(svc, bot);
+    if (expDir) {
+      await writeWorkspaceMemoryEntry(expDir, {
+        kind,
+        content,
+        scope: 'shared',
+        source: 'user',
+        template: existsSync(path.join(expDir, '.memory')) ? 'project' : 'knowledge',
+        now: svc.now(),
+      }).catch(() => {});
+    }
   }
   return {
     ok: true,
@@ -771,10 +764,11 @@ export async function searchFleetMemory(svc, { botId, workspaceId, kind, query }
       });
     }
     if (bot.kind === 'expert') {
-      const expDir = await expertMemoryDir(svc, bot);
-      if (existsSync(path.join(expDir, '.memory'))) {
-        const expMem = await readWorkspaceMemory(expDir, { kind: kind ?? null, query: query ?? null });
+      const expDir = await resolveBotWorkspacePath(svc, bot);
+      if (expDir && existsSync(expDir)) {
+        const expMem = await readDirectoryMemory(expDir, { query: query ?? null });
         for (const e of expMem.entries) {
+          if (kind && e.kind !== kind) continue;
           if (e.file === 'AGENTS.md' || seenTexts.has(e.content.trim())) continue;
           if ([...seenTexts].some((t) => e.content.includes(t))) continue;
           results.push({
@@ -837,16 +831,20 @@ export async function applyFleetMemoryPatch(svc, { botId, patchId, userConfirmed
     }
   } else if (bot?.kind === 'expert') {
     await syncExpertToGlobalMemorySafe(svc, bot);
-    const expDir = await expertMemoryDir(svc, bot);
-    for (const p of (patch.proposals ?? [])) {
-      if (p?.action === 'add' && typeof p.content === 'string') {
-        await writeWorkspaceMemoryEntry(expDir, {
-          kind: p.kind || 'rule',
-          content: p.content,
-          scope: 'shared',
-          source: patch.sourceType || 'user',
-          now: svc.now(),
-        }).catch(() => {});
+    const expDir = await resolveBotWorkspacePath(svc, bot);
+    if (expDir) {
+      const tpl = existsSync(path.join(expDir, '.memory')) ? 'project' : 'knowledge';
+      for (const p of (patch.proposals ?? [])) {
+        if (p?.action === 'add' && typeof p.content === 'string') {
+          await writeWorkspaceMemoryEntry(expDir, {
+            kind: p.kind || 'rule',
+            content: p.content,
+            scope: 'shared',
+            source: patch.sourceType || 'user',
+            template: tpl,
+            now: svc.now(),
+          }).catch(() => {});
+        }
       }
     }
   }
@@ -1044,25 +1042,86 @@ export async function syncProjectSharedMemory(_svc, _botId) {
   return { ok: true, synced: false, reason: 'deprecated-workspace-memory-first' };
 }
 
-export async function dreamExpertBot(svc, { botId, summary, upserts, timelineNote, episode, dryRun = false } = {}) {
+export async function ingestBotDoc(svc, {
+  botId,
+  sourcePath,
+  targetName = null,
+  allowSecrets = false,
+  sourceAction = 'keep',
+  userConfirmed = false,
+} = {}) {
+  if (typeof botId !== 'string' || botId === '' || typeof sourcePath !== 'string' || sourcePath.trim() === '') {
+    throw new FleetServiceError('INVALID_INPUT', 'botId and sourcePath are required');
+  }
+  const bot = await svc.home.getBot(botId);
+  if (!bot) throw new FleetServiceError('BOT_NOT_FOUND', `fleet bot not found: ${botId}`);
+  if (bot.kind === 'expert') {
+    await syncExpertToGlobalMemorySafe(svc, bot);
+  }
+  const dir = await resolveBotWorkspacePath(svc, bot);
+  if (!dir) {
+    throw new FleetServiceError('INVALID_INPUT', `bot ${botId} has no workspace directory`);
+  }
+  try {
+    const res = await ingestDocToBotDirectory(dir, {
+      sourcePath,
+      targetName,
+      allowSecrets: allowSecrets === true,
+      sourceAction,
+      userConfirmed: userConfirmed === true,
+      now: svc.now(),
+    });
+    if (res?.ingested) {
+      await svc.refreshRouterDirectoryCache?.();
+      await svc.writeDispatchReceipt(`ingest-${botId}-${Date.now()}`, {
+        kind: 'bot-doc-ingest',
+        botId,
+        targetName: res.targetName,
+        sourceAction: res.sourceAction ?? sourceAction,
+        sourceDeleted: res.sourceDeleted === true,
+        at: svc.now().toISOString(),
+      });
+    }
+    return { ...res, botId };
+  } catch (err) {
+    if (err?.code === 'SOURCE_NOT_FOUND' || err?.code === 'FILE_TOO_LARGE') {
+      throw new FleetServiceError('INVALID_INPUT', err.message);
+    }
+    throw err;
+  }
+}
+
+export async function dreamExpertBot(svc, {
+  botId,
+  summary,
+  upserts,
+  archiveDocs,
+  timelineNote,
+  episode,
+  allowSecrets = false,
+  dryRun = false,
+} = {}) {
   if (typeof botId !== 'string' || botId === '') {
     throw new FleetServiceError('INVALID_INPUT', 'botId is required');
   }
   const bot = await svc.home.getBot(botId);
   if (!bot) throw new FleetServiceError('BOT_NOT_FOUND', `fleet bot not found: ${botId}`);
   await syncExpertToGlobalMemorySafe(svc, bot);
-  const expDir = await expertMemoryDir(svc, bot);
+  const expDir = await resolveBotWorkspacePath(svc, bot);
+  const template = existsSync(path.join(expDir, '.memory')) ? 'project' : 'knowledge';
   try {
-    const res = await dreamWorkspaceMemory(expDir, {
+    const res = await dreamDirectoryMemory(expDir, {
+      template,
       summary,
       upserts,
+      archiveDocs,
       timelineNote,
       episode,
+      allowSecrets: allowSecrets === true,
       commitMemory: false,
       dryRun,
       now: svc.now(),
     });
-    await refreshExpertAgentsPointer(svc, bot, expDir);
     return { ...res, botId };
   } catch (err) {
     if (err?.code === 'SECRET_DETECTED') {
@@ -1072,7 +1131,16 @@ export async function dreamExpertBot(svc, { botId, summary, upserts, timelineNot
   }
 }
 
-export async function dreamWorkspace(svc, { workspaceId, summary, upserts, timelineNote, episode, commitMemory = false, dryRun = false } = {}) {
+export async function dreamWorkspace(svc, {
+  workspaceId,
+  summary,
+  upserts,
+  archiveDocs,
+  timelineNote,
+  episode,
+  commitMemory = false,
+  dryRun = false,
+} = {}) {
   if (typeof workspaceId !== 'string' || workspaceId === '') {
     throw new FleetServiceError('INVALID_INPUT', 'workspaceId is required');
   }
@@ -1083,11 +1151,14 @@ export async function dreamWorkspace(svc, { workspaceId, summary, upserts, timel
     throw new FleetServiceError('WORKSPACE_NOT_FOUND', `workspace path missing: ${ws.path}`);
   }
   try {
-    return await dreamWorkspaceMemory(ws.path, {
+    return await dreamDirectoryMemory(ws.path, {
+      template: 'project',
       summary,
       upserts,
+      archiveDocs,
       timelineNote,
       episode,
+      allowSecrets: false,
       commitMemory,
       dryRun,
       now: svc.now(),

@@ -1746,8 +1746,9 @@ window.__ModuleLoader__.load({
       const [editingId, setEditingId] = React.useState(null);
       const [editDraft, setEditDraft] = React.useState('');
       const [activeMemFile, setActiveMemFile] = React.useState(null);
-      const [editingFile, setEditingFile] = React.useState(false);
-      const [fileDraft, setFileDraft] = React.useState('');
+      const [activeArchiveFile, setActiveArchiveFile] = React.useState(null);
+      const [showArchives, setShowArchives] = React.useState(false);
+      const [showLegacyEntries, setShowLegacyEntries] = React.useState(false);
       const [topPatches, setTopPatches] = React.useState([]);
       const [botProposals, setBotProposals] = React.useState([]);
       const [pending, setPending] = React.useState(false);
@@ -1786,16 +1787,25 @@ window.__ModuleLoader__.load({
       }
 
       async function openMemory(botId) {
-        if (memoryFor === botId) { setMemoryFor(null); setMemory(null); setActiveMemFile(null); setEditingFile(false); return; }
+        if (memoryFor === botId) {
+          setMemoryFor(null);
+          setMemory(null);
+          setActiveMemFile(null);
+          setActiveArchiveFile(null);
+          setShowArchives(false);
+          setShowLegacyEntries(false);
+          return;
+        }
         setMemoryFor(botId);
         setMemoryDraft('');
         setEditingId(null);
-        setEditingFile(false);
+        setActiveArchiveFile(null);
+        setShowArchives(false);
+        setShowLegacyEntries(false);
         try {
           const m = await api(`fleet-bot/memory?botId=${encodeURIComponent(botId)}`);
           setMemory(m);
-          const firstFile = (m?.files ?? []).find((f) => f.name === '.memory/architecture.md')
-            ?? (m?.files ?? []).find((f) => f.name === '.memory/NOW.md')
+          const firstFile = (m?.files ?? []).find((f) => f.name === 'AGENTS.md')
             ?? (m?.files ?? [])[0]
             ?? null;
           setActiveMemFile(firstFile?.name ?? null);
@@ -1804,15 +1814,15 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const saveLayeredFile = (botId, fullName) => run(async () => {
-        const shortName = fullName.replace(/^\.memory\//, '');
-        await api('fleet-bot/dream', {
-          method: 'POST',
-          body: { botId, summary: `update ${shortName}`, upserts: { [shortName]: fileDraft } },
-        });
-        setEditingFile(false);
-        setMemory(await api(`fleet-bot/memory?botId=${encodeURIComponent(botId)}`));
-      }, t('memoryUpdated'));
+      const copyPath = (text) => {
+        if (!text) return;
+        try {
+          navigator.clipboard?.writeText(text);
+          showMessage(t('memPathCopied'), 'ok');
+        } catch {
+          showMessage(text, 'ok');
+        }
+      };
 
       const addMemory = (botId) => run(async () => {
         await api('fleet-bot/memory/add', { method: 'POST', body: { botId, kind: memoryKind, content: memoryDraft.trim(), source: 'user' } });
@@ -2017,35 +2027,172 @@ window.__ModuleLoader__.load({
                   bot.capabilities.map((cap) => h(Chip, { key: cap }, cap))) : null,
 
                 isExpanded ? h('div', { key: 'mem', style: { marginTop: 12, paddingTop: 12, borderTop: `1px solid ${T.border1}` } }, [
-                  memory === null ? h('p', { key: 'ld', className: 'fleet-sub' }, t('loading')) : [
-                    memory.source === 'workspace-memory' || memory.source === 'expert-memory'
-                      ? h('div', { key: 'layered-files', 'data-testid': `fleet-layered-memory-${bot.id}`, style: { marginBottom: 12 } }, [
-                        h('div', { key: 'note', className: 'fleet-between', style: { marginBottom: 8 } }, [
-                          h('span', { key: 'n', className: 'fleet-muted' },
-                            memory.source === 'expert-memory' ? t('memExpertLayeredNote') : t('memWorkspaceReadonlyNote')),
-                          h('div', { key: 'meta', className: 'fleet-row' }, [
-                            (memory.expertMemoryPath || memory.workspacePath) ? h('span', { key: 'p', className: 'fleet-muted fleet-mono' },
-                              memory.expertMemoryPath || memory.workspacePath) : null,
-                            (memory.episodesCount ?? 0) > 0 ? h(Chip, { key: 'ep' },
-                              t('memEpisodesCount').replace('{count}', String(memory.episodesCount))) : null,
+                  memory === null ? h('p', { key: 'ld', className: 'fleet-sub' }, t('loading')) : (() => {
+                    const isDirBacked = ['directory-memory', 'workspace-memory', 'expert-memory'].includes(memory.source);
+                    const legacyList = isDirBacked ? (memory.legacyEntries ?? []) : (memory.memory?.entries ?? []);
+                    const renderLegacyBlock = () => [
+                      h('div', { key: 'flt', className: 'fleet-between', style: { marginBottom: 10 }, 'data-testid': 'fleet-memory-filter' }, [
+                        h('div', { key: 'pills', className: 'fleet-pill-group' }, [
+                          ['all', 'rule', 'profile', 'experience', 'belief'].map((k) => h('button', {
+                            key: k,
+                            type: 'button',
+                            className: 'fleet-pill',
+                            'data-active': filterKind === k ? 'true' : 'false',
+                            onClick: () => setFilterKind(k),
+                            'data-testid': `fleet-memory-filter-${k}`,
+                          }, k === 'all' ? t('memFilterAll') : t(`memKind_${k}`))),
+                        ]),
+                        h('div', { key: 'rt', className: 'fleet-row' }, [
+                          h('span', { key: 'cnt', className: 'fleet-muted' }, `${t('memoryCount')}: ${legacyList.length}`),
+                          h('label', { key: 'ia', style: { display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: T.label2, cursor: 'pointer' } }, [
+                            h('input', {
+                              type: 'checkbox',
+                              checked: showInactive,
+                              onChange: (e) => setShowInactive(e.target.checked),
+                              'data-testid': 'fleet-memory-show-inactive',
+                            }),
+                            t('showInactiveMemories'),
                           ]),
                         ]),
-                        Array.isArray(memory.files) && memory.files.length > 0 ? h('div', { key: 'fbox' }, [
+                      ]),
+                      (() => {
+                        const visible = legacyList.filter((entry) => {
+                          if (filterKind !== 'all' && entry.kind !== filterKind) return false;
+                          if (!showInactive && (entry.revokedAt !== null || entry.supersededBy !== null)) return false;
+                          return true;
+                        });
+                        if (legacyList.length === 0) return h('div', { key: 'em', className: 'fleet-empty-box', 'data-testid': 'fleet-memory-empty' }, t('memoryEmpty'));
+                        if (visible.length === 0) return h('div', { key: 'em-f', className: 'fleet-empty-box', 'data-testid': 'fleet-memory-filter-empty' }, t('memoryEmpty'));
+                        return visible.map((entry) => {
+                          const isWorkspaceEntry = entry.source?.type === 'workspace';
+                          const formattedTime = formatTime(entry.createdAt, t);
+                          const srcType = entry.source?.type ?? 'legacy';
+                          const srcLabel = t(`memSrc_${srcType}`);
+                          return h('div', {
+                            key: entry.id,
+                            className: `fleet-card${entry.conflictsWith?.length > 0 ? ' fleet-card-error' : ''}`,
+                            style: { padding: '10px 12px', background: T.bgBase },
+                          }, [
+                            h('div', { key: 'er', className: 'fleet-between' }, [
+                              h('div', { key: 'l', className: 'fleet-row' }, [
+                                h(Chip, { key: 'k', tone: entry.revokedAt ? 'error' : 'info' }, t(`memKind_${entry.kind}`)),
+                                entry.scope === 'private' ? h(Chip, { key: 'sc' }, t('memScopePrivate')) : null,
+                                entry.revokedAt ? h(Chip, { key: 'rv', tone: 'error' }, t('memoryRevokedChip')) : null,
+                                entry.dormantAt ? h(Chip, { key: 'dm', tone: 'warn' }, t('memDormantChip')) : null,
+                                entry.supersededBy ? h(Chip, { key: 'sp', tone: 'warn' }, t('memSupersededChip')) : null,
+                                entry.conflictsWith?.length > 0 ? h(Chip, { key: 'cf', tone: 'error' }, t('memConflictChip')) : null,
+                                h('span', { key: 'src', className: 'fleet-muted' },
+                                  `${srcLabel}${entry.source?.ref ? ` · ${entry.source.ref}` : ''}${formattedTime ? ` · ${formattedTime}` : ''}`),
+                              ]),
+                              !isWorkspaceEntry ? h('div', { key: 'r', className: 'fleet-row' }, [
+                                entry.revokedAt ? h(Button, { key: 'rsb', small: true, pending, testid: `fleet-memory-restore-${entry.id}`, onClick: () => restoreMemory(bot.id, entry.id) }, t('restoreMemory')) : null,
+                                !entry.revokedAt ? h(Button, { key: 'rvb', small: true, ghost: true, pending, onClick: () => revokeMemory(bot.id, entry.id) }, t('revokeMemory')) : null,
+                                !entry.revokedAt && editingId !== entry.id ? h(Button, {
+                                  key: 'edb', small: true, ghost: true, pending, testid: `fleet-memory-edit-${entry.id}`,
+                                  onClick: () => { setEditingId(entry.id); setEditDraft(entry.content); },
+                                }, t('editMemory')) : null,
+                                h(Button, { key: 'dlb', small: true, danger: true, pending, onClick: () => deleteMemory(bot.id, entry.id) }, t('deleteMemory')),
+                              ]) : null,
+                            ]),
+                            editingId === entry.id
+                              ? h('div', { key: 'ec-edit', className: 'fleet-row', style: { marginTop: 8 } }, [
+                                h('input', {
+                                  className: 'fleet-input', style: { flex: 1 }, 'data-testid': `fleet-memory-edit-input-${entry.id}`,
+                                  value: editDraft, onChange: (e) => setEditDraft(e.target.value),
+                                }),
+                                h(Button, {
+                                  key: 'sv', primary: true, small: true, pending,
+                                  disabled: editDraft.trim() === '' || editDraft === entry.content,
+                                  testid: `fleet-memory-edit-save-${entry.id}`,
+                                  onClick: () => saveMemoryEdit(bot.id, entry.id),
+                                }, t('saveMemory')),
+                                h(Button, { key: 'cc', small: true, onClick: () => { setEditingId(null); setEditDraft(''); } }, t('cancel')),
+                              ])
+                              : h('div', { key: 'ec', className: 'fleet-pre', style: { marginTop: 6 } }, entry.content),
+                            entry.conflictsWith?.length > 0 && memory.memory?.entries ? h('div', { key: 'cf', style: { marginTop: 8 } },
+                              entry.conflictsWith.map((otherId) => {
+                                const other = memory.memory.entries.find((e) => e.id === otherId);
+                                if (!other) return null;
+                                return h('div', {
+                                  key: otherId, 'data-testid': `fleet-conflict-${entry.id}-${otherId}`,
+                                  className: 'fleet-question-box',
+                                }, [
+                                  h('div', { key: 'l', className: 'fleet-muted' }, t('conflictPairLabel')),
+                                  h('div', { key: 't', className: 'fleet-pre', style: { marginTop: 2 } }, `[${t(`memKind_${other.kind}`)}] ${other.content}`),
+                                ]);
+                              })) : null,
+                          ]);
+                        });
+                      })(),
+                      !isDirBacked ? h('div', { key: 'add', className: 'fleet-row', style: { marginTop: 10 } }, [
+                        h('select', {
+                          key: 'kind', className: 'fleet-select', style: { flex: 'none', width: 136 }, value: memoryKind,
+                          'data-testid': 'fleet-memory-kind',
+                          onChange: (e) => setMemoryKind(e.target.value),
+                        }, ['rule', 'profile', 'experience', 'belief'].map((k) => h('option', { key: k, value: k }, t(`memKind_${k}`)))),
+                        h('input', {
+                          key: 'in', className: 'fleet-input', style: { flex: 1 }, 'data-testid': 'fleet-memory-input',
+                          placeholder: t('memoryAddPlaceholder'), value: memoryDraft,
+                          onChange: (e) => setMemoryDraft(e.target.value),
+                        }),
+                        h(Button, {
+                          key: 'ab', primary: true, pending, disabled: memoryDraft.trim() === '',
+                          testid: 'fleet-memory-add', onClick: () => addMemory(bot.id),
+                        }, t('memoryAddButton')),
+                      ]) : null,
+                    ];
+
+                    if (!isDirBacked) return renderLegacyBlock();
+
+                    const dirPath = memory.workspacePath || memory.expertMemoryPath || '';
+                    const isKnowledge = memory.template === 'knowledge' || bot.kind === 'expert';
+                    const allFiles = Array.isArray(memory.files) ? memory.files : [];
+                    const archives = Array.isArray(memory.archives) ? memory.archives : [];
+                    const archivesCount = memory.episodesCount ?? archives.length ?? 0;
+                    const docDisplayName = (f) => {
+                      const clean = f.name.replace(/^\.memory\//, '');
+                      return f.label ? `${f.label} (${clean})` : clean;
+                    };
+
+                    return [
+                      h('div', { key: 'dir-mem', 'data-testid': `fleet-layered-memory-${bot.id}`, style: { marginBottom: 8 } }, [
+                        h('div', { key: 'hdr', className: 'fleet-between', style: { marginBottom: 8, gap: 8, flexWrap: 'wrap' } }, [
+                          h('div', { key: 'l', className: 'fleet-row', style: { flexWrap: 'wrap' } }, [
+                            h(Chip, { key: 'tpl', tone: isKnowledge ? 'active' : 'info' },
+                              isKnowledge ? t('templateKnowledgeChip') : t('templateProjectChip')),
+                            h('span', { key: 'hint', className: 'fleet-muted' },
+                              isKnowledge ? t('memExpertLayeredNote') : t('memWorkspaceReadonlyNote')),
+                          ]),
+                          h('div', { key: 'r', className: 'fleet-row' }, [
+                            dirPath ? h(Button, {
+                              key: 'cp', small: true, ghost: true,
+                              onClick: () => copyPath(dirPath),
+                            }, t('memCopyPath')) : null,
+                            h(Button, {
+                              key: 'open-sidebar', small: true, primary: true,
+                              onClick: () => chatWith(bot.id),
+                            }, t('memOpenInSessionSidebar')),
+                          ]),
+                        ]),
+                        dirPath ? h('div', {
+                          key: 'path',
+                          className: 'fleet-muted fleet-mono',
+                          style: { fontSize: 11, marginBottom: 8, wordBreak: 'break-all' },
+                        }, dirPath) : null,
+
+                        allFiles.length > 0 ? h('div', { key: 'fbox', style: { marginBottom: 10 } }, [
                           h('div', { key: 'ftabs', className: 'fleet-pill-group', style: { marginBottom: 8, flexWrap: 'wrap' } },
-                            memory.files.map((f) => h('button', {
+                            allFiles.map((f) => h('button', {
                               key: f.name,
                               type: 'button',
                               className: 'fleet-pill',
-                              'data-active': (activeMemFile ?? memory.files[0]?.name) === f.name ? 'true' : 'false',
+                              'data-active': (activeMemFile ?? allFiles[0]?.name) === f.name ? 'true' : 'false',
                               'data-testid': `fleet-mem-file-${bot.id}-${f.name}`,
-                              onClick: () => { setActiveMemFile(f.name); setEditingFile(false); },
-                            }, `${f.name.replace(/^\.memory\//, '')} (${f.lines})`))),
+                              onClick: () => setActiveMemFile(f.name),
+                            }, `${docDisplayName(f)} · ${f.lines}`))),
                           (() => {
-                            const curFile = memory.files.find((f) => f.name === activeMemFile) ?? memory.files[0];
+                            const curFile = allFiles.find((f) => f.name === activeMemFile) ?? allFiles[0];
                             if (!curFile) return null;
-                            const shortName = curFile.name.replace(/^\.memory\//, '');
-                            const canEdit = memory.source === 'expert-memory'
-                              && ['NOW.md', 'architecture.md', 'decisions.md', 'pitfalls.md'].includes(shortName);
                             return h('div', {
                               key: 'fbody',
                               style: {
@@ -2053,146 +2200,64 @@ window.__ModuleLoader__.load({
                                 background: T.bgBase,
                               },
                             }, [
-                              canEdit ? h('div', { key: 'fbar', className: 'fleet-row', style: { justifyContent: 'flex-end', marginBottom: 6 } }, [
-                                !editingFile ? h(Button, {
-                                  key: 'ed', small: true, ghost: true,
-                                  onClick: () => { setEditingFile(true); setFileDraft(curFile.content ?? ''); },
-                                }, t('editMemory')) : [
-                                  h(Button, {
-                                    key: 'sv', small: true, primary: true, pending,
-                                    onClick: () => saveLayeredFile(bot.id, curFile.name),
-                                  }, t('saveMemory')),
-                                  h(Button, {
-                                    key: 'cc', small: true,
-                                    onClick: () => setEditingFile(false),
-                                  }, t('cancel')),
-                                ],
-                              ]) : null,
-                              editingFile && canEdit
-                                ? h('textarea', {
-                                  key: 'ta', className: 'fleet-textarea fleet-mono', rows: 10,
-                                  value: fileDraft, onChange: (e) => setFileDraft(e.target.value),
-                                })
-                                : h('pre', {
-                                  key: 'pre', className: 'fleet-pre',
-                                  style: { maxHeight: 260, overflowY: 'auto', margin: 0 },
-                                }, curFile.content ?? ''),
+                              h('div', { key: 'fbar', className: 'fleet-between', style: { marginBottom: 6 } }, [
+                                h('span', { key: 'fn', className: 'fleet-muted fleet-mono', style: { fontSize: 11 } }, curFile.name),
+                                h('span', { key: 'ro', className: 'fleet-muted', style: { fontSize: 11 } }, t('memQuickPeekHint')),
+                              ]),
+                              h('pre', {
+                                key: 'pre', className: 'fleet-pre',
+                                style: { maxHeight: 240, overflowY: 'auto', margin: 0 },
+                              }, curFile.content ?? ''),
                             ]);
                           })(),
-                        ]) : null,
-                      ])
-                      : null,
-                    h('div', { key: 'flt', className: 'fleet-between', style: { marginBottom: 10 }, 'data-testid': 'fleet-memory-filter' }, [
-                      h('div', { key: 'pills', className: 'fleet-pill-group' }, [
-                        ['all', 'rule', 'profile', 'experience', 'belief'].map((k) => h('button', {
-                          key: k,
-                          type: 'button',
-                          className: 'fleet-pill',
-                          'data-active': filterKind === k ? 'true' : 'false',
-                          onClick: () => setFilterKind(k),
-                          'data-testid': `fleet-memory-filter-${k}`,
-                        }, k === 'all' ? t('memFilterAll') : t(`memKind_${k}`))),
-                      ]),
-                      h('div', { key: 'rt', className: 'fleet-row' }, [
-                        h('span', { key: 'cnt', className: 'fleet-muted' }, `${t('memoryCount')}: ${memory.memory?.entries?.length ?? 0}`),
-                        h('label', { key: 'ia', style: { display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: T.label2, cursor: 'pointer' } }, [
-                          h('input', {
-                            type: 'checkbox',
-                            checked: showInactive,
-                            onChange: (e) => setShowInactive(e.target.checked),
-                            'data-testid': 'fleet-memory-show-inactive',
-                          }),
-                          t('showInactiveMemories'),
-                        ]),
-                      ]),
-                    ]),
-                    (() => {
-                      const all = memory.memory?.entries ?? [];
-                      const visible = all.filter((entry) => {
-                        if (filterKind !== 'all' && entry.kind !== filterKind) return false;
-                        if (!showInactive && (entry.revokedAt !== null || entry.supersededBy !== null)) return false;
-                        return true;
-                      });
-                      if (all.length === 0) return h('div', { key: 'em', className: 'fleet-empty-box', 'data-testid': 'fleet-memory-empty' }, t('memoryEmpty'));
-                      if (visible.length === 0) return h('div', { key: 'em-f', className: 'fleet-empty-box', 'data-testid': 'fleet-memory-filter-empty' }, t('memoryEmpty'));
-                      return visible.map((entry) => {
-                        const isWorkspaceEntry = entry.source?.type === 'workspace';
-                        const formattedTime = formatTime(entry.createdAt, t);
-                        const srcType = entry.source?.type ?? 'legacy';
-                        const srcLabel = t(`memSrc_${srcType}`);
-                        return h('div', {
-                          key: entry.id,
-                          className: `fleet-card${entry.conflictsWith?.length > 0 ? ' fleet-card-error' : ''}`,
-                          style: { padding: '10px 12px', background: T.bgBase },
-                        }, [
-                          h('div', { key: 'er', className: 'fleet-between' }, [
-                            h('div', { key: 'l', className: 'fleet-row' }, [
-                              h(Chip, { key: 'k', tone: entry.revokedAt ? 'error' : 'info' }, t(`memKind_${entry.kind}`)),
-                              entry.scope === 'private' ? h(Chip, { key: 'sc' }, t('memScopePrivate')) : null,
-                              entry.revokedAt ? h(Chip, { key: 'rv', tone: 'error' }, t('memoryRevokedChip')) : null,
-                              entry.dormantAt ? h(Chip, { key: 'dm', tone: 'warn' }, t('memDormantChip')) : null,
-                              entry.supersededBy ? h(Chip, { key: 'sp', tone: 'warn' }, t('memSupersededChip')) : null,
-                              entry.conflictsWith?.length > 0 ? h(Chip, { key: 'cf', tone: 'error' }, t('memConflictChip')) : null,
-                              h('span', { key: 'src', className: 'fleet-muted' },
-                                `${srcLabel}${entry.source?.ref ? ` · ${entry.source.ref}` : ''}${formattedTime ? ` · ${formattedTime}` : ''}`),
-                            ]),
-                            !isWorkspaceEntry ? h('div', { key: 'r', className: 'fleet-row' }, [
-                              entry.revokedAt ? h(Button, { key: 'rsb', small: true, pending, testid: `fleet-memory-restore-${entry.id}`, onClick: () => restoreMemory(bot.id, entry.id) }, t('restoreMemory')) : null,
-                              !entry.revokedAt ? h(Button, { key: 'rvb', small: true, ghost: true, pending, onClick: () => revokeMemory(bot.id, entry.id) }, t('revokeMemory')) : null,
-                              !entry.revokedAt && editingId !== entry.id ? h(Button, {
-                                key: 'edb', small: true, ghost: true, pending, testid: `fleet-memory-edit-${entry.id}`,
-                                onClick: () => { setEditingId(entry.id); setEditDraft(entry.content); },
-                              }, t('editMemory')) : null,
-                              h(Button, { key: 'dlb', small: true, danger: true, pending, onClick: () => deleteMemory(bot.id, entry.id) }, t('deleteMemory')),
-                            ]) : null,
+                        ]) : h('div', { key: 'nof', className: 'fleet-empty-box', style: { marginBottom: 10 } }, t('memoryEmpty')),
+
+                        h('div', { key: 'arbox', style: { padding: '8px 10px', borderRadius: 8, border: `1px solid ${T.border1}`, background: T.bgBase } }, [
+                          h('div', { key: 'arhdr', className: 'fleet-between' }, [
+                            h('span', { key: 'arl', className: 'fleet-muted' },
+                              t('memArchivesHeader').replace('{count}', String(archivesCount))),
+                            archivesCount > 0 ? h(Button, {
+                              key: 'artgl', small: true, ghost: true,
+                              testid: `fleet-mem-archives-toggle-${bot.id}`,
+                              onClick: () => {
+                                const next = !showArchives;
+                                setShowArchives(next);
+                                if (next && !activeArchiveFile && archives[0]) setActiveArchiveFile(archives[0].name);
+                              },
+                            }, showArchives ? t('memoryHide') : t('memArchivesExpand')) : null,
                           ]),
-                          editingId === entry.id
-                            ? h('div', { key: 'ec-edit', className: 'fleet-row', style: { marginTop: 8 } }, [
-                              h('input', {
-                                className: 'fleet-input', style: { flex: 1 }, 'data-testid': `fleet-memory-edit-input-${entry.id}`,
-                                value: editDraft, onChange: (e) => setEditDraft(e.target.value),
-                              }),
-                              h(Button, {
-                                key: 'sv', primary: true, small: true, pending,
-                                disabled: editDraft.trim() === '' || editDraft === entry.content,
-                                testid: `fleet-memory-edit-save-${entry.id}`,
-                                onClick: () => saveMemoryEdit(bot.id, entry.id),
-                              }, t('saveMemory')),
-                              h(Button, { key: 'cc', small: true, onClick: () => { setEditingId(null); setEditDraft(''); } }, t('cancel')),
-                            ])
-                            : h('div', { key: 'ec', className: 'fleet-pre', style: { marginTop: 6 } }, entry.content),
-                          entry.conflictsWith?.length > 0 && memory.memory?.entries ? h('div', { key: 'cf', style: { marginTop: 8 } },
-                            entry.conflictsWith.map((otherId) => {
-                              const other = memory.memory.entries.find((e) => e.id === otherId);
-                              if (!other) return null;
-                              return h('div', {
-                                key: otherId, 'data-testid': `fleet-conflict-${entry.id}-${otherId}`,
-                                className: 'fleet-question-box',
-                              }, [
-                                h('div', { key: 'l', className: 'fleet-muted' }, t('conflictPairLabel')),
-                                h('div', { key: 't', className: 'fleet-pre', style: { marginTop: 2 } }, `[${t(`memKind_${other.kind}`)}] ${other.content}`),
-                              ]);
-                            })) : null,
-                        ]);
-                      });
-                    })(),
-                    h('div', { key: 'add', className: 'fleet-row', style: { marginTop: 10 } }, [
-                      h('select', {
-                        key: 'kind', className: 'fleet-select', style: { flex: 'none', width: 136 }, value: memoryKind,
-                        'data-testid': 'fleet-memory-kind',
-                        onChange: (e) => setMemoryKind(e.target.value),
-                      }, ['rule', 'profile', 'experience', 'belief'].map((k) => h('option', { key: k, value: k }, t(`memKind_${k}`)))),
-                      h('input', {
-                        key: 'in', className: 'fleet-input', style: { flex: 1 }, 'data-testid': 'fleet-memory-input',
-                        placeholder: t('memoryAddPlaceholder'), value: memoryDraft,
-                        onChange: (e) => setMemoryDraft(e.target.value),
-                      }),
-                      h(Button, {
-                        key: 'ab', primary: true, pending, disabled: memoryDraft.trim() === '',
-                        testid: 'fleet-memory-add', onClick: () => addMemory(bot.id),
-                      }, t('memoryAddButton')),
-                    ]),
-                  ],
+                          archivesCount === 0
+                            ? h('div', { key: 'arempty', className: 'fleet-muted', style: { fontSize: 11, marginTop: 4 } }, t('memArchiveEmptyHint'))
+                            : showArchives ? h('div', { key: 'arlist', style: { marginTop: 8 } }, [
+                              h('div', { key: 'arpills', className: 'fleet-pill-group', style: { marginBottom: 8, flexWrap: 'wrap' } },
+                                archives.map((af) => h('button', {
+                                  key: af.name,
+                                  type: 'button',
+                                  className: 'fleet-pill',
+                                  'data-active': (activeArchiveFile ?? archives[0]?.name) === af.name ? 'true' : 'false',
+                                  onClick: () => setActiveArchiveFile(af.name),
+                                }, `${af.fileName ?? af.name}${af.lines != null ? ` · ${af.lines}` : ''}`))),
+                              (() => {
+                                const curAr = archives.find((af) => af.name === activeArchiveFile) ?? archives[0];
+                                if (!curAr) return null;
+                                return h('pre', {
+                                  key: 'arpre', className: 'fleet-pre',
+                                  style: { maxHeight: 200, overflowY: 'auto', margin: 0 },
+                                }, curAr.content ?? '');
+                              })(),
+                            ]) : null,
+                        ]),
+
+                        legacyList.length > 0 ? h('div', { key: 'legacy-wrap', style: { marginTop: 10 } }, [
+                          h(Button, {
+                            key: 'ltgl', small: true, ghost: true,
+                            onClick: () => setShowLegacyEntries((v) => !v),
+                          }, t('memLegacyDrawerTitle').replace('{count}', String(legacyList.length))),
+                          showLegacyEntries ? h('div', { key: 'lbody', style: { marginTop: 8 } }, renderLegacyBlock()) : null,
+                        ]) : null,
+                      ]),
+                    ];
+                  })(),
                 ]) : null,
               ]);
             })),
@@ -3661,9 +3726,19 @@ window.__ModuleLoader__.load({
         showInactiveMemories: 'Show revoked/superseded',
         memScopeShared: 'shared',
         memScopePrivate: 'private',
-        memWorkspaceReadonlyNote: "Project memory is stored directly in the repository's .memory/ directory.",
-        memExpertLayeredNote: 'Expert bot layered memory (.memory/ L0-L2) supports rich domain docs & episodes.',
+        memWorkspaceReadonlyNote: "Project directory memory (.memory/ + AGENTS.md).",
+        memExpertLayeredNote: 'Knowledge directory memory (AGENTS.md + topic docs + archive/).',
         memEpisodesCount: '{count} episode(s)',
+        templateProjectChip: 'Project directory',
+        templateKnowledgeChip: 'Knowledge directory',
+        memCopyPath: 'Copy path',
+        memPathCopied: 'Directory path copied.',
+        memOpenInSessionSidebar: 'Open chat (view/edit in sidebar)',
+        memQuickPeekHint: 'Quick peek · edit or view full Markdown inside Bot chat sidebar',
+        memArchivesHeader: 'Archive / Discussion episodes ({count})',
+        memArchivesExpand: 'Browse archive',
+        memArchiveEmptyHint: 'No archived docs or episodes yet; retired docs move here automatically.',
+        memLegacyDrawerTitle: 'Legacy entries ({count})',
         settingsSection: 'Fleet Settings',
         settingsControlRoot: 'Fleet home',
         settingsIgnored: 'Ignored workspace paths',
@@ -4041,9 +4116,19 @@ window.__ModuleLoader__.load({
         showInactiveMemories: '显示已撤回/已取代',
         memScopeShared: '共享',
         memScopePrivate: '私有',
-        memWorkspaceReadonlyNote: '项目长期记忆保存在仓库 .memory/ 目录中，可通过对话或 Git 管理。',
-        memExpertLayeredNote: '专家 Bot 已启用与工作区同源的分层记忆目录（.memory/ + episodes/），保留完整领域画像。',
+        memWorkspaceReadonlyNote: '工程目录记忆（AGENTS.md + .memory/ 架构文件）。',
+        memExpertLayeredNote: '知识目录记忆（AGENTS.md 索引 + 专题文档 + archive/）。',
         memEpisodesCount: '{count} 篇讨论原片',
+        templateProjectChip: '工程目录',
+        templateKnowledgeChip: '知识目录',
+        memCopyPath: '复制路径',
+        memPathCopied: '目录路径已复制。',
+        memOpenInSessionSidebar: '进 Bot 会话（原生边栏看/改）',
+        memQuickPeekHint: '只读速览 · 在 Bot 会话右侧栏看排版或直接让它修改',
+        memArchivesHeader: '归档 / 讨论原片（{count} 份）',
+        memArchivesExpand: '浏览归档',
+        memArchiveEmptyHint: '暂无归档或原片；过时文档和长讨论原片后续会收到这里，平时不占上下文。',
+        memLegacyDrawerTitle: '旧版兼容条目（{count}）',
         settingsSection: 'Fleet 设置',
         settingsControlRoot: 'Fleet 主目录',
         settingsIgnored: '忽略的工作区路径',

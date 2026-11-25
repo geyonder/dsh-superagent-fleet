@@ -229,8 +229,8 @@
   "showInactiveMemories": "Show revoked/superseded",
   "memScopeShared": "shared",
   "memScopePrivate": "private",
-  "memWorkspaceReadonlyNote": "Project memory is stored directly in the repository's .memory/ directory.",
-  "memExpertLayeredNote": "Expert bot layered memory (.memory/ L0-L2) supports rich domain docs & episodes.",
+  "memWorkspaceReadonlyNote": "Project directory memory (.memory/ + AGENTS.md).",
+  "memExpertLayeredNote": "Knowledge directory memory (AGENTS.md + topic docs + archive/).",
   "memEpisodesCount": "{count} episode(s)",
   "settingsSection": "Fleet Settings",
   "settingsControlRoot": "Fleet home",
@@ -379,5 +379,15 @@
   "interactionCustomPlaceholder": "Optional note or custom answer…",
   "timeJustNow": "just now",
   "timeMinutesAgo": "{n}m ago",
-  "timeHoursAgo": "{n}h ago"
+  "timeHoursAgo": "{n}h ago",
+  "templateProjectChip": "Project directory",
+  "templateKnowledgeChip": "Knowledge directory",
+  "memCopyPath": "Copy path",
+  "memPathCopied": "Directory path copied.",
+  "memOpenInSessionSidebar": "Open chat (view/edit in sidebar)",
+  "memQuickPeekHint": "Quick peek · edit or view full Markdown inside Bot chat sidebar",
+  "memArchivesHeader": "Archive / Discussion episodes ({count})",
+  "memArchivesExpand": "Browse archive",
+  "memArchiveEmptyHint": "No archived docs or episodes yet; retired docs move here automatically.",
+  "memLegacyDrawerTitle": "Legacy entries ({count})"
 }

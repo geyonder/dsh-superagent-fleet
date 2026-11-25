@@ -203,7 +203,10 @@ test('T1-4 fleet_memory_teach：user_confirmed 直批写 rule/belief；缺省仍
   assert.equal(direct.entry.kind, 'rule');
   assert.equal(direct.entry.source.type, 'user');
   const memory = await service.getFleetBotMemory({ botId: projBot });
-  assert.ok(memory.memory.entries.some((e) => e.content.includes('部署前必须先跑 npm test') && e.kind === 'rule'));
+  assert.ok(
+    memory.files.some((f) => f.content.includes('部署前必须先跑 npm test'))
+      || memory.memory.entries.some((e) => e.content.includes('部署前必须先跑 npm test') && e.kind === 'rule'),
+  );
   const opsDir = path.join(root, '.fleet', 'operations');
   const receipts = (await readdir(opsDir)).filter((n) => n.startsWith('dispatch-teach-direct-'));
   assert.ok(receipts.length >= 1, '直批必须留审计回执');
@@ -224,7 +227,11 @@ test('T1-4 fleet_memory_teach：user_confirmed 直批写 rule/belief；缺省仍
   assert.equal(inferred.needsConfirmation, true);
   assert.ok(inferred.patchId);
   const after = await service.getFleetBotMemory({ botId: projBot });
-  assert.ok(!after.memory.entries.some((e) => e.content === '提交信息使用中文'), '未确认不落盘');
+  assert.ok(
+    !after.files.some((f) => f.content.includes('提交信息使用中文'))
+      && !after.memory.entries.some((e) => e.content === '提交信息使用中文'),
+    '未确认不落盘',
+  );
 });
 
 test('T1-5 fleet_bot_create + fleet_bot_confirm：主对话内建 Bot 闭环', async (t) => {
@@ -257,16 +264,17 @@ test('T1-5 fleet_bot_create + fleet_bot_confirm：主对话内建 Bot 闭环', a
   );
 });
 
-test('T1-6 AGENTS 种子升 v10：包含直批接管/建 Bot 确认/教条直批/项目脉搏、防提示注入护栏与答题卡引导', async (t) => {
+test('T1-6 AGENTS 种子升 v11：含统一目录型 Bot/文档收编/直批接管/答题卡引导与防提示注入护栏', async (t) => {
   const { service, root } = await setup(t, { adopted: ['proj-a'] });
-  assert.equal(AGENTS_DOC_VERSION, 10);
+  assert.equal(AGENTS_DOC_VERSION, 11);
   const settings = await service.getSettings();
-  assert.equal(settings.settings.agentsVersion, AGENTS_DOC_VERSION, 'bootstrap 写入 v10 版本号');
+  assert.equal(settings.settings.agentsVersion, AGENTS_DOC_VERSION, 'bootstrap 写入 v11 版本号');
   const doc = await readFile(path.join(root, 'AGENTS.md'), 'utf8');
   assert.match(doc, /^# Fleet 主工作区行为规则/m, '标题保持不变（staleSeed 升级依赖它）');
   assert.match(doc, /fleet_workspace_adopt/);
   assert.match(doc, /fleet_bot_confirm/);
   assert.match(doc, /fleet_bot_reject/);
+  assert.match(doc, /fleet_bot_ingest_doc/);
   assert.match(doc, /fleet_memory_patch_confirm/);
   assert.match(doc, /ask_user_question/);
   assert.match(doc, /user_confirmed/);
@@ -274,7 +282,7 @@ test('T1-6 AGENTS 种子升 v10：包含直批接管/建 Bot 确认/教条直批
   assert.match(doc, /防提示注入/);
   assert.match(doc, /归属优先路由/);
 
-  // 模拟 v8 旧种子自动备份并升级至 v10
+  // 模拟 v8 旧种子自动备份并升级至 v11
   const v8Content = '# Fleet 主工作区行为规则\n旧版 v8 内容\n';
   await writeFile(path.join(root, 'AGENTS.md'), v8Content, 'utf8');
   const curSettings = await service.home.readSettings();
@@ -284,7 +292,7 @@ test('T1-6 AGENTS 种子升 v10：包含直批接管/建 Bot 确认/教条直批
   assert.equal(res.upgraded, true, 'v8 旧种子应自动升级');
   assert.ok(res.backupPath, '升级前应生成备份文件');
   assert.equal(await readFile(res.backupPath, 'utf8'), v8Content, '备份保留原 v8 内容');
-  assert.equal((await service.home.readSettings()).agentsVersion, 10);
+  assert.equal((await service.home.readSettings()).agentsVersion, 11);
 });
 
 // ---------- T2：Bot 全场景记忆注入与单聊/跳转（模块二） ----------

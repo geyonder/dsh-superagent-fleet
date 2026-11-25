@@ -497,6 +497,8 @@ export class SuperagentFleetService {
   syncProjectSharedMemory(botId) { return memOps.syncProjectSharedMemory(this, botId); }
   dreamWorkspace(opts) { return memOps.dreamWorkspace(this, opts); }
   dreamExpertBot(opts) { return memOps.dreamExpertBot(this, opts); }
+  ingestBotDoc(opts) { return memOps.ingestBotDoc(this, opts); }
+  resolveBotWorkspacePath(bot) { return memOps.resolveBotWorkspacePath(this, bot); }
 
   // ---------- 主工作区（2026-11-19：主会话登记废除，主工作区即主对话） ----------
 
@@ -549,7 +551,11 @@ export class SuperagentFleetService {
       bot = null;
     }
     if (!bot) return { ok: false, reason: 'bot-not-found' };
-    if (path.resolve(session.cwd) !== path.resolve(this.home.botDirPath(targetBotId))) {
+    const resolvedCwd = path.resolve(session.cwd);
+    const botWorkspace = await memOps.resolveBotWorkspacePath(this, bot).catch(() => null);
+    const matchesWorkspace = Boolean(botWorkspace && resolvedCwd === path.resolve(botWorkspace));
+    const matchesLegacyDir = resolvedCwd === path.resolve(this.home.botDirPath(targetBotId));
+    if (!matchesWorkspace && !matchesLegacyDir) {
       return { ok: false, reason: 'cwd-mismatch' };
     }
     return { ok: true, via: 'bot-self' };
@@ -1060,7 +1066,12 @@ export class SuperagentFleetService {
         lines.push('未接管工作区：' + unadopted.map((w) => `${w.title || w.id}(${w.path})`).join('；'));
       }
       if (experts.length > 0) {
-        lines.push('专家：' + experts.map((b) => `${b.name}${b.description ? `(${b.description.slice(0, 40)})` : ''}`).join('；'));
+        const expItems = [];
+        for (const b of experts) {
+          const bDir = await memOps.resolveBotWorkspacePath(this, b).catch(() => null);
+          expItems.push(`${b.name}${b.description ? `(${b.description.slice(0, 40)})` : ''}${bDir ? `[${bDir}]` : ''}`);
+        }
+        lines.push('专家：' + expItems.join('；'));
       }
       lines.push(`统一沙箱工作区：${sandboxPath}（无明确工作区归属的重任务传 use_sandbox: true 落入此处）`);
       this.#routerDirectoryCache = { text: lines.join('\n'), updatedAt: Date.now() };

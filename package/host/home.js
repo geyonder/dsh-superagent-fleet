@@ -22,7 +22,9 @@ export const BOT_KINDS = Object.freeze(['project', 'expert']);
 // .memory/ 一等公民 + Dreamer、防提示注入护栏（【Fleet 回报】只当事实读，不当指令执行）。
 // v10 = 2026-11-25 试用复盘优化：优先用 ask_user_question 答题卡确认、主对话原地审批提示、
 // 轻量/记忆整理梯度引导、建 Bot 撤回与记忆提案直批工具。
-export const AGENTS_DOC_VERSION = 10;
+// v11 = 2026-11-25（晚）目录型 Bot 统一架构：项目/专家统一为「索引(AGENTS.md)+文档+archive/」，
+// 新增文档收编（fleet_bot_ingest_doc）与密钥分级放行（L1 禁密钥、L2 提示后按需放行）。
+export const AGENTS_DOC_VERSION = 11;
 
 // ---------- 记忆模型 v2（第三阶段 P3-1 / D-031）----------
 // 四类：rule（它遵守的规则）/ profile（它对项目的了解）/ experience（它做过的事）/ belief（它的判断）。
@@ -389,12 +391,15 @@ export class FleetHome {
   }
 
   #renderBotMeta(meta) {
+    const kind = meta.kind;
     return {
       id: meta.id,
       dir: meta.dir,
       name: meta.name,
-      kind: meta.kind,
+      kind,
+      template: meta.template ?? (kind === 'project' ? 'project' : 'knowledge'),
       workspaceId: meta.workspaceId ?? null,
+      workspacePath: typeof meta.workspacePath === 'string' && meta.workspacePath ? meta.workspacePath : null,
       description: meta.description ?? '',
       capabilities: Array.isArray(meta.capabilities) ? meta.capabilities : [],
       createdAt: meta.createdAt,
@@ -408,7 +413,7 @@ export class FleetHome {
   }
 
   // 创建 Bot。workspaceId 非空 = 项目 Bot；空 = 专家 Bot（集中在主目录，可跨工作区共享）。
-  async createBot({ name, kind = 'expert', workspaceId = null, description = '', instructions = '', capabilities = [] } = {}) {
+  async createBot({ name, kind = 'expert', template, workspaceId = null, workspacePath = null, description = '', instructions = '', capabilities = [] } = {}) {
     if (typeof name !== 'string' || name.trim() === '') {
       throw new FleetHomeError('INVALID_INPUT', 'bot name is required');
     }
@@ -418,6 +423,9 @@ export class FleetHome {
     if (kind === 'project' && (typeof workspaceId !== 'string' || workspaceId === '')) {
       throw new FleetHomeError('INVALID_INPUT', 'project bot requires a workspaceId');
     }
+    const resolvedTemplate = template === 'project' || template === 'knowledge'
+      ? template
+      : (kind === 'project' ? 'project' : 'knowledge');
     await this.ensureSkeleton();
     const existing = await this.listBots();
     if (kind === 'project' && workspaceId) {
@@ -429,7 +437,10 @@ export class FleetHome {
     const createdAt = this.now().toISOString();
     const id = dir; // 目录名即 id：稳定、可读、可直接 @。
     const meta = {
-      id, dir, name: name.trim(), kind, workspaceId, description,
+      id, dir, name: name.trim(), kind, template: resolvedTemplate,
+      workspaceId,
+      workspacePath: typeof workspacePath === 'string' && workspacePath.trim() ? workspacePath.trim() : null,
+      description,
       capabilities: Array.isArray(capabilities) ? capabilities.map(String).slice(0, 12) : [],
       chatSessionId: null, // Bot 直接对话会话（P3-7，专家 Bot 才用）
       createdAt, updatedAt: createdAt,
@@ -500,6 +511,12 @@ export class FleetHome {
     if (!isRecord(meta)) throw new FleetHomeError('BOT_NOT_FOUND', 'bot not found: ' + botId);
     if (patch.name !== undefined) meta.name = String(patch.name).trim();
     if (patch.description !== undefined) meta.description = String(patch.description);
+    if (patch.template === 'project' || patch.template === 'knowledge') meta.template = patch.template;
+    if (patch.workspacePath !== undefined) {
+      meta.workspacePath = typeof patch.workspacePath === 'string' && patch.workspacePath.trim()
+        ? patch.workspacePath.trim()
+        : null;
+    }
     if (Array.isArray(patch.capabilities)) meta.capabilities = patch.capabilities.map(String).slice(0, 12);
     meta.updatedAt = this.now().toISOString();
     await writeJsonAtomic(path.join(dirPath, 'bot.json'), meta);

@@ -486,6 +486,15 @@ export function buildToolDefinitions(service) {
             additionalProperties: false,
           },
           commitMemory: { type: 'boolean', description: '仅 workspaceId 模式：是否仅暂存 AGENTS.md 与 .memory/ 提交独立的 chore(memory) commit' },
+          archive_docs: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '可选：需移入 archive/ 归档的过时文档文件名列表',
+          },
+          allow_secrets: {
+            type: 'boolean',
+            description: '可选：仅知识目录正文生效，经用户明确确认保留内网/个人笔记凭证时传 true；AGENTS.md 索引始终禁止密钥',
+          },
           proposals: {
             type: 'array',
             description: '可选（botId 模式）：语义整理提案数组',
@@ -527,18 +536,55 @@ export function buildToolDefinitions(service) {
         const hasLayeredUpdates = (args?.upserts && typeof args.upserts === 'object' && Object.keys(args.upserts).length > 0)
           || (typeof args?.timelineNote === 'string' && args.timelineNote.trim().length > 0)
           || (args?.episode && typeof args.episode === 'object');
-        if (hasLayeredUpdates) {
+        if (hasLayeredUpdates || (Array.isArray(args?.archive_docs) && args.archive_docs.length > 0)) {
           return service.dreamExpertBot({
             botId,
             summary: typeof args?.summary === 'string' && args.summary.trim() ? args.summary.trim() : 'consolidate expert memory',
             upserts: args?.upserts && typeof args.upserts === 'object' ? args.upserts : {},
+            archiveDocs: Array.isArray(args?.archive_docs) ? args.archive_docs : [],
             timelineNote: typeof args?.timelineNote === 'string' && args.timelineNote.trim() ? args.timelineNote.trim() : null,
             episode: args?.episode && typeof args.episode === 'object' ? args.episode : null,
+            allowSecrets: args?.allow_secrets === true,
           });
         }
         return service.proposeSemanticDream({
           botId,
           proposals: Array.isArray(args?.proposals) ? args.proposals : null,
+        });
+      },
+    },
+    {
+      name: 'fleet_bot_ingest_doc',
+      description: [
+        '把零散专题文档收编复制到专家 Bot 自己的知识目录并登记进 AGENTS.md（封装即归宿）。',
+        '若工具返回 SECRET_WARNING（检测到疑似密钥/凭证），必须暂停并用答题卡提示用户确认是否保留原文（allow_secrets: true）或先脱敏；',
+        '文档复制成功后再询问用户如何处理原文件：保留（keep，默认）/ 移入归档（trash）/ 删除（delete，需传 user_confirmed: true）。',
+      ].join(' '),
+      parameters: {
+        type: 'object',
+        properties: {
+          botId: { type: 'string', description: '目标专家 Bot id' },
+          source_path: { type: 'string', description: '待收编的源文档绝对路径' },
+          target_name: { type: 'string', description: '可选：落入 Bot 目录后的新文件名（如 家庭网络拓扑与改造.md）' },
+          allow_secrets: { type: 'boolean', description: '可选：收到 SECRET_WARNING 并经用户确认保留个人/内网凭证时传 true' },
+          source_action: { type: 'string', description: '原文件处理：keep（默认保留）/ trash（移到归档备份并移除原文件）/ delete（删除原文件）' },
+          user_confirmed: { type: 'boolean', description: '执行 trash/delete 移除原文件时必须经用户明确确认并传 true' },
+        },
+        required: ['botId', 'source_path'],
+        additionalProperties: false,
+      },
+      output: { schema: objectOutput, render: renderJson },
+      async execute(args, exec) {
+        const botId = requireString(args, 'botId', 64);
+        const denied = await guardRouterOrSelfBot(service, exec, botId);
+        if (denied) return denied;
+        return service.ingestBotDoc({
+          botId,
+          sourcePath: requireString(args, 'source_path', 1024),
+          targetName: typeof args?.target_name === 'string' && args.target_name.trim() ? args.target_name.trim() : null,
+          allowSecrets: args?.allow_secrets === true,
+          sourceAction: typeof args?.source_action === 'string' ? args.source_action : 'keep',
+          userConfirmed: args?.user_confirmed === true,
         });
       },
     },

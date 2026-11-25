@@ -229,8 +229,8 @@
   "showInactiveMemories": "显示已撤回/已取代",
   "memScopeShared": "共享",
   "memScopePrivate": "私有",
-  "memWorkspaceReadonlyNote": "项目长期记忆保存在仓库 .memory/ 目录中，可通过对话或 Git 管理。",
-  "memExpertLayeredNote": "专家 Bot 已启用与工作区同源的分层记忆目录（.memory/ + episodes/），保留完整领域画像。",
+  "memWorkspaceReadonlyNote": "工程目录记忆（AGENTS.md + .memory/ 架构文件）。",
+  "memExpertLayeredNote": "知识目录记忆（AGENTS.md 索引 + 专题文档 + archive/）。",
   "memEpisodesCount": "{count} 篇讨论原片",
   "settingsSection": "Fleet 设置",
   "settingsControlRoot": "Fleet 主目录",
@@ -379,5 +379,15 @@
   "interactionCustomPlaceholder": "可选：补充说明或自定义回答…",
   "timeJustNow": "刚刚",
   "timeMinutesAgo": "{n} 分钟前",
-  "timeHoursAgo": "{n} 小时前"
+  "timeHoursAgo": "{n} 小时前",
+  "templateProjectChip": "工程目录",
+  "templateKnowledgeChip": "知识目录",
+  "memCopyPath": "复制路径",
+  "memPathCopied": "目录路径已复制。",
+  "memOpenInSessionSidebar": "进 Bot 会话（原生边栏看/改）",
+  "memQuickPeekHint": "只读速览 · 在 Bot 会话右侧栏看排版或直接让它修改",
+  "memArchivesHeader": "归档 / 讨论原片（{count} 份）",
+  "memArchivesExpand": "浏览归档",
+  "memArchiveEmptyHint": "暂无归档或原片；过时文档和长讨论原片后续会收到这里，平时不占上下文。",
+  "memLegacyDrawerTitle": "旧版兼容条目（{count}）"
 }

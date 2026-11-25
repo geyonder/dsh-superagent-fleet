@@ -520,6 +520,7 @@ test('模型工具：只读查询 + 草稿创建；不开放确认类写操作',
     'fleet_memory_patch_confirm', // 2026-11-25 P1：主对话确认记忆补丁
     'fleet_memory_patch_reject', // 2026-11-25 P1：主对话关闭重复/废弃记忆补丁
     'fleet_memory_dream', // 2026-11-22 UX 模块五：语义化做梦
+    'fleet_bot_ingest_doc', // 2026-11-25 晚：目录型 Bot 文档收编
     'fleet_pulse', // 2026-11-22 UX 模块六：项目脉搏
     'fleet_progress',
     'fleet_finish',
