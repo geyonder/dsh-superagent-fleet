@@ -1876,9 +1876,10 @@ window.__ModuleLoader__.load({
           if (!status.chatSessionId || status.exists === false) {
             status = await api('fleet-bot/chat/ensure', { method: 'POST', body: { botId } });
           }
+          const targetSessionId = status.chatSessionId || status.sessionId;
           const ui = hostRef.ctx?.uiWorkspace;
-          if (ui && typeof ui.openSession === 'function' && status.chatSessionId) {
-            ui.openSession(status.chatSessionId);
+          if (ui && typeof ui.openSession === 'function' && targetSessionId) {
+            ui.openSession(targetSessionId);
           } else {
             showMessage(t('openSessionUnavailable'), 'error');
           }

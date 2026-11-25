@@ -512,7 +512,7 @@ export async function ensureBotChatSession(svc, { botId } = {}) {
     throw new FleetServiceError('CHAT_UNSUPPORTED', '项目 Bot 绑定工作区，请直接到该项目对话里 @ 它');
   }
   if (status.chatSessionId && status.exists) {
-    return { ok: true, botId, sessionId: status.chatSessionId, created: false, title: status.title, workspaceId: status.workspaceId ?? null };
+    return { ok: true, botId, sessionId: status.chatSessionId, chatSessionId: status.chatSessionId, created: false, title: status.title, workspaceId: status.workspaceId ?? null };
   }
   const sessions = svc.requireSessions();
   if (status.kind === 'project') {
@@ -520,7 +520,7 @@ export async function ensureBotChatSession(svc, { botId } = {}) {
     try {
       await sessions.rename({ sessionId: created.sessionId, title: status.title });
     } catch { /* 改名失败不阻断 */ }
-    return { ok: true, botId, sessionId: created.sessionId, created: true, title: status.title, cwd: status.cwd, workspaceId: status.workspaceId };
+    return { ok: true, botId, sessionId: created.sessionId, chatSessionId: created.sessionId, created: true, title: status.title, cwd: status.cwd, workspaceId: status.workspaceId };
   }
   const bot = await svc.home.getBot(botId);
   if (bot) await syncExpertToGlobalMemorySafe(svc, bot);
@@ -538,7 +538,7 @@ export async function ensureBotChatSession(svc, { botId } = {}) {
     await sessions.rename({ sessionId: created.sessionId, title: status.title });
   } catch { /* 改名失败不阻断 */ }
   await svc.home.setBotChatSession(botId, created.sessionId);
-  return { ok: true, botId, sessionId: created.sessionId, created: true, title: status.title, cwd: status.cwd, workspaceId: wsId };
+  return { ok: true, botId, sessionId: created.sessionId, chatSessionId: created.sessionId, created: true, title: status.title, cwd: status.cwd, workspaceId: wsId };
 }
 
 // ---------- 记忆教条 / 遗忘 / 检索 / 补丁 / 做梦 / 统一目录收编 ----------

@@ -183,6 +183,7 @@ test('Bot 直接对话：cwd=bot 目录创建固定会话并改名；重复 ensu
 
   const first = await service.ensureBotChatSession({ botId: bot.id });
   assert.equal(first.created, true);
+  assert.equal(first.chatSessionId, first.sessionId, '返回同时携带 chatSessionId 与 sessionId 供前端首次点击即打开');
   assert.equal(first.title, 'Bot · 部署助手');
   const createdRequest = sessions.calls.created.at(-1);
   const expectedDir = await service.resolveBotWorkspacePath(bot);
@@ -263,13 +264,15 @@ test('记忆边界：容量上限（条目数 / 字节）', async (t) => {
   const bot = (await service.createFleetBot({ name: '容量 Bot', kind: 'expert' })).bot;
   // 造一个大文件顶到字节上限（直接写 memory.json 模拟已有内容）
   const { writeFile } = await import('node:fs/promises');
-  const big = { version: 2, entries: Array.from({ length: 499 }, (_, i) => ({
-    id: `m-bulk-${i}`, kind: 'experience', mode: 'evidence',
-    content: 'x'.repeat(1000), source: { type: 'legacy', ref: null },
-    importance: 0.4, lastUsedAt: '2026-11-19T00:00:00.000Z', useCount: 0,
-    createdAt: '2026-11-19T00:00:00.000Z', revokedAt: null, dormantAt: null,
-    supersededBy: null, conflictsWith: [],
-  })) };
+  const big = {
+    version: 2, entries: Array.from({ length: 499 }, (_, i) => ({
+      id: `m-bulk-${i}`, kind: 'experience', mode: 'evidence',
+      content: 'x'.repeat(1000), source: { type: 'legacy', ref: null },
+      importance: 0.4, lastUsedAt: '2026-11-19T00:00:00.000Z', useCount: 0,
+      createdAt: '2026-11-19T00:00:00.000Z', revokedAt: null, dormantAt: null,
+      supersededBy: null, conflictsWith: [],
+    }))
+  };
   await writeFile(path.join(service.home.botDir(bot.id), 'memory.json'), JSON.stringify(big), 'utf8');
   await expectCode(
     () => service.addFleetMemory({ botId: bot.id, kind: 'experience', content: 'y'.repeat(2000) }),
