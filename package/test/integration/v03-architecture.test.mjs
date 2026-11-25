@@ -197,8 +197,74 @@ test('Router 瘦身与统一可复用沙箱工作区路由 + HTTP 路由集成',
   assert.equal(bpRes.ok, true);
   assert.equal(bpRes.data.initializedConfirmed, true);
 
-  // 工具 smoke：registerTools 不抛且包含 fleet_dispatch.use_sandbox
+  // 工具 smoke：registerTools 不抛且包含 fleet_dispatch.use_sandbox 与 fleet_memory_dream.episode
   const tools = registerTools({ tools: { register: () => () => {} }, effect: (fn) => fn() }, service);
   const dispatchTool = tools.find((x) => x.name === 'fleet_dispatch');
   assert.ok(dispatchTool.parameters.properties.use_sandbox);
+  const dreamTool = tools.find((x) => x.name === 'fleet_memory_dream');
+  assert.ok(dreamTool.parameters.properties.episode);
+});
+
+test('Dreamer Episodes：双段式冷原片归档、timeline 自动挂链、默认不加载与秘钥拦截', async (t) => {
+  const { wsA, service } = await setup(t);
+  await service.bootstrap();
+  await service.adoptWorkspace({ workspaceId: 'proj-a', userConfirmed: true });
+
+  // 验证生成的 AGENTS.md 包含 episodes 冷层与触发协议
+  const agentsMd = await readFile(path.join(wsA, 'AGENTS.md'), 'utf8');
+  assert.match(agentsMd, /\.memory\/episodes\//);
+  assert.match(agentsMd, /触发与收尾规则/);
+
+  await execFileAsync('git', ['init'], { cwd: wsA });
+  await execFileAsync('git', ['config', 'user.email', 'test@example.com'], { cwd: wsA });
+  await execFileAsync('git', ['config', 'user.name', 'Test'], { cwd: wsA });
+  await writeFile(path.join(wsA, 'app.js'), 'console.log(1);\n', 'utf8');
+  await execFileAsync('git', ['add', 'app.js'], { cwd: wsA });
+  await execFileAsync('git', ['commit', '-m', 'init'], { cwd: wsA });
+  await writeFile(path.join(wsA, 'app.js'), 'console.log(2);\n', 'utf8');
+
+  // 1. 归档双段式 episode 并自动挂链到 timeline.md
+  const res = await service.dreamWorkspace({
+    workspaceId: 'proj-a',
+    summary: 'archive dual repo episode',
+    timelineNote: '确立双仓与开源快照机制',
+    episode: {
+      slug: 'dual-repo-snapshot',
+      title: '双仓隔离方案',
+      content: '# Episode\n\n## 一、专题结论\n- 单向导出\n\n## 二、原始交锋\n> 用户原话测试\n',
+    },
+    commitMemory: true,
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.committed, true);
+  assert.match(res.episodeFile, /^\.memory\/episodes\/\d{4}-\d{2}-\d{2}-dual-repo-snapshot\.md$/);
+
+  const timelineText = await readFile(path.join(wsA, '.memory', 'timeline.md'), 'utf8');
+  assert.match(timelineText, new RegExp(`确立双仓与开源快照机制 → \\[详见原片\\]\\(${res.episodeFile.replace(/\./g, '\\.')}\\)`));
+
+  const log = await execFileAsync('git', ['log', '-1', '--stat'], { cwd: wsA });
+  assert.match(log.stdout, /dual-repo-snapshot\.md/);
+  assert.doesNotMatch(log.stdout, /app\.js/);
+
+  // 2. readWorkspaceMemory 默认不加载冷原片，显式 includeEpisodes: true 才按需召回
+  const { readWorkspaceMemory } = await import('../../host/workspace-memory.js');
+  const hotOnly = await readWorkspaceMemory(wsA);
+  assert.equal(hotOnly.episodes.length, 0);
+  assert.ok(!hotOnly.files.some((f) => f.name.includes('episodes/')));
+
+  const recalled = await readWorkspaceMemory(wsA, { includeEpisodes: true, query: '用户原话测试' });
+  assert.equal(recalled.episodes.length, 1);
+  assert.match(recalled.episodes[0].content, /用户原话测试/);
+
+  // 3. 秘钥拦截
+  await assert.rejects(
+    () => service.dreamWorkspace({
+      workspaceId: 'proj-a',
+      episode: {
+        slug: 'leak-test',
+        content: '用户误贴了 sk-1234567890abcdef1234567890abcdef',
+      },
+    }),
+    (err) => err.code === 'SECRET_DETECTED',
+  );
 });

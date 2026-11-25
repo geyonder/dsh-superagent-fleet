@@ -6,7 +6,7 @@
 // - 私人笔记可落 .memory/local/（不强求入 Git）。
 // - Dreamer 整理仅操作 AGENTS.md 与 .memory/，可选单独提交 chore(memory) commit。
 
-import { mkdir, readFile, rename, writeFile, stat, open } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, writeFile, stat, open } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import path from 'node:path';
@@ -103,6 +103,14 @@ export async function scanWorkspaceMemory(workspacePath) {
   }
 
   const localDirExists = existsSync(path.join(memoryDir, 'local'));
+  const episodesDir = path.join(memoryDir, 'episodes');
+  const hasEpisodesDir = existsSync(episodesDir);
+  let episodesCount = 0;
+  if (hasEpisodesDir) {
+    try {
+      episodesCount = (await readdir(episodesDir)).filter((f) => f.endsWith('.md')).length;
+    } catch { episodesCount = 0; }
+  }
   const gitignoreText = await readTextOrNull(gitignorePath);
   const hasGitDir = existsSync(path.join(root, '.git'));
   const gitignoreHasLocal = gitignoreText !== null && /\.memory\/local/.test(gitignoreText);
@@ -114,6 +122,8 @@ export async function scanWorkspaceMemory(workspacePath) {
     hasMemoryMapInAgents,
     hasMemoryDir,
     localDirExists,
+    hasEpisodesDir,
+    episodesCount,
     hasGitDir,
     hasGitignore: gitignoreText !== null,
     gitignoreHasLocal,
@@ -139,6 +149,12 @@ export function buildWorkspaceAgentsTemplate({ title, dateStr } = {}) {
 | 核心决策与取舍 | \`.memory/decisions.md\` | 保留现行口径与演进因果 |
 | 踩坑与环境边界 | \`.memory/pitfalls.md\` | 原地覆盖（≤200 行） |
 | 里程碑演进线 | \`.memory/timeline.md\` | 只追加，不删除历史 |
+| 深度讨论原片（开发期严禁读取） | \`.memory/episodes/\` | 双段式（结论 + 原话），仅复盘顺链接按需打开 |
+
+## 触发与收尾规则
+
+- **纯执行/改代码**：收尾提交前顺手更新热记忆与一行 \`timeline.md\`。
+- **高价值讨论/决策拍板**：方案收敛时主动提示用户是否归档进 \`.memory/episodes/\`（并在 \`timeline.md\` 挂链接）；对外公开同步时须排除 \`.memory/episodes/\` 与 \`.memory/local/\`。
 
 ## 安全规则
 
@@ -189,7 +205,7 @@ export async function ensureWorkspaceMemoryScaffold(workspacePath, {
     if (!existsSync(backupPath)) {
       await writeFile(backupPath, existing, 'utf8');
     }
-    const appendix = `\n\n## 记忆地图（.memory/）\n\n- \`.memory/NOW.md\`：当前状态与下一步（原地覆盖）\n- \`.memory/architecture.md\`：模块骨架与接口（原地覆盖）\n- \`.memory/decisions.md\`：核心决策与取舍\n- \`.memory/pitfalls.md\`：环境与踩坑记录（原地覆盖）\n- \`.memory/timeline.md\`：里程碑演进线（只追加）\n`;
+    const appendix = `\n\n## 记忆地图（.memory/）\n\n- \`.memory/NOW.md\`：当前状态与下一步（原地覆盖）\n- \`.memory/architecture.md\`：模块骨架与接口（原地覆盖）\n- \`.memory/decisions.md\`：核心决策与取舍\n- \`.memory/pitfalls.md\`：环境与踩坑记录（原地覆盖）\n- \`.memory/timeline.md\`：里程碑演进线（只追加，行尾挂原片链接）\n- \`.memory/episodes/\`：深度讨论双段式原片（开发期不读，仅复盘顺链接按需召回）\n`;
     await writeTextAtomic(agentsPath, existing.replace(/\s*$/, '') + appendix);
     actions.push({ file: 'AGENTS.md', action: 'merged', backupPath });
   } else {
@@ -218,8 +234,8 @@ export async function ensureWorkspaceMemoryScaffold(workspacePath, {
   return { ok: true, workspacePath: root, actions };
 }
 
-// 读取工作区本地记忆（AGENTS.md + .memory/*.md），返回结构化文档列表与条目视图。
-export async function readWorkspaceMemory(workspacePath, { kind = null, query = null, includeLocal = true } = {}) {
+// 读取工作区本地记忆（AGENTS.md + .memory/*.md），默认不加载冷原片（episodes/）。
+export async function readWorkspaceMemory(workspacePath, { kind = null, query = null, includeLocal = true, includeEpisodes = false } = {}) {
   const root = path.resolve(workspacePath);
   const files = [];
   const entries = [];
@@ -271,7 +287,28 @@ export async function readWorkspaceMemory(workspacePath, { kind = null, query = 
     }
   }
 
-  return { workspacePath: root, files, entries };
+  const episodes = [];
+  if (includeEpisodes) {
+    const episodesDir = path.join(root, '.memory', 'episodes');
+    if (existsSync(episodesDir)) {
+      const epNames = (await readdir(episodesDir)).filter((f) => f.endsWith('.md')).sort();
+      for (const epName of epNames) {
+        const epPath = path.join(episodesDir, epName);
+        const content = await readTextOrNull(epPath);
+        if (content === null) continue;
+        if (q && !content.toLowerCase().includes(q) && !epName.toLowerCase().includes(q)) continue;
+        episodes.push({
+          name: `.memory/episodes/${epName}`,
+          fileName: epName,
+          path: epPath,
+          lines: countLines(content),
+          content,
+        });
+      }
+    }
+  }
+
+  return { workspacePath: root, files, entries, episodes };
 }
 
 // 写入一条工作区记忆（按 kind 与 scope 落入对应 .memory/ 文件）。
@@ -343,11 +380,26 @@ export async function checkWorkspaceMemoryBudgets(workspacePath) {
   return warnings;
 }
 
-// 受控 Dreamer：单工作区整理（区分 Upsert 与 timeline Append-only），可选单独提交 chore(memory)。
+function sanitizeEpisodeFileName(episode, dateStr) {
+  const rawBase = String(episode?.fileName || episode?.slug || episode?.title || 'discussion')
+    .trim()
+    .replace(/\.md$/i, '')
+    .replace(/[\\/\0<>:"|?*]+/g, '-')
+    .replace(/\.\.+/g, '-')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 64) || 'discussion';
+  const withDate = /^\d{4}-\d{2}-\d{2}-/.test(rawBase) ? rawBase : `${dateStr}-${rawBase}`;
+  return `${withDate}.md`;
+}
+
+// 受控 Dreamer：单工作区整理（区分 Upsert、timeline Append-only 与冷原片 episodes 归档），可选单独提交 chore(memory)。
 export async function dreamWorkspaceMemory(workspacePath, {
   summary = 'consolidate session memory',
   upserts = {},
   timelineNote = null,
+  episode = null,
   commitMemory = false,
   dryRun = false,
   now = new Date(),
@@ -376,6 +428,19 @@ export async function dreamWorkspaceMemory(workspacePath, {
       throw err;
     }
   }
+  const hasEpisode = episode && typeof episode === 'object' && typeof episode.content === 'string' && episode.content.trim().length > 0;
+  if (hasEpisode) {
+    for (const [label, text] of [['episode.title', episode.title], ['episode.content', episode.content]]) {
+      if (typeof text === 'string' && text.trim()) {
+        const secret = detectSecret(text);
+        if (secret) {
+          const err = new Error(`refusing to store suspected secret in ${label} (${secret})`);
+          err.code = 'SECRET_DETECTED';
+          throw err;
+        }
+      }
+    }
+  }
 
   const allowedUpserts = ['NOW.md', 'architecture.md', 'pitfalls.md', 'decisions.md'];
   const plannedWrites = [];
@@ -391,13 +456,38 @@ export async function dreamWorkspaceMemory(workspacePath, {
     });
   }
 
-  if (typeof timelineNote === 'string' && timelineNote.trim()) {
+  let episodeRel = null;
+  if (hasEpisode) {
+    const epFileName = sanitizeEpisodeFileName(episode, dateStr);
+    episodeRel = `.memory/episodes/${epFileName}`;
+    const rawContent = episode.content.endsWith('\n') ? episode.content : `${episode.content}\n`;
+    plannedWrites.push({
+      file: episodeRel,
+      mode: 'episode',
+      path: path.join(root, '.memory', 'episodes', epFileName),
+      content: rawContent,
+    });
+  }
+
+  let effectiveTimelineNote = typeof timelineNote === 'string' && timelineNote.trim() ? timelineNote.trim() : null;
+  if (episodeRel) {
+    const linkSuffix = `→ [详见原片](${episodeRel})`;
+    if (effectiveTimelineNote) {
+      if (!effectiveTimelineNote.includes('.memory/episodes/')) {
+        effectiveTimelineNote = `${effectiveTimelineNote} ${linkSuffix}`;
+      }
+    } else if (typeof episode.title === 'string' && episode.title.trim()) {
+      effectiveTimelineNote = `${episode.title.trim()} ${linkSuffix}`;
+    }
+  }
+
+  if (effectiveTimelineNote) {
     const timelinePath = path.join(root, '.memory', 'timeline.md');
     let existing = await readTextOrNull(timelinePath);
     if (existing === null) {
       existing = buildWorkspaceMemorySkeleton('timeline.md', { title: path.basename(root), dateStr });
     }
-    const appended = `${existing.replace(/\s*$/, '')}\n- [${dateStr}] ${timelineNote.trim()}\n`;
+    const appended = `${existing.replace(/\s*$/, '')}\n- [${dateStr}] ${effectiveTimelineNote}\n`;
     plannedWrites.push({
       file: '.memory/timeline.md',
       mode: 'append',
@@ -411,6 +501,7 @@ export async function dreamWorkspaceMemory(workspacePath, {
       ok: true,
       dryRun: true,
       workspacePath: root,
+      episodeFile: episodeRel,
       plannedWrites: plannedWrites.map((w) => ({ file: w.file, mode: w.mode, lines: countLines(w.content) })),
       committed: false,
     };
@@ -424,11 +515,14 @@ export async function dreamWorkspaceMemory(workspacePath, {
 
   let commitResult = { committed: false, reason: commitMemory ? 'no-changes' : 'not-requested' };
   if (commitMemory && existsSync(path.join(root, '.git'))) {
-    // 只暂存 AGENTS.md 与 .memory/（绝不污染业务代码；若 .memory/local/ 被 gitignore，git add 会自动忽略或我们只加显式路径）
+    // 只暂存 AGENTS.md、.memory/*.md 与本次写入的 .memory/episodes/ 原片（绝不污染业务代码；不加 .memory/local/）。
     const pathsToAdd = [];
     if (existsSync(path.join(root, 'AGENTS.md'))) pathsToAdd.push('AGENTS.md');
     for (const f of MEMORY_FILES) {
       if (existsSync(path.join(root, '.memory', f))) pathsToAdd.push(path.join('.memory', f));
+    }
+    if (episodeRel && existsSync(path.join(root, episodeRel))) {
+      pathsToAdd.push(episodeRel);
     }
     if (pathsToAdd.length > 0) {
       const addRes = await gitRunner(root, ['add', '--', ...pathsToAdd]);
@@ -454,6 +548,7 @@ export async function dreamWorkspaceMemory(workspacePath, {
     ok: true,
     dryRun: false,
     workspacePath: root,
+    episodeFile: episodeRel,
     written: plannedWrites.map((w) => w.file),
     warnings,
     ...commitResult,

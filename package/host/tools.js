@@ -394,7 +394,7 @@ export function buildToolDefinitions(service) {
       name: 'fleet_memory_dream',
       description: [
         '语义化整理记忆（Dreamer）。只能由 Fleet 主对话调用。支持两种模式：',
-        '① 工作区 .memory/ 整理（推荐，传 workspaceId）：区分现状 Upsert（NOW.md/architecture.md/pitfalls.md）与 timeline.md 只追加，可选 commitMemory:true 单独提交 chore(memory) commit；',
+        '① 工作区 .memory/ 整理（推荐，传 workspaceId）：区分现状 Upsert（NOW.md/architecture.md/pitfalls.md）与 timeline.md 只追加；有高价值讨论/决策拍板时一并传 episode 落盘双段式冷原片（.memory/episodes/）并自动在 timeline.md 挂链；可选 commitMemory:true 单独提交 chore(memory) commit；',
         '② 专家 Bot 记忆提案（传 botId）：先不传 proposals 拿记忆列表，再传 proposals 提交待确认提案。',
       ].join(' '),
       parameters: {
@@ -408,6 +408,17 @@ export function buildToolDefinitions(service) {
             type: 'object',
             description: '现状类文件原地更新映射（键为 NOW.md / architecture.md / pitfalls.md / decisions.md）',
             additionalProperties: { type: 'string' },
+          },
+          episode: {
+            type: 'object',
+            description: '可选（仅 workspaceId 模式）：将高价值讨论/决策归档为 .memory/episodes/YYYY-MM-DD-<slug>.md 双段式原片并自动在 timeline.md 挂链接',
+            properties: {
+              slug: { type: 'string', description: '简短主题文件名（不含日期与 .md，如 dual-repo-snapshot）' },
+              title: { type: 'string', description: '一行主题标题（未传 timelineNote 时用于自动生成挂链条目）' },
+              content: { type: 'string', description: '双段式完整正文（上半段专题结论 + 下半段原始指令与核心回答）' },
+            },
+            required: ['content'],
+            additionalProperties: false,
           },
           commitMemory: { type: 'boolean', description: '仅 workspaceId 模式：是否仅暂存 AGENTS.md 与 .memory/ 提交独立的 chore(memory) commit' },
           proposals: {
@@ -443,6 +454,7 @@ export function buildToolDefinitions(service) {
             summary: typeof args?.summary === 'string' && args.summary.trim() ? args.summary.trim() : 'consolidate session memory',
             upserts: args?.upserts && typeof args.upserts === 'object' ? args.upserts : {},
             timelineNote: typeof args?.timelineNote === 'string' && args.timelineNote.trim() ? args.timelineNote.trim() : null,
+            episode: args?.episode && typeof args.episode === 'object' ? args.episode : null,
             commitMemory: args?.commitMemory === true,
           });
         }

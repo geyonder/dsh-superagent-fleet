@@ -849,7 +849,7 @@ export async function syncProjectSharedMemory(_svc, _botId) {
   return { ok: true, synced: false, reason: 'deprecated-workspace-memory-first' };
 }
 
-export async function dreamWorkspace(svc, { workspaceId, summary, upserts, timelineNote, commitMemory = false, dryRun = false } = {}) {
+export async function dreamWorkspace(svc, { workspaceId, summary, upserts, timelineNote, episode, commitMemory = false, dryRun = false } = {}) {
   if (typeof workspaceId !== 'string' || workspaceId === '') {
     throw new FleetServiceError('INVALID_INPUT', 'workspaceId is required');
   }
@@ -864,6 +864,7 @@ export async function dreamWorkspace(svc, { workspaceId, summary, upserts, timel
       summary,
       upserts,
       timelineNote,
+      episode,
       commitMemory,
       dryRun,
       now: svc.now(),
