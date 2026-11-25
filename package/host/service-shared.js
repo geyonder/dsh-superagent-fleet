@@ -105,7 +105,7 @@ export function structuredQuestionText(runtime) {
   return parts.join('\n').slice(0, 1000);
 }
 
-// 从会话尾页事件中提取未结 ask_user_question / ask_user 的真实提问文本（不编造，失败返回 null）。
+// 从会话尾页事件中提取未结 ask_user_question / ask_user 或 approval/asked 的真实提问/审批文本（不编造，失败返回 null）。
 export async function extractQuestionFromSessionEvents(sessions, sessionId) {
   if (!sessions || typeof sessions.events !== 'function' || !sessionId) return null;
   try {
@@ -113,11 +113,15 @@ export async function extractQuestionFromSessionEvents(sessions, sessionId) {
     const records = Array.isArray(res?.records) ? res.records : [];
     if (records.length === 0) return null;
     const settledIds = new Set();
+    const decidedApprovalIds = new Set();
     for (const r of records) {
       const ev = r?.event ?? r;
       if (ev?.type === 'tool/result') {
         const cid = ev.data?.message?.toolCallId ?? ev.data?.toolCallId ?? ev.data?.callId;
         if (typeof cid === 'string' && cid) settledIds.add(cid);
+      } else if (ev?.type === 'approval/decided') {
+        const aid = ev.data?.id;
+        if (typeof aid === 'string' && aid) decidedApprovalIds.add(aid);
       }
     }
     const allHaveSeq = records.every((r) => typeof (r?.event ?? r)?.seq === 'number');
@@ -126,6 +130,14 @@ export async function extractQuestionFromSessionEvents(sessions, sessionId) {
       : records.slice().reverse();
     for (const r of scanList) {
       const ev = r?.event ?? r;
+      if (ev?.type === 'approval/asked') {
+        const aid = ev.data?.id;
+        if (typeof aid === 'string' && aid && decidedApprovalIds.has(aid)) continue;
+        const toolName = typeof ev.data?.toolName === 'string' && ev.data.toolName ? ev.data.toolName : 'tool';
+        const reason = typeof ev.data?.reason === 'string' ? ev.data.reason.replace(/\s+/g, ' ').trim() : '';
+        const text = reason ? `【权限审批】工具 ${toolName}：${reason}` : `【权限审批】工具 ${toolName} 请求授权`;
+        return text.length > 240 ? `${text.slice(0, 239)}…` : text;
+      }
       if (ev?.type !== 'tool/call') continue;
       const name = ev.data?.name;
       if (name !== 'ask_user_question' && name !== 'ask_user') continue;

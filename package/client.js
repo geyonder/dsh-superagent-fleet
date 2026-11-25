@@ -1745,6 +1745,9 @@ window.__ModuleLoader__.load({
       const [showInactive, setShowInactive] = React.useState(false);
       const [editingId, setEditingId] = React.useState(null);
       const [editDraft, setEditDraft] = React.useState('');
+      const [activeMemFile, setActiveMemFile] = React.useState(null);
+      const [editingFile, setEditingFile] = React.useState(false);
+      const [fileDraft, setFileDraft] = React.useState('');
       const [topPatches, setTopPatches] = React.useState([]);
       const [botProposals, setBotProposals] = React.useState([]);
       const [pending, setPending] = React.useState(false);
@@ -1783,17 +1786,33 @@ window.__ModuleLoader__.load({
       }
 
       async function openMemory(botId) {
-        if (memoryFor === botId) { setMemoryFor(null); setMemory(null); return; }
+        if (memoryFor === botId) { setMemoryFor(null); setMemory(null); setActiveMemFile(null); setEditingFile(false); return; }
         setMemoryFor(botId);
         setMemoryDraft('');
         setEditingId(null);
+        setEditingFile(false);
         try {
           const m = await api(`fleet-bot/memory?botId=${encodeURIComponent(botId)}`);
           setMemory(m);
+          const firstFile = (m?.files ?? []).find((f) => f.name === '.memory/architecture.md')
+            ?? (m?.files ?? []).find((f) => f.name === '.memory/NOW.md')
+            ?? (m?.files ?? [])[0]
+            ?? null;
+          setActiveMemFile(firstFile?.name ?? null);
         } catch (e) {
           showMessage(`${e.code ?? 'FAILED'}: ${e.message}`, 'error');
         }
       }
+
+      const saveLayeredFile = (botId, fullName) => run(async () => {
+        const shortName = fullName.replace(/^\.memory\//, '');
+        await api('fleet-bot/dream', {
+          method: 'POST',
+          body: { botId, summary: `update ${shortName}`, upserts: { [shortName]: fileDraft } },
+        });
+        setEditingFile(false);
+        setMemory(await api(`fleet-bot/memory?botId=${encodeURIComponent(botId)}`));
+      }, t('memoryUpdated'));
 
       const addMemory = (botId) => run(async () => {
         await api('fleet-bot/memory/add', { method: 'POST', body: { botId, kind: memoryKind, content: memoryDraft.trim(), source: 'user' } });
@@ -1999,8 +2018,69 @@ window.__ModuleLoader__.load({
 
                 isExpanded ? h('div', { key: 'mem', style: { marginTop: 12, paddingTop: 12, borderTop: `1px solid ${T.border1}` } }, [
                   memory === null ? h('p', { key: 'ld', className: 'fleet-sub' }, t('loading')) : [
-                    memory.source === 'workspace-memory'
-                      ? h('p', { key: 'ws-note', className: 'fleet-muted', style: { marginBottom: 8 } }, t('memWorkspaceReadonlyNote'))
+                    memory.source === 'workspace-memory' || memory.source === 'expert-memory'
+                      ? h('div', { key: 'layered-files', 'data-testid': `fleet-layered-memory-${bot.id}`, style: { marginBottom: 12 } }, [
+                        h('div', { key: 'note', className: 'fleet-between', style: { marginBottom: 8 } }, [
+                          h('span', { key: 'n', className: 'fleet-muted' },
+                            memory.source === 'expert-memory' ? t('memExpertLayeredNote') : t('memWorkspaceReadonlyNote')),
+                          h('div', { key: 'meta', className: 'fleet-row' }, [
+                            (memory.expertMemoryPath || memory.workspacePath) ? h('span', { key: 'p', className: 'fleet-muted fleet-mono' },
+                              memory.expertMemoryPath || memory.workspacePath) : null,
+                            (memory.episodesCount ?? 0) > 0 ? h(Chip, { key: 'ep' },
+                              t('memEpisodesCount').replace('{count}', String(memory.episodesCount))) : null,
+                          ]),
+                        ]),
+                        Array.isArray(memory.files) && memory.files.length > 0 ? h('div', { key: 'fbox' }, [
+                          h('div', { key: 'ftabs', className: 'fleet-pill-group', style: { marginBottom: 8, flexWrap: 'wrap' } },
+                            memory.files.map((f) => h('button', {
+                              key: f.name,
+                              type: 'button',
+                              className: 'fleet-pill',
+                              'data-active': (activeMemFile ?? memory.files[0]?.name) === f.name ? 'true' : 'false',
+                              'data-testid': `fleet-mem-file-${bot.id}-${f.name}`,
+                              onClick: () => { setActiveMemFile(f.name); setEditingFile(false); },
+                            }, `${f.name.replace(/^\.memory\//, '')} (${f.lines})`))),
+                          (() => {
+                            const curFile = memory.files.find((f) => f.name === activeMemFile) ?? memory.files[0];
+                            if (!curFile) return null;
+                            const shortName = curFile.name.replace(/^\.memory\//, '');
+                            const canEdit = memory.source === 'expert-memory'
+                              && ['NOW.md', 'architecture.md', 'decisions.md', 'pitfalls.md'].includes(shortName);
+                            return h('div', {
+                              key: 'fbody',
+                              style: {
+                                padding: 10, borderRadius: 8, border: `1px solid ${T.border1}`,
+                                background: T.bgBase,
+                              },
+                            }, [
+                              canEdit ? h('div', { key: 'fbar', className: 'fleet-row', style: { justifyContent: 'flex-end', marginBottom: 6 } }, [
+                                !editingFile ? h(Button, {
+                                  key: 'ed', small: true, ghost: true,
+                                  onClick: () => { setEditingFile(true); setFileDraft(curFile.content ?? ''); },
+                                }, t('editMemory')) : [
+                                  h(Button, {
+                                    key: 'sv', small: true, primary: true, pending,
+                                    onClick: () => saveLayeredFile(bot.id, curFile.name),
+                                  }, t('saveMemory')),
+                                  h(Button, {
+                                    key: 'cc', small: true,
+                                    onClick: () => setEditingFile(false),
+                                  }, t('cancel')),
+                                ],
+                              ]) : null,
+                              editingFile && canEdit
+                                ? h('textarea', {
+                                  key: 'ta', className: 'fleet-textarea fleet-mono', rows: 10,
+                                  value: fileDraft, onChange: (e) => setFileDraft(e.target.value),
+                                })
+                                : h('pre', {
+                                  key: 'pre', className: 'fleet-pre',
+                                  style: { maxHeight: 260, overflowY: 'auto', margin: 0 },
+                                }, curFile.content ?? ''),
+                            ]);
+                          })(),
+                        ]) : null,
+                      ])
                       : null,
                     h('div', { key: 'flt', className: 'fleet-between', style: { marginBottom: 10 }, 'data-testid': 'fleet-memory-filter' }, [
                       h('div', { key: 'pills', className: 'fleet-pill-group' }, [
@@ -2332,10 +2412,10 @@ window.__ModuleLoader__.load({
               className: 'fleet-select',
               style: { flex: 'none', width: 'min(260px, 100%)' },
               'data-testid': 'fleet-setting-docs-base',
-              value: settings?.settings?.defaultDocsBase ?? 'auto',
+              value: settings?.settings?.defaultDocsBase ?? 'workspace',
               disabled: pending,
               onChange: (e) => setFlag({ defaultDocsBase: e.target.value }, t('settingSaved')),
-            }, ['auto', 'control', 'workspace'].map((v) => h('option', { key: v, value: v }, t(`settingDocsBase_${v}`)))),
+            }, ['workspace', 'control', 'auto'].map((v) => h('option', { key: v, value: v }, t(`settingDocsBase_${v}`)))),
           ]),
         ]),
 
@@ -2544,7 +2624,7 @@ window.__ModuleLoader__.load({
       ]);
     }
 
-    function InboxSection({ t, items, onOpen, onJump, onRetryCleanup }) {
+    function InboxSection({ t, items, onOpen, onJump, onRetryCleanup, onResolveInteraction }) {
       const total = items.length;
       return h('div', { key: 'inbox', 'data-testid': 'fleet-inbox' }, [
         h('h2', { key: 'h', className: 'fleet-h2' }, [
@@ -2575,7 +2655,7 @@ window.__ModuleLoader__.load({
                 ]),
                 h('div', { key: 'r', className: 'fleet-row', style: { flexShrink: 0 } }, [
                   item.activeSessionId ? h(Button, {
-                    key: 'jump', primary: item.category === 'waiting-answer', small: true,
+                    key: 'jump', primary: item.category === 'waiting-answer' && !item.interaction, small: true,
                     onClick: () => onJump(item.activeSessionId),
                     testid: `fleet-inbox-jump-${item.taskId}`,
                   }, item.category === 'waiting-answer' ? t('dockJumpAnswer') : t('jumpSession')) : null,
@@ -2587,12 +2667,20 @@ window.__ModuleLoader__.load({
                   h(Button, { key: 'det', small: true, ghost: true, onClick: () => onOpen(item.taskId) }, t('viewDetails')),
                 ]),
               ]),
-              item.text ? h('div', {
-                key: 'text',
-                'data-testid': `fleet-inbox-text-${item.taskId}`,
-                className: 'fleet-question-box',
-                style: { fontWeight: item.category === 'waiting-answer' ? 500 : 400 },
-              }, item.text) : null,
+              item.interaction
+                ? h(InlineInteractionCard, {
+                  key: 'inter',
+                  t,
+                  interaction: item.interaction,
+                  onResolved: onResolveInteraction,
+                  compact: false,
+                })
+                : (item.text ? h('div', {
+                  key: 'text',
+                  'data-testid': `fleet-inbox-text-${item.taskId}`,
+                  className: 'fleet-question-box',
+                  style: { fontWeight: item.category === 'waiting-answer' ? 500 : 400 },
+                }, item.text) : null),
               h('div', { key: 'meta', className: 'fleet-muted', style: { marginTop: 6 } },
                 `${item.taskId} · ${t('inboxEvidence')}: ${t(`inboxEvidence_${item.evidence ?? 'unknown'}`)}${item.observedAt ? ` · ${formatTime(item.observedAt, t)}` : ''}`),
             ]);
@@ -2904,6 +2992,7 @@ window.__ModuleLoader__.load({
           h(InboxSection, {
             key: 'inbox', t, items: home?.inbox ?? [],
             onOpen: setSelected, onJump: jumpSession, onRetryCleanup: retryReminderCleanup,
+            onResolveInteraction: load,
           }),
           waitingDecision.length > 0 ? stateBlock('st1', t('stateWaitingDecision'), waitingDecision, 'fleet-state-waiting') : null,
           stateBlock('st2', t('stateWorking'), working, 'fleet-state-working'),
@@ -3014,27 +3103,225 @@ window.__ModuleLoader__.load({
       ]);
     }
 
-    // ---- 对话输入框上方：工作区等待回答一键跳转条 ----
+    // ---- 对话输入框上方：原地审批/提问卡片 + 一键返回主对话 ----
+    let lastMainSessionId = null;
+
+    function InlineInteractionCard({ t, interaction, onResolved, onJump, compact = true }) {
+      const [busy, setBusy] = React.useState(false);
+      const [err, setErr] = React.useState(null);
+      const [answers, setAnswers] = React.useState({});
+
+      const isApproval = interaction?.kind === 'approval';
+      const questions = Array.isArray(interaction?.questions) ? interaction.questions : [];
+
+      async function resolveApproval(decision) {
+        setBusy(true);
+        setErr(null);
+        try {
+          await api('pending-interactions/resolve', {
+            method: 'POST',
+            body: { interactionId: interaction.interactionId, decision },
+          });
+          await onResolved?.();
+        } catch (e) {
+          setErr(`${e.code ?? 'FAILED'}: ${e.message}`);
+        } finally {
+          setBusy(false);
+        }
+      }
+
+      async function resolveQuestion() {
+        setBusy(true);
+        setErr(null);
+        try {
+          const payload = questions.map((q) => {
+            const st = answers[q.id] ?? { selected: [], custom: '' };
+            const selected = Array.isArray(st.selected) ? st.selected : [];
+            const custom = typeof st.custom === 'string' && st.custom.trim() ? st.custom.trim() : undefined;
+            return custom ? { id: q.id, selected, custom } : { id: q.id, selected };
+          });
+          await api('pending-interactions/resolve', {
+            method: 'POST',
+            body: { interactionId: interaction.interactionId, answers: payload },
+          });
+          await onResolved?.();
+        } catch (e) {
+          setErr(`${e.code ?? 'FAILED'}: ${e.message}`);
+        } finally {
+          setBusy(false);
+        }
+      }
+
+      function toggleOption(q, label) {
+        setAnswers((prev) => {
+          const cur = prev[q.id] ?? { selected: [], custom: '' };
+          const has = cur.selected.includes(label);
+          const nextSelected = q.multiSelect
+            ? (has ? cur.selected.filter((x) => x !== label) : [...cur.selected, label])
+            : (has ? [] : [label]);
+          return { ...prev, [q.id]: { ...cur, selected: nextSelected } };
+        });
+      }
+
+      function setCustom(qId, value) {
+        setAnswers((prev) => {
+          const cur = prev[qId] ?? { selected: [], custom: '' };
+          return { ...prev, [qId]: { ...cur, custom: value } };
+        });
+      }
+
+      const canSubmitQuestion = questions.length > 0 && questions.every((q) => {
+        const st = answers[q.id];
+        return (st?.selected?.length ?? 0) > 0 || (typeof st?.custom === 'string' && st.custom.trim().length > 0);
+      });
+
+      return h('div', {
+        'data-testid': `fleet-interaction-${interaction.interactionId}`,
+        style: {
+          marginTop: compact ? 0 : 8,
+          padding: compact ? '8px 10px' : '10px 12px',
+          borderRadius: 8,
+          border: `1px solid ${T.border2}`,
+          background: compact ? T.bgBase : T.bgPlatform,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 6,
+        },
+      }, [
+        isApproval ? [
+          h('div', { key: 'head', className: 'fleet-between' }, [
+            h('div', { key: 'l', className: 'fleet-row', style: { minWidth: 0, flex: 1 } }, [
+              h(Chip, { key: 'badge', tone: 'warn' }, t('dockApprovalBadge')),
+              h('strong', { key: 'title', style: { fontSize: 12.5, color: T.label } },
+                `${interaction.workspaceName ?? interaction.workspaceId} · ${interaction.taskTitle ?? interaction.taskId}`),
+              h(Chip, { key: 'tool' }, interaction.toolName ?? 'tool'),
+            ]),
+            h('div', { key: 'acts', className: 'fleet-row', style: { flexShrink: 0 } }, [
+              h(Button, {
+                key: 'allow', primary: true, small: true, pending: busy,
+                testid: `fleet-dock-approve-${interaction.interactionId}`,
+                onClick: () => resolveApproval('allowed-once'),
+              }, t('interactionAllowOnce')),
+              h(Button, {
+                key: 'reject', danger: true, small: true, pending: busy,
+                testid: `fleet-dock-reject-${interaction.interactionId}`,
+                onClick: () => resolveApproval('rejected'),
+              }, t('interactionReject')),
+              onJump ? h(Button, {
+                key: 'jump', ghost: true, small: true, pending: busy,
+                testid: `fleet-dock-jump-${interaction.taskId}`,
+                onClick: () => onJump(interaction.sessionId),
+              }, t('dockJumpAnswer')) : null,
+            ]),
+          ]),
+          interaction.reason ? h('div', {
+            key: 'reason',
+            style: { fontSize: 12.5, color: T.label2, lineHeight: 1.45, wordBreak: 'break-word' },
+          }, interaction.reason) : null,
+        ] : [
+          h('div', { key: 'qhead', className: 'fleet-between' }, [
+            h('div', { key: 'l', className: 'fleet-row' }, [
+              h(Chip, { key: 'badge', tone: 'warn' }, t('dockWaitingBadge')),
+              h('strong', { key: 'title', style: { fontSize: 12.5, color: T.label } },
+                `${interaction.workspaceName ?? interaction.workspaceId} · ${interaction.taskTitle ?? interaction.taskId}`),
+            ]),
+            onJump ? h(Button, {
+              key: 'jump', ghost: true, small: true, pending: busy,
+              testid: `fleet-dock-jump-${interaction.taskId}`,
+              onClick: () => onJump(interaction.sessionId),
+            }, t('dockJumpAnswer')) : null,
+          ]),
+          ...questions.map((q) => {
+            const st = answers[q.id] ?? { selected: [], custom: '' };
+            const opts = Array.isArray(q.options) ? q.options : [];
+            return h('div', { key: q.id, style: { display: 'flex', flexDirection: 'column', gap: 5 } }, [
+              h('div', { key: 'qt', style: { fontSize: 12.5, fontWeight: 500, color: T.label } }, q.question),
+              q.detail ? h('div', { key: 'qd', style: { fontSize: 12, color: T.label2 } }, q.detail) : null,
+              opts.length > 0 ? h('div', { key: 'opts', className: 'fleet-row' }, opts.map((opt) => {
+                const active = st.selected.includes(opt.label);
+                return h('button', {
+                  key: opt.label,
+                  type: 'button',
+                  disabled: busy,
+                  onClick: () => toggleOption(q, opt.label),
+                  title: opt.description ?? opt.label,
+                  style: {
+                    padding: '4px 10px',
+                    borderRadius: 6,
+                    fontSize: 12,
+                    cursor: busy ? 'not-allowed' : 'pointer',
+                    border: `1px solid ${active ? T.brand : T.border2}`,
+                    background: active ? T.brandSoft : T.bgPlatform,
+                    color: active ? T.brand : T.label,
+                    fontWeight: active ? 600 : 400,
+                  },
+                }, opt.label);
+              })) : null,
+              h('input', {
+                key: 'custom',
+                className: 'fleet-input',
+                style: { minHeight: 28, fontSize: 12, padding: '4px 8px' },
+                placeholder: t('interactionCustomPlaceholder'),
+                value: st.custom,
+                disabled: busy,
+                onChange: (e) => setCustom(q.id, e.target.value),
+              }),
+            ]);
+          }),
+          h('div', { key: 'qfoot', className: 'fleet-row', style: { justifyContent: 'flex-end' } }, [
+            h(Button, {
+              key: 'sub', primary: true, small: true, pending: busy, disabled: !canSubmitQuestion,
+              testid: `fleet-dock-submit-${interaction.interactionId}`,
+              onClick: resolveQuestion,
+            }, t('interactionSubmitAnswer')),
+          ]),
+        ],
+        err ? h('div', { key: 'err', style: { fontSize: 12, color: T.error } }, err) : null,
+      ]);
+    }
+
     function FleetWaitingDock({ t, currentSessionId, sessionId }) {
       const tr = typeof t === 'function' ? t : localeRef.t;
       const activeId = currentSessionId ?? sessionId ?? null;
-      const [items, setItems] = React.useState([]);
+      const [inboxState, setInboxState] = React.useState({
+        items: [],
+        routerSessionId: null,
+        activeWorkerSessionIds: [],
+      });
+
+      const loadInbox = React.useCallback(async () => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        try {
+          const data = await api('inbox');
+          const nextItems = Array.isArray(data?.inbox) ? data.inbox : [];
+          const nextRouter = typeof data?.routerSessionId === 'string' ? data.routerSessionId : null;
+          const nextWorkers = Array.isArray(data?.activeWorkerSessionIds) ? data.activeWorkerSessionIds : [];
+          if (activeId && nextRouter && activeId === nextRouter) {
+            lastMainSessionId = activeId;
+          }
+          setInboxState({
+            items: nextItems,
+            routerSessionId: nextRouter,
+            activeWorkerSessionIds: nextWorkers,
+          });
+        } catch {
+          // Fleet 未初始化或请求失败时保持静默，不干扰正常对话。
+        }
+      }, [activeId]);
+
+      const hasPending = inboxState.items.some((i) => i && i.category === 'waiting-answer');
+      const inWorkerSession = Boolean(activeId && inboxState.activeWorkerSessionIds.includes(activeId));
 
       React.useEffect(() => {
         let disposed = false;
-        async function loadInbox() {
-          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-          try {
-            const data = await api('inbox');
-            if (!disposed) setItems(Array.isArray(data?.inbox) ? data.inbox : []);
-          } catch {
-            // Fleet 未初始化或请求失败时保持静默，不干扰正常对话。
-          }
+        async function safeLoad() {
+          if (!disposed) await loadInbox();
         }
-        loadInbox();
-        const timer = setInterval(loadInbox, 8000);
+        safeLoad();
+        const intervalMs = hasPending || inWorkerSession ? 2500 : 8000;
+        const timer = setInterval(safeLoad, intervalMs);
         const onVis = () => {
-          if (typeof document !== 'undefined' && document.visibilityState === 'visible') loadInbox();
+          if (typeof document !== 'undefined' && document.visibilityState === 'visible') safeLoad();
         };
         if (typeof document !== 'undefined') {
           document.addEventListener('visibilitychange', onVis);
@@ -3046,16 +3333,22 @@ window.__ModuleLoader__.load({
             document.removeEventListener('visibilitychange', onVis);
           }
         };
-      }, [activeId]);
+      }, [loadInbox, hasPending, inWorkerSession]);
 
-      const waiting = items.filter((item) =>
+      const waiting = inboxState.items.filter((item) =>
         item && item.category === 'waiting-answer' && item.activeSessionId && item.activeSessionId !== activeId);
-      if (waiting.length === 0) return null;
+      const returnSessionId = lastMainSessionId || inboxState.routerSessionId;
+      const showBackMain = Boolean(inWorkerSession && returnSessionId && returnSessionId !== activeId);
 
-      const visible = waiting.slice(0, 2);
+      if (waiting.length === 0 && !showBackMain) return null;
+
+      const visible = waiting.slice(0, 3);
       const extraCount = waiting.length - visible.length;
 
       function jump(targetSessionId) {
+        if (activeId && (!inWorkerSession || activeId === inboxState.routerSessionId)) {
+          lastMainSessionId = activeId;
+        }
         const ui = hostRef.ctx?.uiWorkspace;
         if (ui && typeof ui.openSession === 'function') {
           ui.openSession(targetSessionId);
@@ -3069,47 +3362,69 @@ window.__ModuleLoader__.load({
           padding: '8px 12px',
           borderRadius: 10,
           border: `1px solid ${T.border2}`,
-          borderLeft: `3px solid ${T.warn}`,
+          borderLeft: `3px solid ${showBackMain && waiting.length === 0 ? T.brand : T.warn}`,
           background: T.cardFill,
           display: 'flex',
           flexDirection: 'column',
           gap: 6,
         },
       }, [
-        ...visible.map((item) => h('div', {
-          key: item.taskId,
-          'data-testid': `fleet-dock-item-${item.taskId}`,
-          style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, minWidth: 0 },
+        showBackMain ? h('div', {
+          key: 'back-bar',
+          style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
         }, [
-          h('div', {
-            key: 'info',
-            style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flex: 1 },
-          }, [
-            h('span', {
-              key: 'dot',
-              style: { width: 8, height: 8, borderRadius: 4, background: T.warn, flexShrink: 0 },
-            }),
-            h(Chip, { key: 'badge', tone: 'warn' }, tr('dockWaitingBadge')),
-            h('strong', {
-              key: 'title',
-              style: { fontSize: 12.5, color: T.label, whiteSpace: 'nowrap', flexShrink: 0 },
-            }, `${item.workspaceName ?? item.workspaceId} · ${item.title}`),
-            item.text ? h('span', {
-              key: 'q',
-              style: {
-                fontSize: 12.5, color: T.label2, minWidth: 0,
-                overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-              },
-            }, item.text) : null,
-          ]),
+          h('span', { key: 'hint', style: { fontSize: 12, color: T.label2 } }, tr('dockWorkerSessionHint')),
           h(Button, {
-            key: 'jump',
-            primary: true,
+            key: 'back',
             small: true,
-            testid: `fleet-dock-jump-${item.taskId}`,
-            onClick: () => jump(item.activeSessionId),
-          }, tr('dockJumpAnswer')),
-        ])),
+            primary: waiting.length === 0,
+            testid: 'fleet-dock-back-main',
+            onClick: () => jump(returnSessionId),
+          }, tr('dockBackToMain')),
+        ]) : null,
+        ...visible.map((item) => item.interaction
+          ? h(InlineInteractionCard, {
+            key: item.interaction.interactionId ?? item.taskId,
+            t: tr,
+            interaction: item.interaction,
+            onResolved: loadInbox,
+            onJump: jump,
+            compact: true,
+          })
+          : h('div', {
+            key: item.taskId,
+            'data-testid': `fleet-dock-item-${item.taskId}`,
+            style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, minWidth: 0 },
+          }, [
+            h('div', {
+              key: 'info',
+              style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flex: 1 },
+            }, [
+              h('span', {
+                key: 'dot',
+                style: { width: 8, height: 8, borderRadius: 4, background: T.warn, flexShrink: 0 },
+              }),
+              h(Chip, { key: 'badge', tone: 'warn' }, tr('dockWaitingBadge')),
+              h('strong', {
+                key: 'title',
+                style: { fontSize: 12.5, color: T.label, whiteSpace: 'nowrap', flexShrink: 0 },
+              }, `${item.workspaceName ?? item.workspaceId} · ${item.title}`),
+              item.text ? h('span', {
+                key: 'q',
+                style: {
+                  fontSize: 12.5, color: T.label2, minWidth: 0,
+                  overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                },
+              }, item.text) : null,
+            ]),
+            h(Button, {
+              key: 'jump',
+              primary: true,
+              small: true,
+              testid: `fleet-dock-jump-${item.taskId}`,
+              onClick: () => jump(item.activeSessionId),
+            }, tr('dockJumpAnswer')),
+          ])),
         extraCount > 0 ? h('div', { key: 'more', style: { display: 'flex', justifyContent: 'flex-end' } }, [
           h(Chip, { key: 'c', tone: 'warn' }, tr('dockMoreWaiting').replace('{count}', String(extraCount))),
         ]) : null,
@@ -3347,6 +3662,8 @@ window.__ModuleLoader__.load({
         memScopeShared: 'shared',
         memScopePrivate: 'private',
         memWorkspaceReadonlyNote: "Project memory is stored directly in the repository's .memory/ directory.",
+        memExpertLayeredNote: 'Expert bot layered memory (.memory/ L0-L2) supports rich domain docs & episodes.',
+        memEpisodesCount: '{count} episode(s)',
         settingsSection: 'Fleet Settings',
         settingsControlRoot: 'Fleet home',
         settingsIgnored: 'Ignored workspace paths',
@@ -3374,9 +3691,9 @@ window.__ModuleLoader__.load({
         settingNotifyOnDone: 'Send review reminder to main chat when a task completes',
         settingNotifyOnDoneHint: 'Notify the main chat when a workspace task finishes',
         settingDocsBase: 'Where task plans (plan.md) are stored',
-        settingDocsBase_auto: 'auto (keep clean repos untouched)',
+        settingDocsBase_auto: 'auto (legacy, same as project repo)',
         settingDocsBase_control: 'always in the Fleet control directory',
-        settingDocsBase_workspace: 'in the project repo docs/active/',
+        settingDocsBase_workspace: 'in the project repo docs/active/ (recommended)',
         settingSensitivePaths: 'Sensitive paths',
         settingSensitivePathsHint: 'Require confirmation before sessions touch these paths (comma or newline separated)',
         settingSaveButton: 'Save settings',
@@ -3483,8 +3800,15 @@ window.__ModuleLoader__.load({
         hideArchived: 'Hide archived',
         proposalExpired: 'Expired (>7d)',
         dockWaitingBadge: 'Needs answer',
+        dockApprovalBadge: 'Approval needed',
         dockJumpAnswer: 'Go answer',
         dockMoreWaiting: '+{count} more',
+        dockBackToMain: '← Back to main chat',
+        dockWorkerSessionHint: 'Viewing workspace execution session',
+        interactionAllowOnce: 'Allow once',
+        interactionReject: 'Reject',
+        interactionSubmitAnswer: 'Submit answer',
+        interactionCustomPlaceholder: 'Optional note or custom answer…',
         timeJustNow: 'just now',
         timeMinutesAgo: '{n}m ago',
         timeHoursAgo: '{n}h ago',
@@ -3718,6 +4042,8 @@ window.__ModuleLoader__.load({
         memScopeShared: '共享',
         memScopePrivate: '私有',
         memWorkspaceReadonlyNote: '项目长期记忆保存在仓库 .memory/ 目录中，可通过对话或 Git 管理。',
+        memExpertLayeredNote: '专家 Bot 已启用与工作区同源的分层记忆目录（.memory/ + episodes/），保留完整领域画像。',
+        memEpisodesCount: '{count} 篇讨论原片',
         settingsSection: 'Fleet 设置',
         settingsControlRoot: 'Fleet 主目录',
         settingsIgnored: '忽略的工作区路径',
@@ -3745,9 +4071,9 @@ window.__ModuleLoader__.load({
         settingNotifyOnDone: '任务完成时向主对话发送验收提醒',
         settingNotifyOnDoneHint: '工作区任务完成后主动向主对话发送提醒以便及时验收',
         settingDocsBase: '任务方案（plan.md）默认保存位置',
-        settingDocsBase_auto: '自动判断（不污染干净仓库）',
+        settingDocsBase_auto: '自动（旧版兼容，同工作区）',
         settingDocsBase_control: '始终保存在 Fleet 控制目录',
-        settingDocsBase_workspace: '保存在业务仓库 docs/active/',
+        settingDocsBase_workspace: '保存在当前工作区 docs/active/（推荐）',
         settingSensitivePaths: '敏感路径清单',
         settingSensitivePathsHint: '执行会话触碰这些路径前必须先向你确认（逗号或换行分隔）',
         settingSaveButton: '保存设置',
@@ -3854,8 +4180,15 @@ window.__ModuleLoader__.load({
         hideArchived: '隐藏已归档',
         proposalExpired: '已过期（>7 天）',
         dockWaitingBadge: '等你回答',
+        dockApprovalBadge: '申请授权',
         dockJumpAnswer: '跳去回答',
         dockMoreWaiting: '另有 {count} 项',
+        dockBackToMain: '← 返回主对话',
+        dockWorkerSessionHint: '当前正在查看工作区执行会话',
+        interactionAllowOnce: '允许一次',
+        interactionReject: '拒绝',
+        interactionSubmitAnswer: '提交回答',
+        interactionCustomPlaceholder: '可选：补充说明或自定义回答…',
         timeJustNow: '刚刚',
         timeMinutesAgo: '{n} 分钟前',
         timeHoursAgo: '{n} 小时前',

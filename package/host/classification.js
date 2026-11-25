@@ -77,14 +77,16 @@ export function deriveFocus(payload, runtime) {
 // 宿主结构化提问原文提取（设计 §3.3 第 1 类）：pendingInput 是运行态里唯一可能
 // 携带问题原文的字段。只取真实存在的文本；提取不到返回 null，由调用方显示
 // 通用文案——不得伪造问题。
+const PENDING_INPUT_PLACEHOLDERS = new Set(['question', 'approval', 'other']);
+
 export function structuredQuestionText(runtime) {
   const items = runtime?.pendingInput;
   if (!Array.isArray(items)) return null;
   for (const item of items) {
-    // 占位标记防御（2026-11-22 mypc 实测）：rc.3 的阻塞式提问里 pendingInput 是
-    // 字面量 'question'（类型标记而非原文），直接展示会伪造问题。跳过它，
-    // 由调用方显示通用文案（A1 §3.3：取不到原文不得编造）。
-    if (typeof item === 'string' && item.trim().toLowerCase() === 'question') continue;
+    // 占位标记防御（2026-11-22 mypc 实测）：rc.3 的阻塞式提问/审批里 pendingInput 是
+    // 字面量 'question' / 'approval' / 'other'（类型标记而非原文），直接展示会伪造问题。
+    // 跳过它，交由 extractQuestionFromSessionEvents 补全，或显示通用文案。
+    if (typeof item === 'string' && PENDING_INPUT_PLACEHOLDERS.has(item.trim().toLowerCase())) continue;
     if (typeof item === 'string' && item.trim()) return truncateQuestion(item);
     // 形状防御：部分宿主版本可能给对象。只认带 text 字符串的形状，不猜其他。
     if (item !== null && typeof item === 'object' && typeof item.text === 'string' && item.text.trim()) {

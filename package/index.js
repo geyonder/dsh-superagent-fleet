@@ -61,9 +61,12 @@ export function apply(ctx, config = {}) {
   //（宿主契约：system-prompt 包 PromptSection；0.2.2-rc.2 已核实），内部只读
   // service 的收件箱内存缓存——fail-closed 判定主工作区普通会话，缺身份返回
   // 空串，零条返回空串不产生可见空节。section 返回 disposer，随插件作用域清理。
-  if (ctx.systemPrompt && typeof ctx.systemPrompt.section === 'function') {
+  if (ctx.systemPrompt && (typeof ctx.systemPrompt.section === 'function' || typeof ctx.systemPrompt.context === 'function')) {
     service.refreshRouterDirectoryCache().catch(() => {});
-    ctx.effect(() => ctx.systemPrompt.section({
+    const registerDirectory = typeof ctx.systemPrompt.context === 'function'
+      ? ctx.systemPrompt.context.bind(ctx.systemPrompt)
+      : ctx.systemPrompt.section.bind(ctx.systemPrompt);
+    ctx.effect(() => registerDirectory({
       name: 'fleet-router-directory',
       order: 3140,
       text: (context) => service.readRouterDirectorySection(context),
@@ -76,13 +79,21 @@ export function apply(ctx, config = {}) {
         order: 3150,
         text: (context) => service.readMainSessionInboxLine(context),
       }));
-    } else {
+    } else if (typeof ctx.systemPrompt.section === 'function') {
       ctx.effect(() => ctx.systemPrompt.section({
         name: 'fleet-decision-inbox',
         order: 3150,
         text: (context) => service.readMainSessionInboxLine(context),
       }));
     }
+  }
+
+  // 主对话原地审批/提问桥接：拦截 Fleet 托管活跃 worker 会话的 approval/request 与
+  // user-questions/request 瀑布流，挂起等待主对话一键决策；非托管会话直接 next() 放行。
+  if (typeof ctx.on === 'function') {
+    ctx.effect(() => ctx.on('approval/request', (req, next) => service.handleApprovalRequest(req, next), { prepend: true }));
+    ctx.effect(() => ctx.on('user-questions/request', (req, next) => service.handleQuestionRequest(req, next), { prepend: true }));
+    ctx.effect(() => () => service.disposePendingInteractions());
   }
 
   // 完成回报环（P0-1，2026-11-19）：后台低频扫描 worker 会话 runtime 变化，

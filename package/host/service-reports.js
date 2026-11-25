@@ -40,6 +40,50 @@ export async function emitTaskArchivedEvent(svc, taskId, conclusion, payload, ca
   await svc.requireSessions().prompt({ sessionId: target.sessionId, requestId: `archived-${taskId}`, mode: 'queue', text });
 }
 
+export async function reportPendingInteraction(svc, interaction, { canonicalControlRoot } = {}) {
+  try {
+    if (!svc.sessions || !interaction) return;
+    const target = await targetMainSessionForTask(svc, { originSessionId: interaction.originSessionId }, canonicalControlRoot);
+    if (!target?.sessionId) return;
+    const wsName = interaction.workspaceName ?? interaction.workspaceId ?? '工作区';
+    let lines;
+    if (interaction.kind === 'approval') {
+      lines = [
+        `【Fleet 回报】工作区「${wsName}」的任务 ${interaction.taskId}（${interaction.taskTitle}）申请执行权限（工具：${interaction.toolName}）。`,
+        `申请理由：${interaction.reason || '（未提供理由）'}`,
+        '你可以直接在主对话输入框上方的卡片点击「允许一次」或「拒绝」原地处理，无需切换工作区；若需去原会话核对细节，也可点「跳去回答」。',
+      ];
+    } else {
+      const qs = Array.isArray(interaction.questions) ? interaction.questions : [];
+      const summary = qs.map((q) => {
+        const opts = Array.isArray(q.options) && q.options.length > 0
+          ? `（选项：${q.options.map((o) => o.label).join(' / ')}）`
+          : '';
+        return `${q.question}${opts}`;
+      }).join('；');
+      lines = [
+        `【Fleet 回报】工作区「${wsName}」的任务 ${interaction.taskId}（${interaction.taskTitle}）弹出提问卡在等你回答。`,
+        summary ? `它的问题：${summary}` : '它正在等待你的选择或答复。',
+        '你可以直接在主对话输入框上方的卡片选择答案或填写说明后提交，无需切换工作区；若需去原会话讨论，也可点「跳去回答」。',
+      ];
+    }
+    await svc.sessions.prompt({
+      sessionId: target.sessionId,
+      requestId: newRequestId(),
+      mode: 'queue',
+      text: lines.join('\n').slice(0, 1000),
+    });
+    await svc.writeDispatchReceipt(newRequestId(), {
+      kind: 'worker-interaction-report',
+      interactionId: interaction.interactionId,
+      taskId: interaction.taskId,
+      interactionKind: interaction.kind,
+      targetSessionId: target.sessionId,
+      at: svc.now().toISOString(),
+    });
+  } catch { /* 回报失败静默 */ }
+}
+
 export async function reportWorkerTurnEnd(svc, entry, runtime, rt, { canonicalControlRoot, lastAssistantSummary }) {
   try {
     const target = await targetMainSessionForTask(svc, entry.payload, canonicalControlRoot);
@@ -138,6 +182,7 @@ export async function sweepWorkerReports(svc, {
   lastAssistantSummary,
   clearFastSweep,
   pokeInboxCache,
+  isRecentDispatch,
 }) {
   if (!svc.sessions) return;
   let openTasks;
@@ -159,7 +204,8 @@ export async function sweepWorkerReports(svc, {
     } catch { rt = null; }
     const runtime = rt?.runtime ?? 'unknown';
     const queueLength = rt?.queueLength ?? 0;
-    const blockingAsk = isBlockingPendingInput(rt);
+    const hasHeldInteraction = Boolean(svc.hasPendingInteractionForTask?.(entry.taskId));
+    const blockingAsk = hasHeldInteraction || isBlockingPendingInput(rt);
     const observed = blockingAsk
       ? 'waiting-blocking'
       : runtime === 'idle' && queueLength > 0
@@ -168,10 +214,19 @@ export async function sweepWorkerReports(svc, {
     if (observed === 'running' || observed === 'queued') anyBusy = true;
     const prev = workerRuntime.get(entry.taskId);
     workerRuntime.set(entry.taskId, { runtime: observed, at: Date.now() });
+    if (hasHeldInteraction) continue;
     if (prev === undefined) {
       const updatedAtMs = Date.parse(entry.payload.updatedAt ?? '');
-      const recentlyUpdated = Number.isFinite(updatedAtMs)
-        && (svc.now().getTime() - updatedAtMs) < 15 * 60_000;
+      const ageMs = Number.isFinite(updatedAtMs) ? (svc.now().getTime() - updatedAtMs) : Infinity;
+      const recentlyUpdated = ageMs < 15 * 60_000;
+      if (recentlyUpdated && observed === 'idle' && typeof isRecentDispatch === 'function' && isRecentDispatch(entry.taskId)) {
+        // 刚派发后数秒内会话可能尚未进入 running（瞬态 idle）；若此时无任何输出，跳过误报。
+        const summary = await lastAssistantSummary(sessionId, { maxChars: 80 }).catch(() => null);
+        if (!summary) {
+          workerRuntime.delete(entry.taskId);
+          continue;
+        }
+      }
       if (recentlyUpdated && (observed === 'idle' || observed === 'waiting-user' || observed === 'waiting-blocking')) {
         await reportWorkerTurnEnd(svc, entry, observed, rt, { canonicalControlRoot, lastAssistantSummary });
       }

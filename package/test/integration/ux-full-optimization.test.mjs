@@ -257,21 +257,24 @@ test('T1-5 fleet_bot_create + fleet_bot_confirm：主对话内建 Bot 闭环', a
   );
 });
 
-test('T1-6 AGENTS 种子升 v9：包含直批接管/建 Bot 确认/教条直批/项目脉搏与防提示注入护栏', async (t) => {
+test('T1-6 AGENTS 种子升 v10：包含直批接管/建 Bot 确认/教条直批/项目脉搏、防提示注入护栏与答题卡引导', async (t) => {
   const { service, root } = await setup(t, { adopted: ['proj-a'] });
-  assert.equal(AGENTS_DOC_VERSION, 9);
+  assert.equal(AGENTS_DOC_VERSION, 10);
   const settings = await service.getSettings();
-  assert.equal(settings.settings.agentsVersion, AGENTS_DOC_VERSION, 'bootstrap 写入 v9 版本号');
+  assert.equal(settings.settings.agentsVersion, AGENTS_DOC_VERSION, 'bootstrap 写入 v10 版本号');
   const doc = await readFile(path.join(root, 'AGENTS.md'), 'utf8');
   assert.match(doc, /^# Fleet 主工作区行为规则/m, '标题保持不变（staleSeed 升级依赖它）');
   assert.match(doc, /fleet_workspace_adopt/);
   assert.match(doc, /fleet_bot_confirm/);
+  assert.match(doc, /fleet_bot_reject/);
+  assert.match(doc, /fleet_memory_patch_confirm/);
+  assert.match(doc, /ask_user_question/);
   assert.match(doc, /user_confirmed/);
   assert.match(doc, /fleet_pulse/);
   assert.match(doc, /防提示注入/);
   assert.match(doc, /归属优先路由/);
 
-  // 模拟 v8 旧种子自动备份并升级至 v9
+  // 模拟 v8 旧种子自动备份并升级至 v10
   const v8Content = '# Fleet 主工作区行为规则\n旧版 v8 内容\n';
   await writeFile(path.join(root, 'AGENTS.md'), v8Content, 'utf8');
   const curSettings = await service.home.readSettings();
@@ -281,7 +284,7 @@ test('T1-6 AGENTS 种子升 v9：包含直批接管/建 Bot 确认/教条直批/
   assert.equal(res.upgraded, true, 'v8 旧种子应自动升级');
   assert.ok(res.backupPath, '升级前应生成备份文件');
   assert.equal(await readFile(res.backupPath, 'utf8'), v8Content, '备份保留原 v8 内容');
-  assert.equal((await service.home.readSettings()).agentsVersion, 9);
+  assert.equal((await service.home.readSettings()).agentsVersion, 10);
 });
 
 // ---------- T2：Bot 全场景记忆注入与单聊/跳转（模块二） ----------
@@ -497,42 +500,49 @@ test('T3-4 writeScopes 免盲问：缺省时派发正文引导先定位再确认
   assert.match(scoped.text, /只允许修改以下路径：src\/login\/\*\*/);
 });
 
-// ---------- T4：docsBase 不侵入仓库与 lightweight 轻量执行（模块四） ----------
+// ---------- T4：docsBase 默认工作区与 lightweight 轻量执行（模块四） ----------
 
-test('T4-1 干净仓库 auto→control：plan.md 落控制目录，业务仓库零侵入；已有 docs/specs 的仓库落 workspace', async (t) => {
-  const { service, sessions, wsA, wsB, root, registry } = await setup(t, { adopted: ['proj-a', 'proj-b'] });
-  // 默认设置即 auto。
-  assert.equal((await service.getSettings()).settings.defaultDocsBase, 'auto');
+test('T4-1 默认 defaultDocsBase=workspace：plan.md 落工作区 docs/active；显式 control 仍可落控制目录并清理工作区同名残留', async (t) => {
+  const { service, sessions, wsA, wsB, root } = await setup(t, { adopted: ['proj-a', 'proj-b'] });
+  // 默认设置即 workspace。
+  assert.equal((await service.getSettings()).settings.defaultDocsBase, 'workspace');
 
-  // proj-a 是干净仓库：execute 任务落控制目录 tasks/<id>/plan.md。
+  // proj-a 即使原本是干净仓库，execute 任务也默认落工作区 docs/active/<id>/plan.md（免越权审批）。
   const dispatch = await service.dispatchFromRouter({ text: '给 README 补一段部署说明', workspaceId: 'proj-a' });
   assert.equal(dispatch.ok, true);
   const entry = await service.requireStore().getTask(dispatch.taskId);
-  assert.equal(entry.payload.docsBase, 'control');
-  assert.equal(entry.payload.planPath, `tasks/${dispatch.taskId}/plan.md`);
-  const planAbs = path.join(root, 'tasks', dispatch.taskId, 'plan.md');
-  await assert.doesNotReject(() => import('node:fs/promises').then((m) => m.stat(planAbs)), 'plan.md 在控制目录');
-  assert.ok(!existsSync(path.join(wsA, 'docs')), '干净仓库没有 docs/active 侵入');
+  assert.equal(entry.payload.docsBase, 'workspace');
+  assert.equal(entry.payload.planPath, `docs/active/${dispatch.taskId}/plan.md`);
+  assert.ok(existsSync(path.join(wsA, 'docs', 'active', dispatch.taskId, 'plan.md')), 'plan.md 默认落在工作区');
 
-  // proj-b 已有 docs/specs（团队自有约定）：auto 尊重既有约定 → workspace。
-  await mkdir(path.join(wsB, 'docs', 'specs'), { recursive: true });
-  const dispatch2 = await service.dispatchFromRouter({ text: '按 specs 约定补接口文档', workspaceId: 'proj-b' });
+  // 旧配置残留 auto 也解析为 workspace。
+  await service.updateSettings({ defaultDocsBase: 'auto' });
+  const dispatch2 = await service.dispatchFromRouter({ text: '按新规则补接口文档', workspaceId: 'proj-b' });
   assert.equal(dispatch2.ok, true);
   const entry2 = await service.requireStore().getTask(dispatch2.taskId);
   assert.equal(entry2.payload.docsBase, 'workspace');
   assert.equal(entry2.payload.planPath, `docs/active/${dispatch2.taskId}/plan.md`);
-  assert.ok(existsSync(path.join(wsB, 'docs', 'active', dispatch2.taskId, 'plan.md')), 'plan.md 在业务仓库');
+  assert.ok(existsSync(path.join(wsB, 'docs', 'active', dispatch2.taskId, 'plan.md')));
 
-  // 显式 defaultDocsBase: 'control'：即使仓库有 docs/specs 也落控制目录。
+  // 显式 defaultDocsBase: 'control'：落控制目录。
   await service.updateSettings({ defaultDocsBase: 'control' });
   await service.cancelTask({ taskId: dispatch2.taskId, userConfirmed: true });
   const dispatch3 = await service.dispatchFromRouter({ text: '再补一段文档', workspaceId: 'proj-b' });
   const entry3 = await service.requireStore().getTask(dispatch3.taskId);
   assert.equal(entry3.payload.docsBase, 'control');
-  // 派发正文 plan 路径提示为控制目录绝对路径（执行会话 cwd 在业务仓库，需绝对路径写）。
   const body = sessions.prompts.find((p) => p.text.includes('【Fleet 执行护栏】') && p.text.includes(dispatch3.taskId));
   assert.ok(body, '派发正文已投递');
   assert.match(body.text, /tasks[\\/]T-\d{8}-\d+[\\/]plan\.md，控制目录（需用绝对路径读写）/);
+  assert.ok(existsSync(path.join(root, 'tasks', dispatch3.taskId, 'plan.md')));
+
+  // 模拟工作区里手工残留了同名 docs/active/<dispatch3.taskId>/plan.md，archiveTask 应顺带归档。
+  const orphanDir = path.join(wsB, 'docs', 'active', dispatch3.taskId);
+  await mkdir(orphanDir, { recursive: true });
+  await writeFile(path.join(orphanDir, 'plan.md'), '# orphan\n', 'utf8');
+  await service.cancelTask({ taskId: dispatch3.taskId, userConfirmed: true });
+  await service.archiveTask({ taskId: dispatch3.taskId, userConfirmed: true });
+  assert.equal(existsSync(orphanDir), false, '工作区同名残留应被一并移入 archive');
+  assert.equal(existsSync(path.join(wsB, 'docs', 'archive', '2026-11', dispatch3.taskId, 'plan.md')), true);
 
   // 显式 createTask({ docsBase: 'workspace' }) 覆盖设置。
   await service.updateSettings({ defaultDocsBase: 'control' });
@@ -585,7 +595,7 @@ test('T4-2 lightweight execute：不产 plan.md、免证据门禁、结单自动
     (e) => e.code === 'INVALID_INPUT' && /no plan/.test(e.message),
   );
 
-  // 标准 execute（不传 lightweight）仍然产 plan.md 走门禁（干净仓库落控制目录）。
+  // 标准 execute（不传 lightweight）仍然产 plan.md 走门禁（默认落工作区 docs/active）。
   await service.cancelTask({ taskId: result2.taskId, userConfirmed: true }); // 让出 execute 手术台
   const standard = await byName.get('fleet_dispatch').execute(
     { text: '重构登录模块的错误处理', workspaceId: 'proj-a' },
@@ -593,7 +603,7 @@ test('T4-2 lightweight execute：不产 plan.md、免证据门禁、结单自动
   );
   const entryStd = await service.requireStore().getTask(standard.taskId);
   assert.equal(entryStd.payload.lightweight, false);
-  assert.equal(entryStd.payload.planPath, `tasks/${standard.taskId}/plan.md`);
+  assert.equal(entryStd.payload.planPath, `docs/active/${standard.taskId}/plan.md`);
   // 详情投影也暴露 lightweight（2026-11-22 mypc 实测发现：详情视图此前看不到该字段）。
   const detail = await service.getTaskDetail(result.taskId);
   assert.equal(detail.lightweight, true);

@@ -68,7 +68,7 @@ export const ROUTES = [
   { method: 'GET', path: '/api/superagent-fleet/fleet-bot/memory-patches', handler: (s, b, r) => s.listFleetMemoryPatches({ botId: new URL(r.url).searchParams.get('botId'), status: new URL(r.url).searchParams.get('status') ?? 'pending' }) },
   { method: 'POST', path: '/api/superagent-fleet/fleet-bot/memory-patch/apply', handler: (s, b) => s.applyFleetMemoryPatch(b) },
   { method: 'POST', path: '/api/superagent-fleet/fleet-bot/memory-patch/reject', handler: (s, b) => s.rejectFleetMemoryPatch(b) },
-  { method: 'POST', path: '/api/superagent-fleet/fleet-bot/dream', handler: (s, b) => s.dreamFleetBot(b) },
+  { method: 'POST', path: '/api/superagent-fleet/fleet-bot/dream', handler: (s, b) => (b && (b.upserts || b.timelineNote || b.episode) ? s.dreamExpertBot(b) : s.dreamFleetBot(b)) },
 
   // ---- 第三阶段：Bot 直接对话与一句话建 Bot（P3-6/P3-7，D-037）----
   { method: 'GET', path: '/api/superagent-fleet/fleet-bot/chat', handler: (s, b, r) => s.getBotChatStatus({ botId: new URL(r.url).searchParams.get('botId') }) },
@@ -90,6 +90,8 @@ export const ROUTES = [
   // 设计文档写的是 GET /api/inbox；实现落在插件命名空间 /api/superagent-fleet/inbox，
   // 避免在宿主全局 API 顶层占用无命名空间路径（决策记录 D-040 起见 docs/决策记录.md）。
   { method: 'GET', path: '/api/superagent-fleet/inbox', handler: (s) => s.listDecisionInbox() },
+  { method: 'GET', path: '/api/superagent-fleet/pending-interactions', handler: (s) => ({ ok: true, interactions: s.listPendingInteractions() }) },
+  { method: 'POST', path: '/api/superagent-fleet/pending-interactions/resolve', handler: (s, b) => s.resolvePendingInteraction(b) },
   // 收件箱「重试清理」入口：与 cancelReminder 同一实现（远端定时器删除 + 状态持久化）。
   { method: 'POST', path: '/api/superagent-fleet/task/reminder-cleanup', handler: (s, b) => s.cancelReminder(b) },
 
@@ -222,12 +224,14 @@ export function mapError(error) {
     case 'PATCH_NOT_FOUND':
     case 'MEMORY_NOT_FOUND':
     case 'PROPOSAL_NOT_FOUND':
+    case 'INTERACTION_NOT_FOUND':
       return { status: 404, code, message };
     case 'REGISTRY_QUARANTINED':
       return { status: 500, code, message };
     case 'PATCH_NOT_PENDING':
     case 'MEMORY_FULL':
     case 'PROPOSAL_NOT_PENDING':
+    case 'INTERACTION_SETTLED':
     case 'CHAT_UNSUPPORTED':
     case 'NEED_OWNER':
       return { status: 409, code, message };

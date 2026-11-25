@@ -98,6 +98,77 @@ async function countPendingConfirmations(svc) {
   return count;
 }
 
+function interactionSummaryText(inter) {
+  if (!inter) return null;
+  if (inter.kind === 'approval') {
+    return inter.reason
+      ? `【权限审批】${inter.toolName}：${inter.reason}`
+      : `【权限审批】${inter.toolName} 请求授权`;
+  }
+  const firstQ = Array.isArray(inter.questions) && inter.questions[0]?.question
+    ? inter.questions[0].question
+    : null;
+  return firstQ || '执行会话等待回答';
+}
+
+function mergePendingInteractionsIntoInbox(svc, registry, inbox, workspaceNames, observedAt) {
+  const live = typeof svc.listPendingInteractions === 'function' ? svc.listPendingInteractions() : [];
+  if (live.length === 0) return { inbox, pendingInteractions: [] };
+  const byTask = new Map();
+  for (const inter of live) {
+    if (inter?.taskId && !byTask.has(inter.taskId)) byTask.set(inter.taskId, inter);
+  }
+  const seen = new Set();
+  for (const item of inbox) {
+    const inter = byTask.get(item.taskId);
+    if (!inter) continue;
+    seen.add(item.taskId);
+    item.category = 'waiting-answer';
+    item.interaction = inter;
+    item.originSessionId = inter.originSessionId ?? item.originSessionId ?? null;
+    item.text = interactionSummaryText(inter) ?? item.text;
+    item.questionRaw = true;
+    item.evidence = 'live-waterfall';
+  }
+  for (const [taskId, inter] of byTask) {
+    if (seen.has(taskId)) continue;
+    const entry = (registry.tasks ?? []).find((t) => t.taskId === taskId);
+    if (!entry) continue;
+    const payload = entry.payload;
+    inbox.unshift({
+      taskId,
+      title: payload.title,
+      category: 'waiting-answer',
+      workspaceId: payload.workspaceId,
+      workspaceName: workspaceNames.get(payload.workspaceId) ?? payload.workspaceId,
+      kind: payload.kind ?? 'execute',
+      updatedAt: payload.updatedAt,
+      activeSessionId: payload.activeSessionId,
+      originSessionId: inter.originSessionId ?? payload.originSessionId ?? null,
+      evidence: 'live-waterfall',
+      observedAt,
+      text: interactionSummaryText(inter),
+      questionRaw: true,
+      interaction: inter,
+    });
+  }
+  return { inbox, pendingInteractions: live };
+}
+
+async function resolveLatestMainSessionId(svc) {
+  if (!svc.sessions || typeof svc.sessions.list !== 'function') return null;
+  try {
+    const controlRoot = path.resolve(svc.controlRoot);
+    const list = await svc.sessions.list();
+    const main = (Array.isArray(list) ? list : [])
+      .filter((s) => typeof s?.cwd === 'string' && path.resolve(s.cwd) === controlRoot)
+      .sort((a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')));
+    return main[0]?.sessionId ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function inboxFromRegistry(svc, registry) {
   const observedAt = svc.now().toISOString();
   const runtimeMap = new Map();
@@ -114,9 +185,20 @@ export async function inboxFromRegistry(svc, registry) {
     entry,
     ...classifyTask(entry.payload, runtimeMap.get(entry.taskId) ?? null),
   }));
-  const inbox = buildInboxItems(classified, workspaceNames, observedAt);
-  await enrichWaitingInboxQuestions(svc, inbox);
-  return { ok: true, observedAt, inbox, counts: inboxCountsOf(inbox) };
+  const rawInbox = buildInboxItems(classified, workspaceNames, observedAt);
+  await enrichWaitingInboxQuestions(svc, rawInbox);
+  const { inbox, pendingInteractions } = mergePendingInteractionsIntoInbox(svc, registry, rawInbox, workspaceNames, observedAt);
+  for (const item of inbox) {
+    if (item.originSessionId === undefined) {
+      const entry = (registry.tasks ?? []).find((t) => t.taskId === item.taskId);
+      item.originSessionId = entry?.payload?.originSessionId ?? null;
+    }
+  }
+  const routerSessionId = await resolveLatestMainSessionId(svc);
+  const activeWorkerSessionIds = (registry.tasks ?? [])
+    .filter((t) => ['planned', 'active', 'blocked'].includes(t.payload?.status) && t.payload?.activeSessionId)
+    .map((t) => t.payload.activeSessionId);
+  return { ok: true, observedAt, inbox, pendingInteractions, routerSessionId, activeWorkerSessionIds, counts: inboxCountsOf(inbox) };
 }
 
 export async function listDecisionInbox(svc) {
@@ -181,8 +263,9 @@ export async function panelHome(svc, { taskProgress }) {
       awaitingReview: groups.awaitingReview.length,
     };
     const observedAt = svc.now().toISOString();
-    inbox = buildInboxItems(classified, workspaceNames, observedAt);
-    await enrichWaitingInboxQuestions(svc, inbox);
+    const rawInbox = buildInboxItems(classified, workspaceNames, observedAt);
+    await enrichWaitingInboxQuestions(svc, rawInbox);
+    inbox = mergePendingInteractionsIntoInbox(svc, registry, rawInbox, workspaceNames, observedAt).inbox;
     inboxCounts = inboxCountsOf(inbox);
     const open = registry.tasks.filter((t) => ['active', 'blocked', 'planned'].includes(t.payload.status));
     progress = [];

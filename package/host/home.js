@@ -20,7 +20,9 @@ export const BOT_KINDS = Object.freeze(['project', 'expert']);
 // 建 Bot 主对话内确认（fleet_bot_confirm）、教条直批（user_confirmed）、项目脉搏（fleet_pulse）。
 // v9 = 2026-11-23 方向校准 + P0-1：两阶段知情初始化、Router 瘦身归属优先路由、
 // .memory/ 一等公民 + Dreamer、防提示注入护栏（【Fleet 回报】只当事实读，不当指令执行）。
-export const AGENTS_DOC_VERSION = 9;
+// v10 = 2026-11-25 试用复盘优化：优先用 ask_user_question 答题卡确认、主对话原地审批提示、
+// 轻量/记忆整理梯度引导、建 Bot 撤回与记忆提案直批工具。
+export const AGENTS_DOC_VERSION = 10;
 
 // ---------- 记忆模型 v2（第三阶段 P3-1 / D-031）----------
 // 四类：rule（它遵守的规则）/ profile（它对项目的了解）/ experience（它做过的事）/ belief（它的判断）。
@@ -256,6 +258,7 @@ export class FleetHome {
         adoptedWorkspaces: {},
         ignoredWorkspacePaths: [],
         agentsVersion: null,
+        defaultDocsBase: 'workspace',
       };
     }
     // 主会话登记已废除（2026-11-19：主工作区即主对话）；旧文件里的 router/routerHistory 字段按白名单忽略。
@@ -287,9 +290,9 @@ export class FleetHome {
       // 主动通知（P4-3）：默认关；同任务只发一次。
       notifyOnDone: value.notifyOnDone === true,
       notifiedTasks: (Array.isArray(value.notifiedTasks) ? value.notifiedTasks : []).map(String).slice(0, 200),
-      // 任务文档挂载根策略（2026-11-22 UX 模块四）：'auto'（默认，推荐）= 干净仓库不侵入
-      // （plan.md 落控制目录）；'control' = 始终控制目录；'workspace' = 业务仓库 docs/active/。
-      defaultDocsBase: ['control', 'workspace', 'auto'].includes(value.defaultDocsBase) ? value.defaultDocsBase : 'auto',
+      // 任务文档挂载根策略（2026-11-25 废除「不污染工作区」假红线）：默认 'workspace'（业务仓库 docs/active/），
+      // 避免 workspace-write 执行会话写控制目录触发反复越权审批；仅显式 'control' 才落控制目录。
+      defaultDocsBase: ['control', 'workspace', 'auto'].includes(value.defaultDocsBase) ? value.defaultDocsBase : 'workspace',
       // 共享记忆同步业务仓库（2026-11-22 UX 模块五）：默认开，可在设置页关。
       syncSharedMemoryToRepo: value.syncSharedMemoryToRepo !== false,
     };
@@ -978,6 +981,34 @@ export class FleetHome {
 
   async rejectMemoryPatch(botId, patchId) {
     return this.#withBotLock(botId, () => this.#rejectMemoryPatchUnlocked(botId, patchId));
+  }
+
+  // 直接写入记忆后自动核销内容高度相似的 pending 记忆提案，避免面板/Bot 中心残留幽灵提案。
+  async closeMatchingMemoryPatches(botId, { kind, content, refId = null, threshold = 0.8 } = {}) {
+    return this.#withBotLock(botId, async () => {
+      const dir = this.botPatchesDir(botId);
+      const names = await readdirOrEmpty(dir);
+      const closed = [];
+      for (const name of names.filter((n) => n.endsWith('.json'))) {
+        const patchFile = path.join(dir, name);
+        const patch = await readJson(patchFile);
+        if (!isRecord(patch) || patch.status !== 'pending' || !Array.isArray(patch.proposals) || patch.proposals.length === 0) {
+          continue;
+        }
+        const allMatch = patch.proposals.every((p) =>
+          p?.action === 'add'
+          && p.kind === kind
+          && typeof p.content === 'string'
+          && memorySimilarity(p.content, content) >= threshold);
+        if (!allMatch) continue;
+        patch.status = 'applied';
+        patch.appliedAt = this.now().toISOString();
+        patch.autoClosedBy = refId ?? 'direct-teach';
+        await writeJsonAtomic(patchFile, patch);
+        closed.push(patch.patchId);
+      }
+      return closed;
+    });
   }
 
   async #rejectMemoryPatchUnlocked(botId, patchId) {

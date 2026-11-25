@@ -211,7 +211,7 @@ function fakeHostCtx({ systemPrompt } = {}) {
   return { ctx, registered, disposers };
 }
 
-test('A2 装配：index.apply 注册 fleet-router-directory(section) 与 fleet-decision-inbox(context/section 回退)', () => {
+test('A2 装配：index.apply 优先用 context 注册 fleet-router-directory 与 fleet-decision-inbox，缺省时回退 section', () => {
   const sections = [];
   const contexts = [];
   const { ctx, disposers } = fakeHostCtx({
@@ -221,17 +221,30 @@ test('A2 装配：index.apply 注册 fleet-router-directory(section) 与 fleet-d
     },
   });
   apply(ctx, {});
-  assert.equal(sections.length, 1);
-  assert.equal(sections[0].name, 'fleet-router-directory');
-  assert.equal(sections[0].order, 3140);
-  assert.equal(contexts.length, 1);
-  const section = contexts[0];
-  assert.equal(section.name, 'fleet-decision-inbox');
+  assert.equal(sections.length, 0);
+  assert.equal(contexts.length, 2);
+  const dir = contexts.find((c) => c.name === 'fleet-router-directory');
+  const section = contexts.find((c) => c.name === 'fleet-decision-inbox');
+  assert.ok(dir);
+  assert.equal(dir.order, 3140);
+  assert.ok(section);
   assert.equal(section.order, 3150);
   assert.equal(typeof section.text, 'function', 'text 必须是同步函数（宿主契约）');
   assert.equal(section.text(mainCtx('/nowhere')), '');
   assert.equal(disposers.length >= 1, true, 'disposer 随 effect 登记');
   assert.ok(indexInject.includes('systemPrompt'), 'inject 必须声明 systemPrompt（宿主核心装配服务）');
+
+  // 无 context() 的旧宿主回退 section()
+  const fallbackSections = [];
+  const { ctx: legacyCtx } = fakeHostCtx({
+    systemPrompt: {
+      section: (s) => { fallbackSections.push(s); return () => {}; },
+    },
+  });
+  apply(legacyCtx, {});
+  assert.equal(fallbackSections.length, 2);
+  assert.equal(fallbackSections[0].name, 'fleet-router-directory');
+  assert.equal(fallbackSections[1].name, 'fleet-decision-inbox');
 });
 
 test('A2 装配：宿主缺 systemPrompt 服务时跳过注册，插件照常激活', () => {

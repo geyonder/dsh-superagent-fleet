@@ -371,7 +371,7 @@ export function buildToolDefinitions(service) {
     },
     {
       name: 'fleet_bot_confirm',
-      description: '确认生效一个建 Bot 提案（必须先由 fleet_bot_create 生成提案并把名称、职责、初始规则复述给用户，用户明确回复确认后才可调用）。只能由 Fleet 主对话调用。',
+      description: '确认生效一个建 Bot 提案（必须先由 fleet_bot_create 生成提案并经用户确认后才可调用）。只能由 Fleet 主对话调用。',
       parameters: {
         type: 'object',
         properties: {
@@ -387,6 +387,71 @@ export function buildToolDefinitions(service) {
         return service.confirmBotCreation({
           proposalId: requireString(args, 'proposal_id', 96),
           userConfirmed: true,
+        });
+      },
+    },
+    {
+      name: 'fleet_bot_reject',
+      description: '拒绝或撤回一个不需要或重复的建 Bot 提案（传 proposal_id）。只能由 Fleet 主对话调用。',
+      parameters: {
+        type: 'object',
+        properties: {
+          proposal_id: { type: 'string', description: '待拒绝的建 Bot 提案 proposalId' },
+        },
+        required: ['proposal_id'],
+        additionalProperties: false,
+      },
+      output: { schema: objectOutput, render: renderJson },
+      async execute(args, exec) {
+        const denied = await guardRouterOnly(service, exec);
+        if (denied) return denied;
+        return service.rejectBotCreation({
+          proposalId: requireString(args, 'proposal_id', 96),
+        });
+      },
+    },
+    {
+      name: 'fleet_memory_patch_confirm',
+      description: '用户确认某条待确认记忆提案后，调用本工具直接生效（botId + patch_id），避免重复调用 fleet_memory_teach 留下未关闭的提案。只能由 Fleet 主对话调用。',
+      parameters: {
+        type: 'object',
+        properties: {
+          botId: { type: 'string', description: 'Bot id' },
+          patch_id: { type: 'string', description: '待确认记忆提案 patchId' },
+        },
+        required: ['botId', 'patch_id'],
+        additionalProperties: false,
+      },
+      output: { schema: objectOutput, render: renderJson },
+      async execute(args, exec) {
+        const denied = await guardRouterOnly(service, exec);
+        if (denied) return denied;
+        return service.applyFleetMemoryPatch({
+          botId: requireString(args, 'botId', 64),
+          patchId: requireString(args, 'patch_id', 96),
+          userConfirmed: true,
+        });
+      },
+    },
+    {
+      name: 'fleet_memory_patch_reject',
+      description: '拒绝或关闭一条待确认记忆提案（botId + patch_id）。只能由 Fleet 主对话调用。',
+      parameters: {
+        type: 'object',
+        properties: {
+          botId: { type: 'string', description: 'Bot id' },
+          patch_id: { type: 'string', description: '待拒绝记忆提案 patchId' },
+        },
+        required: ['botId', 'patch_id'],
+        additionalProperties: false,
+      },
+      output: { schema: objectOutput, render: renderJson },
+      async execute(args, exec) {
+        const denied = await guardRouterOnly(service, exec);
+        if (denied) return denied;
+        return service.rejectFleetMemoryPatch({
+          botId: requireString(args, 'botId', 64),
+          patchId: requireString(args, 'patch_id', 96),
         });
       },
     },
@@ -458,8 +523,21 @@ export function buildToolDefinitions(service) {
             commitMemory: args?.commitMemory === true,
           });
         }
+        const botId = requireString(args, 'botId', 64);
+        const hasLayeredUpdates = (args?.upserts && typeof args.upserts === 'object' && Object.keys(args.upserts).length > 0)
+          || (typeof args?.timelineNote === 'string' && args.timelineNote.trim().length > 0)
+          || (args?.episode && typeof args.episode === 'object');
+        if (hasLayeredUpdates) {
+          return service.dreamExpertBot({
+            botId,
+            summary: typeof args?.summary === 'string' && args.summary.trim() ? args.summary.trim() : 'consolidate expert memory',
+            upserts: args?.upserts && typeof args.upserts === 'object' ? args.upserts : {},
+            timelineNote: typeof args?.timelineNote === 'string' && args.timelineNote.trim() ? args.timelineNote.trim() : null,
+            episode: args?.episode && typeof args.episode === 'object' ? args.episode : null,
+          });
+        }
         return service.proposeSemanticDream({
-          botId: requireString(args, 'botId', 64),
+          botId,
           proposals: Array.isArray(args?.proposals) ? args.proposals : null,
         });
       },
