@@ -24,7 +24,9 @@ export const BOT_KINDS = Object.freeze(['project', 'expert']);
 // 轻量/记忆整理梯度引导、建 Bot 撤回与记忆提案直批工具。
 // v11 = 2026-11-25（晚）目录型 Bot 统一架构：项目/专家统一为「索引(AGENTS.md)+文档+archive/」，
 // 新增文档收编（fleet_bot_ingest_doc）与密钥分级放行（L1 禁密钥、L2 提示后按需放行）。
-export const AGENTS_DOC_VERSION = 11;
+// v12 = 2026-11-26 接管与记忆彻底解耦（adopt 默认零侵入 + 自动提取路由名片；
+// 新增 fleet_workspace_memory_init 独立开启 .memory/ 与 fleet_workspace_profile_refresh 刷新路由名片）。
+export const AGENTS_DOC_VERSION = 12;
 
 // ---------- 记忆模型 v2（第三阶段 P3-1 / D-031）----------
 // 四类：rule（它遵守的规则）/ profile（它对项目的了解）/ experience（它做过的事）/ belief（它的判断）。

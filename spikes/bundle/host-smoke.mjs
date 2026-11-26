@@ -47,7 +47,7 @@ const ctx = {
 apply(ctx, { controlRoot: root });
 assert.equal(fetchRegistrations.length >= 40, true, `expected route registrations, got ${fetchRegistrations.length}`);
 assert.equal(commandRegistrations.length, 4, 'fleet-init/handoff/done + 2026-11-19 新增只读 fleet-status');
-assert.equal(toolRegistrations.length, 22, '旧 4 + 阶段二 6 + 阶段三 3 + remind_cancel + adopt/bot_confirm/dream/pulse + reject/patch_confirm/patch_reject + ingest_doc');
+assert.equal(toolRegistrations.length, 24, '旧 4 + 阶段二 6 + 阶段三 3 + remind_cancel + adopt/bot_confirm/dream/pulse + reject/patch_confirm/patch_reject + ingest_doc + memory_init/profile_refresh');
 
 // 零 Session、未初始化控制目录时 status 路由仍可应答（面板引导路径）。
 const status = fetchRegistrations.find((r) => r.path === '/api/superagent-fleet/status');
@@ -67,7 +67,9 @@ assert.ok(fleetInit.input.hint.length > 0);
 // 工具契约：无确认类写操作（fleet_dispatch/fleet_finish 仅主对话，守卫在 execute 内）。
 assert.deepEqual(toolRegistrations.map((t) => t.name), [
   'fleet_workspaces',
-  'fleet_workspace_adopt', // 2026-11-22 UX 模块一：主对话直批接管
+  'fleet_workspace_adopt', // 2026-11-22 UX 模块一：主对话直批接管（2026-11-26 改为默认零侵入）
+  'fleet_workspace_memory_init', // 2026-11-26 独立按需开启 .memory/ 记忆
+  'fleet_workspace_profile_refresh', // 2026-11-26 刷新项目路由名片
   'fleet_bots',
   'fleet_memory',
   'fleet_memory_teach',

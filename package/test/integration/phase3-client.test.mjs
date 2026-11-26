@@ -93,8 +93,8 @@ test('client.js：插槽注册、API 基路径与安全约束', async () => {
   for (const testid of ['fleet-panel', 'fleet-refresh', 'fleet-onboard-init', 'fleet-plan-save',
     'fleet-auto-handoff', 'fleet-open-router', 'fleet-open-bots', 'fleet-open-settings',
     'fleet-tab-home', 'fleet-open-workspaces', 'fleet-ws-search', 'fleet-ws-select-all',
-    'fleet-ws-batch-adopt', 'fleet-adopt-preview', 'fleet-adopt-confirm', 'fleet-adopt-cancel',
-    'fleet-bot-create-open', 'fleet-router-card',
+    'fleet-ws-batch-adopt', 'fleet-ws-init-memory', 'fleet-memory-init-modal', 'fleet-memory-init-confirm', 'fleet-memory-init-cancel',
+    'fleet-bot-profile-refresh-', 'fleet-bot-create-open', 'fleet-router-card',
     'fleet-state-waiting', 'fleet-state-working', 'fleet-state-review', 'fleet-back-to-router',
     'fleet-pending-badge', 'fleet-waiting-dock', 'fleet-dock-jump-']) {
     assert.ok(client.includes(`'${testid}'`) || client.includes(`"${testid}"`) || client.includes(`\`${testid}`) || client.includes(testid), `missing data-testid ${testid}`);

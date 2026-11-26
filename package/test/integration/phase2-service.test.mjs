@@ -509,6 +509,8 @@ test('模型工具：只读查询 + 草稿创建；不开放确认类写操作',
     // 第二阶段新增（P2-3）：工作区/Bot/记忆只读三件套 + 仅主对话的 dispatch/finish + 进度。
     'fleet_workspaces',
     'fleet_workspace_adopt', // 2026-11-22 UX 模块一：主对话直批接管/取消接管
+    'fleet_workspace_memory_init', // 2026-11-26 独立开启 .memory/
+    'fleet_workspace_profile_refresh', // 2026-11-26 刷新项目路由名片
     'fleet_bots',
     'fleet_memory',
     'fleet_memory_teach',

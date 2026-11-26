@@ -114,29 +114,60 @@ test('两阶段知情初始化（阶段 A）：preview 无副作用；confirmBoo
   assert.equal(home.sandboxWorkspacePath, customSandbox);
 });
 
-test('两阶段知情初始化（阶段 B）：接管前扫描预览；已有 AGENTS.md 未确认时不修改，确认后备份并合并记忆地图', async (t) => {
-  const { wsB, service } = await setup(t);
+test('接管与记忆解耦：adopt 默认零侵入且自动提取名片；initWorkspaceMemory 极薄指针 + 去空壳 + 备份外置', async (t) => {
+  const { controlRoot, wsA, wsB, service } = await setup(t);
+  await writeFile(
+    path.join(wsB, 'README.md'),
+    '# Project B\n\n[![badge](https://img.shields.io/badge/ci-ok-green)](https://example.com)\n\n自动构建与分布式任务编排引擎，支持多节点调度。\n',
+    'utf8',
+  );
   await service.bootstrap();
 
-  const preview = await service.previewAdoptWorkspace({ workspaceId: 'proj-b' });
+  // 1. adoptWorkspace 默认完全零侵入：不修改 AGENTS.md、不创建 .memory/、但提取了 README 路由名片
+  const adoptB = await service.adoptWorkspace({ workspaceId: 'proj-b' });
+  assert.equal(adoptB.ok, true);
+  assert.equal(adoptB.memoryScaffold, null);
+  assert.match(adoptB.routingProfile, /自动构建与分布式任务编排引擎/);
+  assert.equal(adoptB.profileSource, 'README.md');
+  assert.equal(await readFile(path.join(wsB, 'AGENTS.md'), 'utf8'), '# Project B Rules\n\nDo not touch.\n');
+  const { existsSync } = await import('node:fs');
+  assert.equal(existsSync(path.join(wsB, '.memory')), false, '接管不得擅自创建 .memory/');
+
+  // 2. previewInitWorkspaceMemory：不列 5 个空壳文件，明确提示备份外置
+  const preview = await service.previewInitWorkspaceMemory({ workspaceId: 'proj-b' });
   assert.equal(preview.scan.hasAgentsMd, true);
   assert.equal(preview.requiresUserConfirm, true);
+  assert.equal(preview.noEmptySkeletons, true);
   assert.equal(preview.plannedActions.find((a) => a.file === 'AGENTS.md')?.action, 'merge');
+  assert.equal(preview.plannedActions.find((a) => a.file === '.memory/PROTOCOL.md')?.action, 'create');
+  assert.equal(preview.plannedActions.some((a) => a.file === '.memory/NOW.md'), false, '不预建空壳 NOW.md');
 
-  // 未传 userConfirmed：绝不修改已有 AGENTS.md
-  const res1 = await service.adoptWorkspace({ workspaceId: 'proj-b', userConfirmed: false });
+  // 3. initWorkspaceMemory（pointer，未传 userConfirmed）：写 PROTOCOL.md，但绝不修改已有 AGENTS.md
+  const res1 = await service.initWorkspaceMemory({ workspaceId: 'proj-b', agentsMode: 'pointer', userConfirmed: false });
   assert.equal(res1.pendingAgentsMergeConfirm, true);
-  const before = await readFile(path.join(wsB, 'AGENTS.md'), 'utf8');
-  assert.equal(before, '# Project B Rules\n\nDo not touch.\n');
+  assert.equal(await readFile(path.join(wsB, 'AGENTS.md'), 'utf8'), '# Project B Rules\n\nDo not touch.\n');
+  assert.equal(existsSync(path.join(wsB, '.memory', 'PROTOCOL.md')), true);
+  assert.equal(existsSync(path.join(wsB, '.memory', 'NOW.md')), false, '不预建空壳文件');
 
-  // 传 userConfirmed: true：备份原文件并在末尾追加记忆地图
-  const res2 = await service.adoptWorkspace({ workspaceId: 'proj-b', userConfirmed: true });
+  // 4. initWorkspaceMemory（pointer + userConfirmed:true）：备份外置到 controlRoot/backups/，仓内不留 .bak，末尾追加 2 行指针
+  const res2 = await service.initWorkspaceMemory({ workspaceId: 'proj-b', agentsMode: 'pointer', userConfirmed: true, scanProject: true });
   assert.equal(res2.pendingAgentsMergeConfirm, false);
+  assert.equal(res2.scanDispatch?.dispatched, true, '开启时勾 scanProject 自动派发轻量盘点');
   const after = await readFile(path.join(wsB, 'AGENTS.md'), 'utf8');
   assert.match(after, /# Project B Rules/);
-  assert.match(after, /## 记忆地图（\.memory\/）/);
-  const nowDoc = await readFile(path.join(wsB, '.memory', 'NOW.md'), 'utf8');
-  assert.match(nowDoc, /Project B/);
+  assert.match(after, /<!-- memory-protocol: v1 -->/);
+  assert.match(after, /\.memory\/PROTOCOL\.md/);
+  const { readdirSync } = await import('node:fs');
+  assert.equal(readdirSync(wsB).some((n) => n.startsWith('AGENTS.md.bak')), false, '业务仓根目录不留 .bak 脏文件');
+  const mergeAction = res2.memoryScaffold.actions.find((a) => a.file === 'AGENTS.md');
+  assert.ok(mergeAction.backupPath.startsWith(path.join(controlRoot, 'backups')), '备份必须外置到控制目录 backups/');
+
+  // 5. agentsMode: 'none'：已有或无 AGENTS.md 都不创建/修改 AGENTS.md，仅写 .memory/PROTOCOL.md
+  await writeFile(path.join(wsA, 'AGENTS.md'), '# Original A\n', 'utf8');
+  const resNone = await service.initWorkspaceMemory({ workspaceId: 'proj-a', agentsMode: 'none' });
+  assert.equal(resNone.pendingAgentsMergeConfirm, false);
+  assert.equal(await readFile(path.join(wsA, 'AGENTS.md'), 'utf8'), '# Original A\n');
+  assert.equal(existsSync(path.join(wsA, '.memory', 'PROTOCOL.md')), true);
 });
 
 test('Dreamer：区分 Upsert 与 timeline Append-only，并仅暂存/提交 chore(memory) commit（不碰脏业务代码）', async (t) => {
@@ -208,12 +239,16 @@ test('Router 瘦身与统一可复用沙箱工作区路由 + HTTP 路由集成',
 test('Dreamer Episodes：双段式冷原片归档、timeline 自动挂链、默认不加载与秘钥拦截', async (t) => {
   const { wsA, service } = await setup(t);
   await service.bootstrap();
-  await service.adoptWorkspace({ workspaceId: 'proj-a', userConfirmed: true });
+  await service.adoptWorkspace({ workspaceId: 'proj-a' });
+  await service.initWorkspaceMemory({ workspaceId: 'proj-a', userConfirmed: true });
 
-  // 验证生成的 AGENTS.md 包含 episodes 冷层与触发协议
+  // 验证生成的 AGENTS.md 含极薄指针，且 .memory/PROTOCOL.md 含 episodes 冷层与触发协议
   const agentsMd = await readFile(path.join(wsA, 'AGENTS.md'), 'utf8');
-  assert.match(agentsMd, /\.memory\/episodes\//);
-  assert.match(agentsMd, /触发与收尾规则/);
+  assert.match(agentsMd, /<!-- memory-protocol: v1 -->/);
+  assert.match(agentsMd, /\.memory\/PROTOCOL\.md/);
+  const protocolMd = await readFile(path.join(wsA, '.memory', 'PROTOCOL.md'), 'utf8');
+  assert.match(protocolMd, /\.memory\/episodes\//);
+  assert.match(protocolMd, /双段式原片/);
 
   await execFileAsync('git', ['init'], { cwd: wsA });
   await execFileAsync('git', ['config', 'user.email', 'test@example.com'], { cwd: wsA });
@@ -267,4 +302,69 @@ test('Dreamer Episodes：双段式冷原片归档、timeline 自动挂链、默�
     }),
     (err) => err.code === 'SECRET_DETECTED',
   );
+});
+
+test('路由名片提取/刷新、密钥防护、新工具路由与 skipAgentsIndex 上下文预算优化', async (t) => {
+  const { controlRoot, wsA, wsB, service } = await setup(t);
+  // 1. YAML frontmatter + 徽章剥离 + 首段摘要提取
+  await writeFile(
+    path.join(wsA, 'README.md'),
+    '---\ntitle: my Deep Research\n---\n# my Deep Research\n\n![status](https://img.shields.io/badge/v-1.0-blue)\n\n> 专注学术论文追踪、RSS 订阅与自动播客摘要生成的深度研究工具。\n',
+    'utf8',
+  );
+  // 2. package.json 回退与密钥拦截
+  await writeFile(path.join(wsB, 'package.json'), JSON.stringify({ name: 'proj-b', description: '轻量本地知识库索引服务' }), 'utf8');
+
+  await service.confirmBootstrap({ userConfirmed: true });
+  const adoptA = await service.adoptWorkspace({ workspaceId: 'proj-a' });
+  assert.match(adoptA.routingProfile, /专注学术论文追踪/);
+  assert.equal(adoptA.profileSource, 'README.md');
+
+  const adoptB = await service.adoptWorkspace({ workspaceId: 'proj-b' });
+  assert.equal(adoptB.routingProfile, '轻量本地知识库索引服务');
+  assert.equal(adoptB.profileSource, 'package.json');
+
+  // 路由名录立即包含项目名片
+  const mainCtx = { agent: { session: { id: 'main-1', header: { cwd: controlRoot } } } };
+  assert.match(service.readRouterDirectorySection(mainCtx), /Project A（专注学术论文追踪/);
+
+  // 修改 README 后通过 fleet_workspace_profile_refresh 同步到路由名录
+  await writeFile(path.join(wsA, 'README.md'), '# my Deep Research\n\n支持跨语言检索与每日播客汇总的科研工作台。\n', 'utf8');
+  const tools = registerTools({ tools: { register: () => () => {} }, effect: (fn) => fn() }, service);
+  const byName = Object.fromEntries(tools.map((x) => [x.name, x]));
+  const routerExec = { agent: { id: 'router-1' } };
+  await service.sessions.create({ cwd: controlRoot });
+  const mainSessions = await service.sessions.list();
+  const mainSid = mainSessions.find((s) => s.cwd === controlRoot).sessionId;
+  const refreshed = await byName.fleet_workspace_profile_refresh.execute({ workspaceId: 'proj-a' }, { agent: { id: mainSid } });
+  assert.equal(refreshed.updated, true);
+  assert.match(refreshed.description, /跨语言检索与每日播客汇总/);
+  assert.match(service.readRouterDirectorySection(mainCtx), /跨语言检索与每日播客汇总/);
+
+  // 含疑似密钥的 README 或手动输入被拒
+  await writeFile(path.join(wsA, 'README.md'), '# Bad\n\nToken sk-1234567890abcdef1234567890abcdef inside readme\n', 'utf8');
+  await assert.rejects(() => service.refreshWorkspaceProfile({ workspaceId: 'proj-a' }), (e) => e.code === 'SECRET_DETECTED');
+  await assert.rejects(() => service.refreshWorkspaceProfile({ workspaceId: 'proj-a', description: 'use ghp_1234567890abcdefghij1234567890' }), (e) => e.code === 'SECRET_DETECTED');
+
+  // skipAgentsIndex：工作区派发不重复塞长 AGENTS.md 正文，保留预算给 .memory/NOW.md
+  await service.initWorkspaceMemory({ workspaceId: 'proj-a', userConfirmed: true });
+  const longRules = `# Project A\n\n<!-- memory-protocol: v1 -->\n` + Array.from({ length: 40 }, (_, i) => `- 规则条目 ${i + 1}: 保持代码整洁`).join('\n');
+  await writeFile(path.join(wsA, 'AGENTS.md'), longRules, 'utf8');
+  await writeFile(path.join(wsA, '.memory', 'NOW.md'), '# NOW\n\n- 当前正在推进 RSS 解析优化\n', 'utf8');
+  const projABot = (await service.listDiscoveredWorkspaces()).find((w) => w.id === 'proj-a').projectBotId;
+  const botMeta = await service.home.getBot(projABot);
+  const dispatchBody = await service.renderRouterDispatchBody('修复 RSS 解析', [botMeta], {
+    targetWorkspaceDshId: 'proj-a',
+    targetWorkspacePath: wsA,
+  });
+  assert.doesNotMatch(dispatchBody, /规则条目 40/, '同仓派发不应重复全文注入长 AGENTS.md');
+  assert.match(dispatchBody, /宿主已原生加载/);
+  assert.match(dispatchBody, /当前正在推进 RSS 解析优化/);
+
+  // 新路由 smoke
+  const routes = buildRouteTable(service);
+  for (const p of ['/api/superagent-fleet/workspaces/memory-preview', '/api/superagent-fleet/workspaces/memory-init', '/api/superagent-fleet/workspaces/profile-refresh']) {
+    assert.ok(routes.find((r) => r.path === p), `missing route ${p}`);
+  }
+  assert.ok(routerExec);
 });

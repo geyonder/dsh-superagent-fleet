@@ -1292,147 +1292,149 @@ window.__ModuleLoader__.load({
     }
 
     // ---- 接管扫描预览与确认居中弹窗（支持单个与批量）----
-    function AdoptPreviewModal({ t, targets, onRemoveTarget, onClose, onCompleted, showMessage }) {
-      const [scans, setScans] = React.useState({}); // wsId -> { ok, preview?, error? }
+    // ---- 开启工作区 .memory/ 记忆轻量引导弹窗（不铺空壳、备份外置至控制目录）----
+    function MemoryInitModal({ t, target, onClose, onCompleted, showMessage }) {
+      const [preview, setPreview] = React.useState(null);
+      const [scanError, setScanError] = React.useState(null);
       const [scanning, setScanning] = React.useState(true);
-      const [adopting, setAdopting] = React.useState(false);
-      const [progress, setProgress] = React.useState({ done: 0, total: 0 });
-
-      const targetKey = targets.map((w) => w.id).join(',');
+      const [agentsMode, setAgentsMode] = React.useState('pointer'); // pointer | none
+      const [scanProject, setScanProject] = React.useState(false);
+      const [submitting, setSubmitting] = React.useState(false);
 
       React.useEffect(() => {
         let cancelled = false;
-        async function scanAll() {
-          if (targets.length === 0) {
-            setScanning(false);
-            return;
-          }
+        async function loadPreview() {
           setScanning(true);
-          const next = {};
-          const results = await Promise.allSettled(
-            targets.map(async (ws) => {
-              const preview = await api('workspaces/adopt-preview', { method: 'POST', body: { workspaceId: ws.id } });
-              return { id: ws.id, preview };
-            }),
-          );
-          if (cancelled) return;
-          targets.forEach((ws, idx) => {
-            const res = results[idx];
-            if (res.status === 'fulfilled') {
-              next[ws.id] = { ok: true, preview: res.value.preview };
-            } else {
-              next[ws.id] = { ok: false, error: res.reason?.message ?? 'scan failed' };
-            }
-          });
-          setScans(next);
-          setScanning(false);
-        }
-        scanAll();
-        return () => { cancelled = true; };
-      }, [targetKey]); // eslint-disable-line react-hooks/exhaustive-deps
-
-      const validTargets = targets.filter((ws) => scans[ws.id]?.ok);
-      const hasAgentsMerge = validTargets.some((ws) => scans[ws.id]?.preview?.requiresUserConfirm);
-
-      async function confirmAll() {
-        if (validTargets.length === 0) return;
-        setAdopting(true);
-        setProgress({ done: 0, total: validTargets.length });
-        let okCount = 0;
-        let failCount = 0;
-        let lastError = null;
-        for (let i = 0; i < validTargets.length; i += 1) {
-          const ws = validTargets[i];
+          setScanError(null);
           try {
-            await api('workspaces/adopt', { method: 'POST', body: { workspaceId: ws.id, userConfirmed: true } });
-            okCount += 1;
+            const res = await api('workspaces/memory-preview', { method: 'POST', body: { workspaceId: target.id } });
+            if (!cancelled) setPreview(res);
           } catch (e) {
-            failCount += 1;
-            lastError = e;
+            if (!cancelled) setScanError(e.message ?? 'scan failed');
+          } finally {
+            if (!cancelled) setScanning(false);
           }
-          setProgress({ done: i + 1, total: validTargets.length });
         }
-        setAdopting(false);
-        if (failCount === 0) {
-          showMessage(validTargets.length === 1
-            ? t('adoptDone')
-            : t('adoptBatchDone').replace('{count}', String(okCount)), 'ok');
-        } else {
-          showMessage(`${t('adoptBatchPartial').replace('{ok}', String(okCount)).replace('{fail}', String(failCount))}${lastError ? ` (${lastError.message})` : ''}`, okCount > 0 ? 'warn' : 'error');
+        loadPreview();
+        return () => { cancelled = true; };
+      }, [target?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+      const needsAgentsBackup = Boolean(
+        preview?.scan?.hasAgentsMd && !preview?.scan?.hasMemoryMapInAgents && agentsMode === 'pointer',
+      );
+
+      async function confirmInit() {
+        setSubmitting(true);
+        try {
+          const res = await api('workspaces/memory-init', {
+            method: 'POST',
+            body: {
+              workspaceId: target.id,
+              agentsMode,
+              scanProject,
+              userConfirmed: true,
+            },
+          });
+          if (scanProject && res?.scanDispatch?.dispatched) {
+            showMessage(t('memInitDoneWithScan'), 'ok');
+          } else if (scanProject && res?.scanDispatch && !res.scanDispatch.dispatched) {
+            showMessage(`${t('memInitDone')} (${res.scanDispatch.message ?? res.scanDispatch.reason})`, 'warn');
+          } else {
+            showMessage(t('memInitDone'), 'ok');
+          }
+          onCompleted?.();
+        } catch (e) {
+          showMessage(`${e.code ?? 'FAILED'}: ${e.message}`, 'error');
+        } finally {
+          setSubmitting(false);
         }
-        onCompleted?.();
       }
 
-      const title = targets.length > 1
-        ? t('adoptPreviewBatchTitle').replace('{count}', String(targets.length))
-        : `${t('adoptPreviewTitle')}${targets[0] ? ` · ${targets[0].title || targets[0].id}` : ''}`;
+      const optionRowStyle = {
+        display: 'flex', alignItems: 'flex-start', gap: 8, padding: '8px 10px',
+        borderRadius: 8, border: `1px solid ${T.border1}`, background: T.bgBase, cursor: 'pointer',
+      };
 
       return h(ModalDialog, {
-        title,
-        pending: adopting,
+        title: `${t('memInitTitle')} · ${target.title || target.id}`,
+        pending: submitting,
         onClose,
-        testid: 'fleet-adopt-preview',
+        testid: 'fleet-memory-init-modal',
         footer: [
-          h(Button, { key: 'cx', disabled: adopting, onClick: onClose, testid: 'fleet-adopt-cancel' }, t('adoptCancelBtn')),
+          h(Button, { key: 'cx', disabled: submitting, onClick: onClose, testid: 'fleet-memory-init-cancel' }, t('adoptCancelBtn')),
           h(Button, {
             key: 'ok',
             primary: true,
-            pending: adopting,
-            disabled: scanning || validTargets.length === 0,
-            onClick: confirmAll,
-            testid: 'fleet-adopt-confirm',
-          }, adopting
-            ? t('adoptProgress').replace('{done}', String(progress.done)).replace('{total}', String(progress.total))
-            : (validTargets.length > 1 ? `${t('adoptConfirmBtn')} (${validTargets.length})` : t('adoptConfirmBtn'))),
+            pending: submitting,
+            disabled: scanning || Boolean(scanError),
+            onClick: confirmInit,
+            testid: 'fleet-memory-init-confirm',
+          }, submitting ? t('memInitRunning') : t('memInitConfirmBtn')),
         ],
       }, [
-        scanning ? h('p', { key: 'sc', className: 'fleet-sub' }, t('adoptScanning').replace('{count}', String(targets.length))) : null,
-        !scanning && hasAgentsMerge ? h(Banner, { key: 'warn', tone: 'warn' }, t('adoptAgentsMergeWarn')) : null,
-        !scanning ? targets.map((ws) => {
-          const entry = scans[ws.id];
-          const actions = entry?.preview?.plannedActions ?? [];
-          const agentsAction = actions.find((a) => a.file === 'AGENTS.md')?.action;
-          const memCreate = actions.filter((a) => a.file.startsWith('.memory/') && a.action === 'create').length;
-          const memKeep = actions.filter((a) => a.file.startsWith('.memory/') && a.action === 'keep').length;
-          return h('div', { key: ws.id, className: 'fleet-card', style: { padding: 12 } }, [
-            h('div', { key: 'top', className: 'fleet-between' }, [
-              h('div', { key: 'l', style: { minWidth: 0, flex: 1 } }, [
-                h('strong', { key: 'n', style: { fontSize: 13.5 } }, ws.title || ws.id),
-                h('div', { key: 'p', className: 'fleet-ws-path', title: ws.path }, ws.path),
+        h('p', { key: 'desc', className: 'fleet-sub', style: { marginBottom: 10 } }, t('memInitDesc')),
+        h('div', { key: 'ws', className: 'fleet-card', style: { padding: '10px 12px', marginBottom: 10 } }, [
+          h('strong', { key: 'n', style: { fontSize: 13.5 } }, target.title || target.id),
+          h('div', { key: 'p', className: 'fleet-ws-path', title: target.path }, target.path),
+          preview?.existingDocs?.length > 0 ? h('div', { key: 'ex', className: 'fleet-muted', style: { marginTop: 4 } },
+            t('memInitExistingDocs').replace('{count}', String(preview.existingDocs.length))) : null,
+        ]),
+        scanning ? h('p', { key: 'sc', className: 'fleet-sub' }, t('adoptScanning').replace('{count}', '1')) : null,
+        scanError ? h(Banner, { key: 'err', tone: 'error' }, `${t('adoptScanFailed')}: ${scanError}`) : null,
+        !scanning && !scanError && needsAgentsBackup ? h(Banner, { key: 'warn', tone: 'warn' }, t('memInitAgentsBackupNote')) : null,
+        !scanning && !scanError ? h('div', { key: 'opts', style: { display: 'grid', gap: 12 } }, [
+          h('div', { key: 'g1' }, [
+            h('div', { key: 'l', style: { fontSize: 12.5, fontWeight: 600, marginBottom: 6, color: T.label1 } }, t('memInitAgentsSection')),
+            h('div', { key: 'r', style: { display: 'grid', gap: 6 } }, [
+              h('label', { key: 'pt', style: optionRowStyle }, [
+                h('input', {
+                  type: 'radio', name: 'fleet-mem-agents', checked: agentsMode === 'pointer',
+                  onChange: () => setAgentsMode('pointer'), style: { marginTop: 3 },
+                }),
+                h('span', { style: { fontSize: 12.5, lineHeight: 1.45 } }, t('memInitAgentsPointer')),
               ]),
-              targets.length > 1 && !adopting ? h(Button, {
-                key: 'rm', ghost: true, small: true, onClick: () => onRemoveTarget(ws.id),
-              }, t('adoptRemoveTarget')) : null,
+              h('label', { key: 'nn', style: optionRowStyle }, [
+                h('input', {
+                  type: 'radio', name: 'fleet-mem-agents', checked: agentsMode === 'none',
+                  onChange: () => setAgentsMode('none'), style: { marginTop: 3 },
+                }),
+                h('span', { style: { fontSize: 12.5, lineHeight: 1.45 } }, t('memInitAgentsNone')),
+              ]),
             ]),
-            entry && !entry.ok
-              ? h('p', { key: 'err', className: 'fleet-sub', style: { color: T.error, marginTop: 6 } }, `${t('adoptScanFailed')}: ${entry.error}`)
-              : entry?.ok ? h('div', { key: 'sum', style: { marginTop: 8 } }, [
-                h('div', { key: 'chips', className: 'fleet-row' }, [
-                  agentsAction === 'merge' ? h(Chip, { key: 'ag', tone: 'warn' }, t('adoptSummaryMergeAgents')) : null,
-                  agentsAction === 'create' ? h(Chip, { key: 'ag', tone: 'info' }, t('adoptSummaryCreateAgents')) : null,
-                  agentsAction === 'keep' ? h(Chip, { key: 'ag', tone: 'active' }, t('adoptSummaryKeepAgents')) : null,
-                  memCreate > 0 ? h(Chip, { key: 'mc' }, t('adoptSummaryMemoryCreate').replace('{count}', String(memCreate))) : null,
-                  memKeep > 0 ? h(Chip, { key: 'mk', tone: 'active' }, t('adoptSummaryMemoryKeep').replace('{count}', String(memKeep))) : null,
-                ]),
-                h('details', { key: 'dt', style: { marginTop: 8 }, open: targets.length === 1 }, [
-                  h('summary', { key: 'sm', className: 'fleet-muted', style: { cursor: 'pointer' } }, t('adoptActionDetails')),
-                  h('ul', { key: 'ul', style: { margin: '6px 0 0 18px', padding: 0, fontSize: 12.5, color: T.label2, lineHeight: 1.55 } },
-                    actions.map((a, idx) => h('li', { key: idx }, `${a.file} [${a.action}] — ${a.reason}`))),
-                ]),
-              ]) : null,
-          ]);
-        }) : null,
+          ]),
+          h('div', { key: 'g2' }, [
+            h('div', { key: 'l', style: { fontSize: 12.5, fontWeight: 600, marginBottom: 6, color: T.label1 } }, t('memInitContentSection')),
+            h('div', { key: 'r', style: { display: 'grid', gap: 6 } }, [
+              h('label', { key: 'em', style: optionRowStyle }, [
+                h('input', {
+                  type: 'radio', name: 'fleet-mem-scan', checked: !scanProject,
+                  onChange: () => setScanProject(false), style: { marginTop: 3 },
+                }),
+                h('span', { style: { fontSize: 12.5, lineHeight: 1.45 } }, t('memInitContentEmpty')),
+              ]),
+              h('label', { key: 'scn', style: optionRowStyle }, [
+                h('input', {
+                  type: 'radio', name: 'fleet-mem-scan', checked: scanProject,
+                  onChange: () => setScanProject(true), style: { marginTop: 3 },
+                }),
+                h('span', { style: { fontSize: 12.5, lineHeight: 1.45 } }, t('memInitContentScan')),
+              ]),
+            ]),
+          ]),
+          h('p', { key: 'tip', className: 'fleet-muted', style: { margin: 0, lineHeight: 1.45 } }, t('memInitSkillTip')),
+        ]) : null,
       ]);
     }
 
-    // ---- 工作区管理独立页签（紧凑多选、搜索筛选、系统目录过滤、居中弹窗预览）----
+    // ---- 工作区管理独立页签（秒级零侵入接管、独立开启 .memory/、搜索筛选）----
     function WorkspacesView({ t, home, onChanged, showMessage }) {
       const [discovered, setDiscovered] = React.useState(null);
       const [filterMode, setFilterMode] = React.useState('all'); // all | adopted | unadopted
       const [search, setSearch] = React.useState('');
       const [selectedIds, setSelectedIds] = React.useState(() => new Set());
-      const [previewTargets, setPreviewTargets] = React.useState(null);
-      const [unadoptingId, setUnadoptingId] = React.useState(null);
+      const [memoryTarget, setMemoryTarget] = React.useState(null);
+      const [busyId, setBusyId] = React.useState(null);
+      const [batchAdopting, setBatchAdopting] = React.useState(false);
 
       const load = React.useCallback(async () => {
         try {
@@ -1466,7 +1468,7 @@ window.__ModuleLoader__.load({
         if (filterMode === 'adopted' && !ws.adopted) return false;
         if (filterMode === 'unadopted' && ws.adopted) return false;
         if (query) {
-          const hay = `${ws.title ?? ''} ${ws.id ?? ''} ${ws.path ?? ''}`.toLowerCase();
+          const hay = `${ws.title ?? ''} ${ws.id ?? ''} ${ws.path ?? ''} ${ws.routingProfile ?? ''}`.toLowerCase();
           if (!hay.includes(query)) return false;
         }
         return true;
@@ -1497,8 +1499,57 @@ window.__ModuleLoader__.load({
         });
       }
 
+      async function adoptOne(ws) {
+        setBusyId(ws.id);
+        try {
+          const res = await api('workspaces/adopt', { method: 'POST', body: { workspaceId: ws.id } });
+          const msg = res?.routingProfile
+            ? t('adoptDoneWithProfile').replace('{profile}', res.routingProfile)
+            : t('adoptDone');
+          showMessage(msg, 'ok');
+          setSelectedIds((prev) => {
+            if (!prev.has(ws.id)) return prev;
+            const next = new Set(prev);
+            next.delete(ws.id);
+            return next;
+          });
+          await load();
+          onChanged?.();
+        } catch (e) {
+          showMessage(`${e.code ?? 'FAILED'}: ${e.message}`, 'error');
+        } finally {
+          setBusyId(null);
+        }
+      }
+
+      async function adoptBatch(targets) {
+        if (targets.length === 0) return;
+        setBatchAdopting(true);
+        let okCount = 0;
+        let failCount = 0;
+        let lastError = null;
+        for (const ws of targets) {
+          try {
+            await api('workspaces/adopt', { method: 'POST', body: { workspaceId: ws.id } });
+            okCount += 1;
+          } catch (e) {
+            failCount += 1;
+            lastError = e;
+          }
+        }
+        setBatchAdopting(false);
+        setSelectedIds(new Set());
+        if (failCount === 0) {
+          showMessage(t('adoptBatchDone').replace('{count}', String(okCount)), 'ok');
+        } else {
+          showMessage(`${t('adoptBatchPartial').replace('{ok}', String(okCount)).replace('{fail}', String(failCount))}${lastError ? ` (${lastError.message})` : ''}`, okCount > 0 ? 'warn' : 'error');
+        }
+        await load();
+        onChanged?.();
+      }
+
       async function unadopt(ws) {
-        setUnadoptingId(ws.id);
+        setBusyId(ws.id);
         try {
           await api('workspaces/unadopt', { method: 'POST', body: { workspaceId: ws.id } });
           showMessage(t('unadoptDone'), 'ok');
@@ -1507,7 +1558,7 @@ window.__ModuleLoader__.load({
         } catch (e) {
           showMessage(`${e.code ?? 'FAILED'}: ${e.message}`, 'error');
         } finally {
-          setUnadoptingId(null);
+          setBusyId(null);
         }
       }
 
@@ -1552,7 +1603,7 @@ window.__ModuleLoader__.load({
               key: 'ck',
               type: 'checkbox',
               checked: allVisibleUnadoptedSelected,
-              disabled: visibleUnadopted.length === 0,
+              disabled: visibleUnadopted.length === 0 || batchAdopting,
               'data-testid': 'fleet-ws-select-all',
               onChange: toggleSelectAllUnadopted,
             }),
@@ -1562,13 +1613,14 @@ window.__ModuleLoader__.load({
               : null,
           ]),
           selectedTargets.length > 0 ? h('div', { key: 'acts', className: 'fleet-row' }, [
-            h(Button, { key: 'clr', ghost: true, small: true, onClick: () => setSelectedIds(new Set()) }, t('wsClearSelection')),
+            h(Button, { key: 'clr', ghost: true, small: true, disabled: batchAdopting, onClick: () => setSelectedIds(new Set()) }, t('wsClearSelection')),
             h(Button, {
               key: 'go',
               primary: true,
               small: true,
+              pending: batchAdopting,
               testid: 'fleet-ws-batch-adopt',
-              onClick: () => setPreviewTargets(selectedTargets),
+              onClick: () => adoptBatch(selectedTargets),
             }, t('wsBatchAdopt').replace('{count}', String(selectedTargets.length))),
           ]) : null,
         ]) : null,
@@ -1582,7 +1634,10 @@ window.__ModuleLoader__.load({
               ? h('div', { key: 'fempty', className: 'fleet-empty-box' }, t('wsFilterEmpty'))
               : h('div', { key: 'list', className: 'fleet-list-group' }, filtered.map((ws) => {
                 const isSelected = !ws.adopted && selectedIds.has(ws.id);
-                const isBusy = unadoptingId === ws.id;
+                const isBusy = busyId === ws.id;
+                const memChipText = ws.memoryEnabled
+                  ? (ws.memoryDocCount > 0 ? t('memEnabledCountChip').replace('{count}', String(ws.memoryDocCount)) : t('memEnabledChip'))
+                  : t('memDisabledChip');
                 return h('div', {
                   key: ws.id,
                   className: 'fleet-ws-row',
@@ -1597,16 +1652,28 @@ window.__ModuleLoader__.load({
                     style: { flexShrink: 0, cursor: 'pointer' },
                   }) : h('span', { key: 'sp', style: { width: 14, flexShrink: 0 } }),
                   h('div', { key: 'main', className: 'fleet-ws-main' }, [
-                    h('div', { key: 't', className: 'fleet-row' }, [
+                    h('div', { key: 't', className: 'fleet-row', style: { flexWrap: 'wrap' } }, [
                       h('strong', { key: 'n', style: { fontSize: 13.5 } }, ws.title || ws.id),
                       h(Chip, { key: 'ad', tone: ws.adopted ? 'active' : 'neutral' }, ws.adopted ? t('adoptedChip') : t('notAdoptedChip')),
+                      ws.adopted || ws.memoryEnabled
+                        ? h(Chip, { key: 'mem', tone: ws.memoryEnabled ? 'info' : 'neutral' }, memChipText)
+                        : null,
                       ws.projectBotId ? h(Chip, { key: 'pb', tone: 'info' }, `@${ws.projectBotId}`) : null,
                       ws.source === 'legacy' ? h(Chip, { key: 'src', tone: 'warn' }, t('sourceLegacy')) : null,
                     ]),
                     h('div', { key: 'p', className: 'fleet-ws-path', title: ws.path },
                       `${ws.path} · ${ws.sessionCount} ${t('wsSessions')}`),
+                    ws.routingProfile ? h('div', { key: 'rp', className: 'fleet-muted', style: { marginTop: 2 } },
+                      `${t('wsProfilePrefix')}: ${ws.routingProfile}`) : null,
                   ]),
-                  h('div', { key: 'act', style: { flexShrink: 0 } }, [
+                  h('div', { key: 'act', className: 'fleet-row', style: { flexShrink: 0 } }, [
+                    ws.adopted ? h(Button, {
+                      key: 'mi',
+                      small: true,
+                      ghost: ws.memoryEnabled,
+                      testid: 'fleet-ws-init-memory',
+                      onClick: () => setMemoryTarget(ws),
+                    }, ws.memoryEnabled ? t('memManageBtn') : t('memEnableBtn')) : null,
                     ws.adopted
                       ? h(Button, {
                         key: 'un',
@@ -1620,8 +1687,9 @@ window.__ModuleLoader__.load({
                         key: 'ad',
                         small: true,
                         primary: true,
+                        pending: isBusy,
                         testid: 'fleet-ws-adopt',
-                        onClick: () => setPreviewTargets([ws]),
+                        onClick: () => adoptOne(ws),
                       }, t('adopt')),
                   ]),
                 ]);
@@ -1630,20 +1698,13 @@ window.__ModuleLoader__.load({
         hiddenSystemCount > 0 ? h('p', { key: 'sys', className: 'fleet-muted', style: { marginTop: 10 } },
           t('wsSystemCountNote').replace('{count}', String(hiddenSystemCount))) : null,
 
-        previewTargets && previewTargets.length > 0 ? h(AdoptPreviewModal, {
-          key: 'modal',
+        memoryTarget ? h(MemoryInitModal, {
+          key: 'mem-modal',
           t,
-          targets: previewTargets,
-          onRemoveTarget: (id) => {
-            setPreviewTargets((prev) => {
-              const next = (prev ?? []).filter((w) => w.id !== id);
-              return next.length > 0 ? next : null;
-            });
-          },
-          onClose: () => setPreviewTargets(null),
+          target: memoryTarget,
+          onClose: () => setMemoryTarget(null),
           onCompleted: async () => {
-            setPreviewTargets(null);
-            setSelectedIds(new Set());
+            setMemoryTarget(null);
             await load();
             onChanged?.();
           },
@@ -1758,6 +1819,9 @@ window.__ModuleLoader__.load({
       const [topPatches, setTopPatches] = React.useState([]);
       const [botProposals, setBotProposals] = React.useState([]);
       const [pending, setPending] = React.useState(false);
+      const [editingProfileId, setEditingProfileId] = React.useState(null);
+      const [profileDraft, setProfileDraft] = React.useState('');
+      const [refreshingProfileId, setRefreshingProfileId] = React.useState(null);
 
       const load = React.useCallback(async () => {
         try {
@@ -1907,6 +1971,27 @@ window.__ModuleLoader__.load({
         setTopPatches((prev) => prev.filter((p) => p.patchId !== patchId));
       }, t('patchRejected'));
 
+      const saveProjectProfile = (botId) => run(async () => {
+        await api('fleet-bot/update', { method: 'POST', body: { botId, description: profileDraft.trim() } });
+        setEditingProfileId(null);
+        setProfileDraft('');
+      }, t('botProfileSaved'));
+
+      const refreshProjectProfile = async (bot) => {
+        if (!bot?.workspaceId) return;
+        setRefreshingProfileId(bot.id);
+        try {
+          const res = await api('workspaces/profile-refresh', { method: 'POST', body: { workspaceId: bot.workspaceId } });
+          showMessage(res?.updated ? t('botProfileRefreshed') : t('botProfileNoMatch'), res?.updated ? 'ok' : 'warn');
+          await load();
+          onChanged?.();
+        } catch (e) {
+          showMessage(`${e.code ?? 'FAILED'}: ${e.message}`, 'error');
+        } finally {
+          setRefreshingProfileId(null);
+        }
+      };
+
       const allBots = bots ?? [];
       const query = search.trim().toLowerCase();
       const filteredBots = allBots.filter((bot) => {
@@ -2015,7 +2100,49 @@ window.__ModuleLoader__.load({
                       h(Chip, { key: 'k', tone: bot.kind === 'project' ? 'info' : 'active' },
                         bot.kind === 'project' ? t('projectBotLabel') : t('expertBotLabel')),
                     ]),
-                    bot.description ? h('p', { key: 'd', className: 'fleet-sub', style: { marginTop: 4 } }, bot.description) : null,
+                    bot.kind === 'project'
+                      ? (editingProfileId === bot.id
+                        ? h('div', { key: 'pe', className: 'fleet-row', style: { marginTop: 6 } }, [
+                          h('input', {
+                            key: 'in',
+                            className: 'fleet-input',
+                            style: { flex: 1, minHeight: 30 },
+                            value: profileDraft,
+                            placeholder: t('botProfilePlaceholder'),
+                            onChange: (e) => setProfileDraft(e.target.value),
+                          }),
+                          h(Button, {
+                            key: 'sv', small: true, primary: true, pending,
+                            onClick: () => saveProjectProfile(bot.id),
+                          }, t('saveMemory')),
+                          h(Button, {
+                            key: 'cc', small: true, ghost: true,
+                            onClick: () => { setEditingProfileId(null); setProfileDraft(''); },
+                          }, t('cancel')),
+                        ])
+                        : h('div', { key: 'pd', style: { marginTop: 4 } }, [
+                          h('p', { key: 'd', className: 'fleet-sub', style: { margin: 0 } },
+                            bot.description && !/^项目 Bot：自动生成，负责/.test(bot.description)
+                              ? bot.description
+                              : t('botProfileEmpty')),
+                          h('div', { key: 'pacts', className: 'fleet-row', style: { marginTop: 4, flexWrap: 'wrap' } }, [
+                            h(Button, {
+                              key: 'ed', small: true, ghost: true,
+                              onClick: () => {
+                                setEditingProfileId(bot.id);
+                                setProfileDraft(bot.description && !/^项目 Bot：自动生成，负责/.test(bot.description) ? bot.description : '');
+                              },
+                            }, t('botProfileEditBtn')),
+                            bot.workspaceId ? h(Button, {
+                              key: 'rf', small: true, ghost: true,
+                              pending: refreshingProfileId === bot.id,
+                              testid: `fleet-bot-profile-refresh-${bot.id}`,
+                              onClick: () => refreshProjectProfile(bot),
+                            }, t('botProfileRefreshBtn')) : null,
+                            h('span', { key: 'ph', className: 'fleet-muted' }, t('botProfileHint')),
+                          ]),
+                        ]))
+                      : (bot.description ? h('p', { key: 'd', className: 'fleet-sub', style: { marginTop: 4 } }, bot.description) : null),
                   ]),
                   h('div', { key: 'acts', className: 'fleet-row', style: { flexShrink: 0 } }, [
                     h(Button, { key: 'mb', small: true, testid: `fleet-bot-memory-${bot.id}`, onClick: () => openMemory(bot.id) },
@@ -3654,7 +3781,7 @@ window.__ModuleLoader__.load({
         flightLogEmpty: 'No flight log yet. Rebuild it from the session log.',
         tierLabel: 'Model tier (applies on the next session)',
         homeSection: 'Workspaces',
-        workspacesDesc: 'Adopted workspaces get a dedicated project bot, .memory/ storage, smart dispatch, and pulse checks. Unadopted workspaces can still be @mentioned anytime.',
+        workspacesDesc: 'Adopting is non-intrusive: it enables smart dispatch, pulse checks, and a routing profile extracted from README. Enable .memory/ per project only when needed.',
         wsNone: 'No DSH workspaces discovered.',
         wsFilterAll: 'All',
         wsFilterAdopted: 'Adopted',
@@ -3670,14 +3797,44 @@ window.__ModuleLoader__.load({
         sourceLegacy: 'Legacy registry',
         adoptedChip: 'Adopted',
         notAdoptedChip: 'Not adopted',
+        memEnabledChip: 'Memory: On',
+        memEnabledCountChip: 'Memory: {count} docs',
+        memDisabledChip: 'Memory: Off',
+        memEnableBtn: 'Enable memory',
+        memManageBtn: 'Memory setup',
+        wsProfilePrefix: 'Profile',
         projectBotLabel: 'Project bot',
         expertBotLabel: 'Expert bot',
         wsSessions: 'Sessions',
         adopt: 'Adopt',
         unadopt: 'Unadopt',
-        adoptDone: 'Workspace adopted.',
+        adoptDone: 'Workspace adopted (no repo files modified).',
+        adoptDoneWithProfile: 'Workspace adopted (no repo files modified) · Profile: {profile}',
         unadoptDone: 'Adoption cancelled.',
-        adoptNote: 'Automated dispatch & .memory/ enabled; @ works either way.',
+        adoptNote: 'Zero-intrusion dispatch & pulse enabled; .memory/ is optional.',
+        memInitTitle: 'Enable .memory/ workspace memory',
+        memInitDesc: 'Creates .memory/PROTOCOL.md as the activation marker and protocol. No empty placeholder docs are created.',
+        memInitExistingDocs: 'Detected {count} existing .memory/ doc(s) — preserved intact.',
+        memInitAgentsBackupNote: 'Existing AGENTS.md will be backed up to Fleet control backups/ before appending the 2-line pointer (no .bak file in your repo).',
+        memInitAgentsSection: 'AGENTS.md entry',
+        memInitAgentsPointer: '(Recommended) Append a 2-line pointer to AGENTS.md (creates minimal entry if missing)',
+        memInitAgentsNone: 'Do not touch AGENTS.md (rely on .memory/ marker and global Skill/Hook)',
+        memInitContentSection: 'Initial content',
+        memInitContentEmpty: 'Enable marker only (zero tokens; docs created lazily as you work)',
+        memInitContentScan: 'Enable and scan project now (dispatches a lightweight read-only onboarding scan)',
+        memInitSkillTip: 'Tip: install skills/workspace-memory globally so Antigravity, Claude Code, and Codex behave identically whenever .memory/ is present.',
+        memInitConfirmBtn: 'Enable .memory/',
+        memInitRunning: 'Enabling…',
+        memInitDone: '.memory/ workspace memory enabled.',
+        memInitDoneWithScan: '.memory/ enabled and initial scan task dispatched.',
+        botProfileEmpty: 'No routing profile yet — refresh from README or edit manually.',
+        botProfilePlaceholder: 'One-line project role & keywords for main chat routing…',
+        botProfileEditBtn: 'Edit profile',
+        botProfileRefreshBtn: 'Refresh from README',
+        botProfileHint: 'Main chat uses this profile for routing; refresh after updating README.',
+        botProfileSaved: 'Routing profile updated.',
+        botProfileRefreshed: 'Routing profile refreshed from project README.',
+        botProfileNoMatch: 'No README or package.json summary found; you can edit the profile manually.',
         adoptPreviewTitle: 'Confirm workspace adoption',
         adoptPreviewBatchTitle: 'Confirm workspace adoption ({count})',
         adoptScanning: 'Scanning {count} workspace(s)…',
@@ -4044,7 +4201,7 @@ window.__ModuleLoader__.load({
         flightLogEmpty: '尚无飞行日志。可从会话日志重建。',
         tierLabel: '模型档位（下次换会话时生效）',
         homeSection: '工作区管理',
-        workspacesDesc: '接管后会自动建立项目 Bot 与 .memory/ 记忆，支持智能派发与脉搏监控；未接管的工作区也可随时在对话中 @。',
+        workspacesDesc: '接管完全零侵入：仅授权任务派发、脉搏监控并从 README 提取路由名片；是否开启 .memory/ 活记忆可按项目按需决定。',
         wsNone: '没有发现 DSH 工作区。',
         wsFilterAll: '全部',
         wsFilterAdopted: '已接管',
@@ -4060,14 +4217,44 @@ window.__ModuleLoader__.load({
         sourceLegacy: '旧登记表',
         adoptedChip: '已接管',
         notAdoptedChip: '未接管',
+        memEnabledChip: '记忆：已开启',
+        memEnabledCountChip: '记忆：已开启（{count} 份）',
+        memDisabledChip: '记忆：未开启',
+        memEnableBtn: '开启记忆',
+        memManageBtn: '记忆设置',
+        wsProfilePrefix: '路由名片',
         projectBotLabel: '项目 Bot',
         expertBotLabel: '专家 Bot',
         wsSessions: '会话',
         adopt: '接管',
         unadopt: '取消接管',
-        adoptDone: '工作区已接管。',
+        adoptDone: '工作区已接管（未修改项目文件）。',
+        adoptDoneWithProfile: '工作区已接管（未修改项目文件）· 已提取名片：{profile}',
         unadoptDone: '已取消接管。',
-        adoptNote: '已接入自动化派发与 .memory/ 记忆；未接管也可随时 @。',
+        adoptNote: '已接入零侵入派发与脉搏；.memory/ 可按需独立开启。',
+        memInitTitle: '开启 .memory/ 工作区记忆',
+        memInitDesc: '仅写入 .memory/PROTOCOL.md 作为记忆标记与协议；不预设空模板，所有记忆文档按需懒生成。',
+        memInitExistingDocs: '检测到已有 {count} 份 .memory/ 文档，将原封不动保留。',
+        memInitAgentsBackupNote: '检测到已有 AGENTS.md：将在 Fleet 控制目录 backups/ 备份原文件后再追加 2 行极薄指针（绝不在仓库根目录留 .bak 文件）。',
+        memInitAgentsSection: 'AGENTS.md 入口处理',
+        memInitAgentsPointer: '（推荐）在 AGENTS.md 末尾追加 2 行极薄指针（无 AGENTS.md 时建极简入口）',
+        memInitAgentsNone: '完全不修改 AGENTS.md（纯靠 .memory/ 标记与本机全局 Skill/Hook 识别）',
+        memInitContentSection: '初始内容',
+        memInitContentEmpty: '仅开启记忆标记（零 Token 消耗，随用随记）',
+        memInitContentScan: '开启并顺便扫描项目现状（派发轻量只读调研，生成真实 NOW / architecture）',
+        memInitSkillTip: '提示：安装本仓库 skills/workspace-memory 全局 Skill 后，在 Antigravity / Claude Code / Codex 打开该项目将自动保持一致行为。',
+        memInitConfirmBtn: '确认开启 .memory/',
+        memInitRunning: '开启中…',
+        memInitDone: '已开启 .memory/ 工作区记忆。',
+        memInitDoneWithScan: '已开启 .memory/ 记忆，并派发初始项目扫描任务。',
+        botProfileEmpty: '暂无路由名片 — 可从 README 刷新或手动填写一句话定位。',
+        botProfilePlaceholder: '一句话说明项目定位与关键词，供主对话智能路由…',
+        botProfileEditBtn: '编辑名片',
+        botProfileRefreshBtn: '从 README 刷新',
+        botProfileHint: '主对话按此简介识别项目归属，改完 README 后可点此刷新',
+        botProfileSaved: '路由名片已更新。',
+        botProfileRefreshed: '已从项目 README 刷新路由名片。',
+        botProfileNoMatch: '未从 README 或 package.json 提取到有效摘要，可手动编辑名片。',
         adoptPreviewTitle: '确认接管工作区',
         adoptPreviewBatchTitle: '确认接管工作区（{count} 个）',
         adoptScanning: '正在扫描 {count} 个工作区…',

@@ -62,7 +62,7 @@ export function buildToolDefinitions(service) {
   return [
     {
       name: 'fleet_workspaces',
-      description: '列出全部工作区：名称、路径、是否接管、项目 Bot 名。派发前用它定位工作区。只读。',
+      description: '列出全部工作区：名称、路径、是否接管、是否开启 .memory/ 记忆、项目 Bot 名与路由名片。派发前用它定位工作区。只读。',
       parameters: {
         type: 'object',
         properties: {},
@@ -78,6 +78,9 @@ export function buildToolDefinitions(service) {
             title: w.title,
             path: w.path,
             adopted: w.adopted,
+            memoryEnabled: Boolean(w.memoryEnabled),
+            memoryDocCount: w.memoryDocCount ?? 0,
+            routingProfile: w.routingProfile ?? '',
             projectBotId: w.projectBotId,
             source: w.source,
           })),
@@ -87,17 +90,18 @@ export function buildToolDefinitions(service) {
     {
       name: 'fleet_workspace_adopt',
       description: [
-        '预览或执行接管/取消接管一个工作区（主对话一句话直批）。',
-        '接管会在目标工作区写入或合并 AGENTS.md / .memory/：建议先传 preview:true 扫描已有文件，把预览结果告诉用户；',
-        '用户同意后再传 user_confirmed:true（adopt:true）落盘并继续派发，无需让用户去面板操作。只能由 Fleet 主对话调用。',
+        '接管或取消接管一个工作区（主对话一句话直批，默认零侵入）。',
+        '接管只授权任务派发、脉搏观测与自动提取 README 路由名片，绝不修改目标项目的 AGENTS.md 或创建 .memory/ 文件；',
+        '用户同意后一步即可完成接管并继续派发。若需启用 .memory/ 记忆请另调 fleet_workspace_memory_init。只能由 Fleet 主对话调用。',
       ].join(''),
       parameters: {
         type: 'object',
         properties: {
           workspaceId: { type: 'string', description: '工作区 id 或工作区名称（可由 fleet_workspaces 查得）' },
           adopt: { type: 'boolean', description: 'true=接管（默认），false=取消接管' },
-          preview: { type: 'boolean', description: 'true=仅扫描已有 AGENTS.md / .memory/ 并返回新建/合并预览，不落盘' },
-          user_confirmed: { type: 'boolean', description: '用户确认合并已有 AGENTS.md 并写入 .memory/ 时传 true' },
+          preview: { type: 'boolean', description: '可选：true=预览记忆开启计划（兼容保留）' },
+          user_confirmed: { type: 'boolean', description: '可选：仅在显式 init_memory:true 合并已有 AGENTS.md 时传 true' },
+          init_memory: { type: 'boolean', description: '可选：默认 false（零侵入）；传 true 时顺便启用 .memory/ 记忆' },
         },
         required: ['workspaceId'],
         additionalProperties: false,
@@ -108,7 +112,6 @@ export function buildToolDefinitions(service) {
         if (denied) return denied;
         const workspaceId = requireString(args, 'workspaceId', 200);
         const adopt = args?.adopt !== false;
-        // 支持传工作区 id 或名称：id 未直接命中时按 title 精确匹配；命中多个必须让用户用 id 消歧。
         const discovered = await service.listDiscoveredWorkspaces();
         let target = discovered.find((w) => w.id === workspaceId);
         if (!target) {
@@ -125,17 +128,102 @@ export function buildToolDefinitions(service) {
           return service.previewAdoptWorkspace({ workspaceId: target.id });
         }
         const result = adopt
-          ? await service.adoptWorkspace({ workspaceId: target.id, userConfirmed: args?.user_confirmed === true })
+          ? await service.adoptWorkspace({
+            workspaceId: target.id,
+            userConfirmed: args?.user_confirmed === true,
+            initWorkspaceMemory: args?.init_memory === true,
+          })
           : await service.unadoptWorkspace({ workspaceId: target.id });
         return {
           ...result,
           workspaceName: target.title || target.id,
           message: adopt
             ? (result.pendingAgentsMergeConfirm
-              ? `已接管「${target.title || target.id}」，但检测到目标目录已有 AGENTS.md，未自动修改；请向用户确认是否合并记忆地图后传 user_confirmed:true 再执行。`
-              : `已接管「${target.title || target.id}」${result.projectBotId ? `（项目 Bot @${result.projectBotId}）` : ''}。现在可以继续派发（重新调用 fleet_dispatch）。`)
+              ? `已接管「${target.title || target.id}」，但检测到目标目录已有 AGENTS.md，未自动修改；请向用户确认是否合并指针后用 fleet_workspace_memory_init（user_confirmed:true）执行。`
+              : `已接管「${target.title || target.id}」（未改动项目文件${result.routingProfile ? `，已提取名片：${result.routingProfile}` : ''}）${result.projectBotId ? `，项目 Bot @${result.projectBotId}` : ''}。现在可以继续派发（fleet_dispatch）。`)
             : `已取消接管「${target.title || target.id}」。`,
         };
+      },
+    },
+    {
+      name: 'fleet_workspace_memory_init',
+      description: [
+        '按需为一个工作区开启 .memory/ 活记忆（仅落 .memory/PROTOCOL.md 与可选 2 行 AGENTS.md 极薄指针，不预铺空壳，备份外置至控制目录）。',
+        'preview:true 先扫描预览；已有 AGENTS.md 且选 pointer 时须经用户确认传 user_confirmed:true；scan_project:true 可顺便派发轻量扫描建档。只能由 Fleet 主对话调用。',
+      ].join(' '),
+      parameters: {
+        type: 'object',
+        properties: {
+          workspaceId: { type: 'string', description: '工作区 id 或工作区名称' },
+          preview: { type: 'boolean', description: 'true=仅扫描已有 AGENTS.md / .memory/ 状态并返回预览，不写盘' },
+          agents_mode: { type: 'string', description: 'pointer（默认，文末加 2 行极薄指针）| none（完全不改 AGENTS.md）' },
+          scan_project: { type: 'boolean', description: '可选：true=开启后顺便派发一次轻量调研扫描项目现状并生成初始 NOW.md / architecture.md' },
+          user_confirmed: { type: 'boolean', description: '已有 AGENTS.md 且选 pointer 模式时传 true 确认追加 2 行指针' },
+        },
+        required: ['workspaceId'],
+        additionalProperties: false,
+      },
+      output: { schema: objectOutput, render: renderJson },
+      async execute(args, exec) {
+        const denied = await guardRouterOnly(service, exec);
+        if (denied) return denied;
+        const workspaceId = requireString(args, 'workspaceId', 200);
+        const discovered = await service.listDiscoveredWorkspaces();
+        let target = discovered.find((w) => w.id === workspaceId);
+        if (!target) {
+          const byTitle = discovered.filter((w) => (w.title || '') === workspaceId);
+          if (byTitle.length === 1) target = byTitle[0];
+          else if (byTitle.length > 1) {
+            return { ok: false, code: 'WORKSPACE_NOT_FOUND', message: `工作区名称「${workspaceId}」命中多个项目，请改用工作区 id。` };
+          }
+        }
+        if (!target) {
+          return { ok: false, code: 'WORKSPACE_NOT_FOUND', message: `没有找到工作区「${workspaceId}」。` };
+        }
+        if (args?.preview === true) {
+          return service.previewInitWorkspaceMemory({ workspaceId: target.id });
+        }
+        return service.initWorkspaceMemory({
+          workspaceId: target.id,
+          agentsMode: typeof args?.agents_mode === 'string' ? args.agents_mode : 'pointer',
+          scanProject: args?.scan_project === true,
+          userConfirmed: args?.user_confirmed === true,
+        });
+      },
+    },
+    {
+      name: 'fleet_workspace_profile_refresh',
+      description: '刷新工作区的项目路由名片（主对话据此识别项目归属）：不传 description 时自动从 README.md / package.json 提取；传 description 时手动更新并立即刷新路由名录。只能由 Fleet 主对话调用。',
+      parameters: {
+        type: 'object',
+        properties: {
+          workspaceId: { type: 'string', description: '工作区 id 或工作区名称' },
+          description: { type: 'string', description: '可选：自定义的一句话项目定位与关键词（≤120 字）' },
+        },
+        required: ['workspaceId'],
+        additionalProperties: false,
+      },
+      output: { schema: objectOutput, render: renderJson },
+      async execute(args, exec) {
+        const denied = await guardRouterOnly(service, exec);
+        if (denied) return denied;
+        const workspaceId = requireString(args, 'workspaceId', 200);
+        const discovered = await service.listDiscoveredWorkspaces();
+        let target = discovered.find((w) => w.id === workspaceId);
+        if (!target) {
+          const byTitle = discovered.filter((w) => (w.title || '') === workspaceId);
+          if (byTitle.length === 1) target = byTitle[0];
+          else if (byTitle.length > 1) {
+            return { ok: false, code: 'WORKSPACE_NOT_FOUND', message: `工作区名称「${workspaceId}」命中多个项目，请改用工作区 id。` };
+          }
+        }
+        if (!target) {
+          return { ok: false, code: 'WORKSPACE_NOT_FOUND', message: `没有找到工作区「${workspaceId}」。` };
+        }
+        return service.refreshWorkspaceProfile({
+          workspaceId: target.id,
+          description: typeof args?.description === 'string' ? args.description : null,
+        });
       },
     },
     {

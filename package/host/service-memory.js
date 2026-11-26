@@ -90,7 +90,7 @@ export async function listFleetBots(svc) {
   return { ok: true, bots };
 }
 
-export async function getFleetBotContext(svc, { botId, maxChars = 4096 } = {}) {
+export async function getFleetBotContext(svc, { botId, maxChars = 4096, skipAgentsIndex = false } = {}) {
   if (typeof botId !== 'string' || botId === '') {
     throw new FleetServiceError('INVALID_INPUT', 'botId is required');
   }
@@ -104,7 +104,7 @@ export async function getFleetBotContext(svc, { botId, maxChars = 4096 } = {}) {
       const extraEntries = (mem.entries ?? []).filter((e) =>
         e.revokedAt === null && e.supersededBy === null && e.dormantAt === null
         && (e.kind === 'rule' || e.kind === 'profile'));
-      const context = await renderDirectoryBotContext(botDir, bot, { maxChars: cap, extraEntries });
+      const context = await renderDirectoryBotContext(botDir, bot, { maxChars: cap, extraEntries, skipAgentsIndex });
       return { ok: true, botId, context };
     }
   }
@@ -139,8 +139,8 @@ export async function updateFleetBot(svc, { botId, ...patch } = {}) {
   const bot = await svc.home.updateBot(botId, patch);
   if (bot?.kind === 'expert') {
     await syncExpertToGlobalMemorySafe(svc, bot, { instructions: patch.instructions });
-    await svc.refreshRouterDirectoryCache?.();
   }
+  await svc.refreshRouterDirectoryCache?.();
   return { ok: true, bot };
 }
 
@@ -605,6 +605,7 @@ export async function teachFleetMemory(svc, { botId, kind, content, ref = null, 
           content,
           scope: 'shared',
           source: userConfirmed === true ? 'user' : 'agent',
+          template: 'project',
           now: svc.now(),
         });
         if (userConfirmed === true) {
@@ -845,6 +846,7 @@ export async function applyFleetMemoryPatch(svc, { botId, patchId, userConfirmed
               content: p.content,
               scope: 'shared',
               source: patch.sourceType || 'user',
+              template: 'project',
               now: svc.now(),
             });
           } catch { /* 不阻断 */ }

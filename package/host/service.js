@@ -32,6 +32,7 @@ import { InteractionBridge } from './service-interactions.js';
 import {
   scanWorkspaceMemory,
   ensureWorkspaceMemoryScaffold,
+  extractWorkspaceRoutingProfile,
   readWorkspaceMemory,
   writeWorkspaceMemoryEntry,
   dreamWorkspaceMemory,
@@ -71,6 +72,24 @@ function assertSafeProposalId(proposalId) {
   if (typeof proposalId !== 'string' || !SAFE_PROPOSAL_ID.test(proposalId)) {
     throw new FleetServiceError('INVALID_INPUT', `malformed proposalId: ${String(proposalId)}`);
   }
+}
+
+function isDefaultProjectBotDescription(desc) {
+  const s = String(desc ?? '').trim();
+  if (!s) return true;
+  return /^项目 Bot：自动生成，负责/.test(s);
+}
+
+function quickWorkspaceMemoryStatus(wsPath) {
+  if (!wsPath || !existsSync(wsPath)) return { memoryEnabled: false, memoryDocCount: 0 };
+  const memDir = path.join(wsPath, '.memory');
+  if (!existsSync(memDir)) return { memoryEnabled: false, memoryDocCount: 0 };
+  const hasProto = existsSync(path.join(memDir, 'PROTOCOL.md'));
+  let docCount = 0;
+  for (const f of ['NOW.md', 'architecture.md', 'decisions.md', 'pitfalls.md', 'timeline.md']) {
+    if (existsSync(path.join(memDir, f))) docCount += 1;
+  }
+  return { memoryEnabled: hasProto || docCount > 0, memoryDocCount: docCount };
 }
 
 export class SuperagentFleetService {
@@ -180,23 +199,22 @@ export class SuperagentFleetService {
     for (const ws of discovered) {
       if (ws.source !== 'dsh') continue; // 旧手工登记不自动生成项目 Bot。
       if (fleetWorkspace && ws.id === fleetWorkspace.id) continue; // Fleet 主目录自身不生成项目 Bot。
-      const freshDesc = '项目 Bot：自动生成，负责「' + (ws.title || ws.id) + '」的任务与长期记忆。';
+      let extractedDesc = '';
+      if (ws.path && existsSync(ws.path)) {
+        const prof = await extractWorkspaceRoutingProfile(ws.path).catch(() => ({ summary: null }));
+        if (prof?.summary) extractedDesc = prof.summary;
+      }
       const bot = await this.home.createBot({
         name: ws.title || 'project',
         kind: 'project',
         workspaceId: ws.id,
-        description: freshDesc,
-        // 2026-11-20 M2.2 Round2（P1-1 评审裁决 #7）：初始职责用模板句，不再落
-        // 「（职责待补充。）」占位——占位全文会被 renderBotContext 注入 worker。
-        // README 首段路径经评审砍掉：口号式文案 + 敏感 frontmatter 风险 > 收益。
+        description: extractedDesc,
         instructions: `# ${ws.title || ws.id}\n\n负责 ${ws.title || ws.id} 项目的任务执行与文档同步。\n`,
       });
-      // 一次性刷新（2026-11-20 R2-F9）：旧批次的自动 Bot 描述带绝对路径，
-      // 泄漏到 Bot 中心/@菜单。只改写仍是我们自己生成的旧文案的 Bot，不动用户改过的。
-      if (bot.description && bot.description !== freshDesc
-        && /^项目 Bot：自动生成，负责 \S+ 下的任务与长期记忆。$/.test(bot.description)) {
+      // 若旧版仍保留模板占位句且本次提取到了 README 摘要，自动升级为真实路由名片；未提取到则清空模板噪音。
+      if (isDefaultProjectBotDescription(bot.description) && bot.description !== extractedDesc) {
         try {
-          await this.home.updateBot(bot.id, { description: freshDesc });
+          await this.home.updateBot(bot.id, { description: extractedDesc });
         } catch { /* 刷新失败不阻断 bootstrap */ }
       }
       projectBots.push(bot);
@@ -220,13 +238,27 @@ export class SuperagentFleetService {
   }
 
   // 直接读取 DSH 工作区（不登记、不复制）；workspaceRegistry 不可用时回退旧登记表。
-  // 每项带接管状态与项目 Bot，供客户端区分“可 @，未接管 / 已接管”。
+  // 每项带接管状态、记忆开启状态、路由名片与项目 Bot。
   async listDiscoveredWorkspaces() {
     const settings = await this.home.readSettings();
+    const bots = await this.home.listBots().catch(() => []);
+    const projectBotByWsId = new Map();
+    const botById = new Map();
+    for (const b of bots) {
+      botById.set(b.id, b);
+      if (b.kind === 'project' && b.workspaceId && !projectBotByWsId.has(b.workspaceId)) {
+        projectBotByWsId.set(b.workspaceId, b);
+      }
+    }
     const items = [];
     if (this.workspaceRegistry && typeof this.workspaceRegistry.list === 'function') {
       for (const ws of this.workspaceRegistry.list()) {
         const adopted = settings.adoptedWorkspaces[ws.id] ?? null;
+        const projBot = (adopted?.projectBotId ? botById.get(adopted.projectBotId) : null)
+          ?? projectBotByWsId.get(ws.id)
+          ?? null;
+        const memStatus = quickWorkspaceMemoryStatus(ws.path);
+        const routingProfile = isDefaultProjectBotDescription(projBot?.description) ? '' : String(projBot.description).trim();
         items.push({
           id: ws.id,
           path: ws.path,
@@ -235,7 +267,10 @@ export class SuperagentFleetService {
           source: 'dsh',
           adopted: adopted !== null,
           adoptedAt: adopted?.adoptedAt ?? null,
-          projectBotId: adopted?.projectBotId ?? null,
+          projectBotId: adopted?.projectBotId ?? projBot?.id ?? null,
+          memoryEnabled: memStatus.memoryEnabled,
+          memoryDocCount: memStatus.memoryDocCount,
+          routingProfile,
         });
       }
     } else {
@@ -243,6 +278,11 @@ export class SuperagentFleetService {
       for (const ws of registry.workspaces) {
         const payload = ws.payload ?? ws;
         const adopted = settings.adoptedWorkspaces[payload.workspaceId] ?? null;
+        const projBot = (adopted?.projectBotId ? botById.get(adopted.projectBotId) : null)
+          ?? projectBotByWsId.get(payload.workspaceId)
+          ?? null;
+        const memStatus = quickWorkspaceMemoryStatus(payload.path);
+        const routingProfile = isDefaultProjectBotDescription(projBot?.description) ? '' : String(projBot.description).trim();
         items.push({
           id: payload.workspaceId,
           path: payload.path,
@@ -251,7 +291,10 @@ export class SuperagentFleetService {
           source: 'legacy',
           adopted: adopted !== null,
           adoptedAt: adopted?.adoptedAt ?? null,
-          projectBotId: adopted?.projectBotId ?? null,
+          projectBotId: adopted?.projectBotId ?? projBot?.id ?? null,
+          memoryEnabled: memStatus.memoryEnabled,
+          memoryDocCount: memStatus.memoryDocCount,
+          routingProfile,
         });
       }
     }
@@ -328,8 +371,8 @@ export class SuperagentFleetService {
     };
   }
 
-  // 接管前预览：扫描目标工作区是否已有 AGENTS.md / .memory/，给出新建/合并预览。
-  async previewAdoptWorkspace({ workspaceId } = {}) {
+  // 独立记忆开启预览：只落 .memory/PROTOCOL.md + 可选 2 行 AGENTS.md 指针，不预建空壳。
+  async previewInitWorkspaceMemory({ workspaceId } = {}) {
     if (typeof workspaceId !== 'string' || workspaceId === '') {
       throw new FleetServiceError('INVALID_INPUT', 'workspaceId is required');
     }
@@ -337,52 +380,78 @@ export class SuperagentFleetService {
     const ws = discovered.find((w) => w.id === workspaceId);
     if (!ws) throw new FleetServiceError('WORKSPACE_NOT_FOUND', 'workspace not discovered: ' + workspaceId);
     const scan = await scanWorkspaceMemory(ws.path);
-    const plannedActions = [];
+    const plannedActions = [
+      {
+        file: '.memory/PROTOCOL.md',
+        action: scan.hasProtocolDoc ? 'keep' : 'create',
+        reason: scan.hasProtocolDoc ? '已有记忆读写协议，保持不变' : '写入轻量 .memory/ 读写协议与开启标记（不预建空壳文件）',
+      },
+    ];
     if (!scan.hasAgentsMd) {
-      plannedActions.push({ file: 'AGENTS.md', action: 'create', reason: '目标工作区缺少 AGENTS.md，将写入轻量记忆地图入口' });
+      plannedActions.push({ file: 'AGENTS.md', action: 'create', reason: '目标工作区缺少 AGENTS.md，将写入极简入口与 2 行记忆指针' });
     } else if (!scan.hasMemoryMapInAgents) {
-      plannedActions.push({ file: 'AGENTS.md', action: 'merge', reason: '目标工作区已有 AGENTS.md，将在备份后追加 .memory/ 记忆地图' });
+      plannedActions.push({ file: 'AGENTS.md', action: 'merge', reason: '目标工作区已有 AGENTS.md，将备份至控制目录 backups/ 后在文末追加 2 行极薄指针（可选跳过）' });
     } else {
-      plannedActions.push({ file: 'AGENTS.md', action: 'keep', reason: '已有 AGENTS.md 且已包含 .memory/ 映射，保持不变' });
+      plannedActions.push({ file: 'AGENTS.md', action: 'keep', reason: '已有 AGENTS.md 且已包含 .memory/ 指针，保持不变' });
     }
-    for (const mf of scan.memoryFiles) {
-      plannedActions.push({
-        file: `.memory/${mf.name}`,
-        action: mf.exists ? 'keep' : 'create',
-        reason: mf.exists ? `已有文件（${mf.lines} 行），保持不变` : '将初始化骨架文件',
-      });
-    }
+    const existingDocs = scan.memoryFiles
+      .filter((mf) => mf.exists)
+      .map((mf) => ({ file: `.memory/${mf.name}`, lines: mf.lines }));
     return {
       ok: true,
       workspace: { id: ws.id, title: ws.title, path: ws.path, adopted: ws.adopted },
       scan,
       plannedActions,
+      existingDocs,
+      noEmptySkeletons: true,
+      backupDir: path.join(this.controlRoot, 'backups'),
       requiresUserConfirm: scan.hasAgentsMd && !scan.hasMemoryMapInAgents,
     };
   }
 
-  // 接管：确保项目 Bot 存在，写入接管状态，并在工作区安全初始化/合并 .memory/。
-  async adoptWorkspace({ workspaceId, userConfirmed = false, ensureLocalDir = false, initWorkspaceMemory = true } = {}) {
+  // 兼容旧接口名：委托至记忆开启预览（adopt 本身已改为零侵入）。
+  async previewAdoptWorkspace({ workspaceId } = {}) {
+    return this.previewInitWorkspaceMemory({ workspaceId });
+  }
+
+  // 接管（零侵入默认）：确保项目 Bot 存在、只读提取 README 路由名片、写入接管状态；
+  // 默认不改动目标项目的 AGENTS.md 或创建 .memory/（除非显式传 initWorkspaceMemory: true）。
+  async adoptWorkspace({ workspaceId, userConfirmed = false, ensureLocalDir = false, initWorkspaceMemory = false } = {}) {
     if (typeof workspaceId !== 'string' || workspaceId === '') {
       throw new FleetServiceError('INVALID_INPUT', 'workspaceId is required');
     }
     const discovered = await this.listDiscoveredWorkspaces();
     const ws = discovered.find((w) => w.id === workspaceId);
     if (!ws) throw new FleetServiceError('WORKSPACE_NOT_FOUND', 'workspace not discovered: ' + workspaceId);
+
+    let extractedProfile = { summary: null, source: null, skippedSecret: false };
+    if (ws.path && existsSync(ws.path)) {
+      extractedProfile = await extractWorkspaceRoutingProfile(ws.path).catch(() => ({ summary: null, source: null, skippedSecret: false }));
+    }
+
     let projectBotId = ws.projectBotId;
-    if (!projectBotId && ws.source === 'dsh') {
-      const bot = await this.home.createBot({
+    let bot = projectBotId ? await this.home.getBot(projectBotId) : null;
+    if (!bot && ws.source === 'dsh') {
+      bot = await this.home.createBot({
         name: ws.title || 'project',
         kind: 'project',
         workspaceId: ws.id,
-        description: '项目 Bot：自动生成，负责「' + (ws.title || ws.id) + '」的任务与工作区 .memory/ 整理。',
+        description: extractedProfile.summary ?? '',
+        instructions: `# ${ws.title || ws.id}\n\n负责 ${ws.title || ws.id} 项目的任务执行与文档同步。\n`,
       });
       projectBotId = bot.id;
+    } else if (bot && isDefaultProjectBotDescription(bot.description) && extractedProfile.summary) {
+      try {
+        bot = await this.home.updateBot(bot.id, { description: extractedProfile.summary });
+      } catch { /* 刷新名片失败不阻断接管 */ }
     }
+
     const settings = await this.home.adoptWorkspace(workspaceId, projectBotId);
+    const routingProfile = isDefaultProjectBotDescription(bot?.description) ? '' : String(bot?.description ?? '').trim();
+
     let memoryScaffold = null;
     let pendingAgentsMergeConfirm = false;
-    if (initWorkspaceMemory !== false && ws.path && existsSync(ws.path)) {
+    if (initWorkspaceMemory === true && ws.path && existsSync(ws.path)) {
       const scan = await scanWorkspaceMemory(ws.path);
       if (scan.hasAgentsMd && !scan.hasMemoryMapInAgents && userConfirmed !== true) {
         pendingAgentsMergeConfirm = true;
@@ -391,7 +460,9 @@ export class SuperagentFleetService {
         title: ws.title || ws.id,
         createAgentsIfMissing: true,
         mergeAgentsMemoryMap: userConfirmed === true,
-        createMemoryFiles: true,
+        agentsMode: 'pointer',
+        backupDir: path.join(this.controlRoot, 'backups'),
+        createMemoryFiles: false,
         ensureLocalDir,
         now: this.now(),
       });
@@ -402,8 +473,156 @@ export class SuperagentFleetService {
       workspaceId,
       projectBotId,
       adoptedWorkspaces: settings.adoptedWorkspaces,
+      routingProfile,
+      profileSource: extractedProfile.summary ? extractedProfile.source : null,
       memoryScaffold,
       pendingAgentsMergeConfirm,
+    };
+  }
+
+  // 独立开启工作区 .memory/ 记忆：仅写 PROTOCOL.md + 可选 2 行极薄指针（备份外置），按需派发首次扫描。
+  async initWorkspaceMemory({
+    workspaceId,
+    agentsMode = 'pointer',
+    scanProject = false,
+    ensureLocalDir = false,
+    userConfirmed = false,
+  } = {}) {
+    if (typeof workspaceId !== 'string' || workspaceId === '') {
+      throw new FleetServiceError('INVALID_INPUT', 'workspaceId is required');
+    }
+    if (agentsMode !== 'pointer' && agentsMode !== 'none') {
+      throw new FleetServiceError('INVALID_INPUT', `agentsMode must be 'pointer' or 'none', got ${String(agentsMode)}`);
+    }
+    const discovered = await this.listDiscoveredWorkspaces();
+    const ws = discovered.find((w) => w.id === workspaceId);
+    if (!ws) throw new FleetServiceError('WORKSPACE_NOT_FOUND', 'workspace not discovered: ' + workspaceId);
+    if (!ws.path || !existsSync(ws.path)) {
+      throw new FleetServiceError('WORKSPACE_PATH_MISSING', `workspace path missing: ${ws.path}`);
+    }
+
+    const scan = await scanWorkspaceMemory(ws.path);
+    const needsMergeConfirm = agentsMode === 'pointer' && scan.hasAgentsMd && !scan.hasMemoryMapInAgents;
+    const pendingAgentsMergeConfirm = needsMergeConfirm && userConfirmed !== true;
+
+    const memoryScaffold = await ensureWorkspaceMemoryScaffold(ws.path, {
+      title: ws.title || ws.id,
+      createAgentsIfMissing: agentsMode === 'pointer',
+      mergeAgentsMemoryMap: agentsMode === 'pointer' && userConfirmed === true,
+      agentsMode,
+      backupDir: path.join(this.controlRoot, 'backups'),
+      createMemoryFiles: false,
+      ensureLocalDir,
+      now: this.now(),
+    });
+
+    let scanDispatch = null;
+    if (scanProject === true) {
+      const scanPrompt = `请通读本仓库目录结构、README 与近期提交，按 .memory/PROTOCOL.md 规范只创建有真实内容的文件（建议优先写入 .memory/NOW.md 与 .memory/architecture.md，不要生成写满「待补充」的空文件）。`;
+      if (ws.adopted && this.sessions) {
+        try {
+          const dispatched = await this.dispatchFromRouter({
+            workspaceId: ws.id,
+            kind: 'execute',
+            lightweight: true,
+            text: scanPrompt,
+          });
+          scanDispatch = { ok: true, dispatched: true, taskId: dispatched.taskId, sessionId: dispatched.sessionId };
+        } catch (err) {
+          scanDispatch = {
+            ok: false,
+            dispatched: false,
+            reason: err?.code ?? 'DISPATCH_FAILED',
+            message: err?.message ?? String(err),
+            suggestedPrompt: scanPrompt,
+          };
+        }
+      } else {
+        scanDispatch = {
+          ok: false,
+          dispatched: false,
+          reason: ws.adopted ? 'NO_SESSIONS' : 'NOT_ADOPTED',
+          message: ws.adopted ? '当前环境无可用会话适配器，可在项目会话中手动执行扫描。' : '工作区尚未接管，已先开启记忆标记；如需自动扫描请先接管或进项目会话执行。',
+          suggestedPrompt: scanPrompt,
+        };
+      }
+    }
+
+    await this.refreshRouterDirectoryCache();
+    return {
+      ok: true,
+      workspaceId: ws.id,
+      agentsMode,
+      memoryScaffold,
+      pendingAgentsMergeConfirm,
+      scanDispatch,
+    };
+  }
+
+  // 刷新工作区项目路由名片（传 description 则手动更新并过密钥拦截；否则从 README / package.json 提取）。
+  async refreshWorkspaceProfile({ workspaceId, description = null } = {}) {
+    if (typeof workspaceId !== 'string' || workspaceId === '') {
+      throw new FleetServiceError('INVALID_INPUT', 'workspaceId is required');
+    }
+    const discovered = await this.listDiscoveredWorkspaces();
+    const ws = discovered.find((w) => w.id === workspaceId);
+    if (!ws) throw new FleetServiceError('WORKSPACE_NOT_FOUND', 'workspace not discovered: ' + workspaceId);
+
+    let bot = ws.projectBotId ? await this.home.getBot(ws.projectBotId) : null;
+    if (!bot && ws.source === 'dsh') {
+      bot = await this.home.createBot({
+        name: ws.title || 'project',
+        kind: 'project',
+        workspaceId: ws.id,
+        description: '',
+        instructions: `# ${ws.title || ws.id}\n\n负责 ${ws.title || ws.id} 项目的任务执行与文档同步。\n`,
+      });
+    }
+    if (!bot) {
+      throw new FleetServiceError('NO_PROJECT_BOT', `workspace ${ws.id} has no project bot`);
+    }
+
+    if (typeof description === 'string' && description.trim().length > 0) {
+      const secret = detectSecret(description);
+      if (secret) {
+        throw new FleetServiceError('SECRET_DETECTED', `refusing to store suspected secret in routing profile (${secret})`);
+      }
+      const clean = description.trim().replace(/\s+/g, ' ').slice(0, 120);
+      await this.home.updateBot(bot.id, { description: clean });
+      if (ws.adopted) await this.home.adoptWorkspace(ws.id, bot.id);
+      await this.refreshRouterDirectoryCache();
+      return { ok: true, updated: true, workspaceId: ws.id, botId: bot.id, description: clean, source: 'manual' };
+    }
+
+    if (!ws.path || !existsSync(ws.path)) {
+      throw new FleetServiceError('WORKSPACE_PATH_MISSING', `workspace path missing: ${ws.path}`);
+    }
+    const extracted = await extractWorkspaceRoutingProfile(ws.path, { maxChars: 80 });
+    if (extracted.skippedSecret) {
+      throw new FleetServiceError('SECRET_DETECTED', 'README/package.json 摘要包含疑似密钥，已拒绝写入路由名片');
+    }
+    if (!extracted.summary) {
+      const existing = isDefaultProjectBotDescription(bot.description) ? '' : String(bot.description ?? '').trim();
+      return {
+        ok: true,
+        updated: false,
+        reason: 'NO_PROFILE_FOUND',
+        workspaceId: ws.id,
+        botId: bot.id,
+        description: existing,
+        source: null,
+      };
+    }
+    await this.home.updateBot(bot.id, { description: extracted.summary });
+    if (ws.adopted) await this.home.adoptWorkspace(ws.id, bot.id);
+    await this.refreshRouterDirectoryCache();
+    return {
+      ok: true,
+      updated: true,
+      workspaceId: ws.id,
+      botId: bot.id,
+      description: extracted.summary,
+      source: extracted.source,
     };
   }
 
@@ -769,7 +988,13 @@ export class SuperagentFleetService {
       // 派发正文：由 renderRouterDispatchBody 一次性拼装（护栏 + Bot 上下文 + 用户原话
       // 与提醒）。routeCommit 不再二次注入（2026-11-19 P1-2 修拼贴 garbled）。
       const entry = await this.requireStore().getTask(receipt.taskId);
-      const body = await this.renderRouterDispatchBody(text, bots, { writeScopes: scopes, settings, payload: entry?.payload ?? null });
+      const body = await this.renderRouterDispatchBody(text, bots, {
+        writeScopes: scopes,
+        settings,
+        payload: entry?.payload ?? null,
+        targetWorkspaceDshId: ws.id,
+        targetWorkspacePath: ws.path,
+      });
       const preview = await this.routePreview({ taskId: receipt.taskId, mode: 'queue', body });
       const commit = await this.routeCommit({ taskId: receipt.taskId, previewId: preview.previewId, userConfirmed: true });
       if (!commit.accepted) {
@@ -823,11 +1048,15 @@ export class SuperagentFleetService {
   // 护栏（含三段式回复与写范围，编号连贯）→ 每个 Bot 的 renderBotContext → 用户原话
   // + 外部动作/敏感路径提醒。服务端拼接，模型不可覆盖。kind 分流（P0-3）：
   // query/reminder 的护栏改为只读语义，不再出现 plan.md 维护与验证证据条目。
-  async renderRouterDispatchBody(text, bots, { writeScopes = [], settings = null, payload = null } = {}) {
+  async renderRouterDispatchBody(text, bots, { writeScopes = [], settings = null, payload = null, targetWorkspaceDshId = null, targetWorkspacePath = null } = {}) {
     const blocks = [];
     for (const bot of bots) {
       try {
-        blocks.push((await this.getFleetBotContext({ botId: bot.id, maxChars: MAX_BOT_FILE_CHARS })).context);
+        const sameWorkspace = bot.kind === 'project' && (
+          (targetWorkspaceDshId && bot.workspaceId === targetWorkspaceDshId)
+          || (targetWorkspacePath && bot.workspacePath && path.resolve(targetWorkspacePath) === path.resolve(bot.workspacePath))
+        );
+        blocks.push((await this.getFleetBotContext({ botId: bot.id, maxChars: MAX_BOT_FILE_CHARS, skipAgentsIndex: Boolean(sameWorkspace) })).context);
       } catch { /* Bot 被删等异常：该块跳过 */ }
     }
     // 旧胶囊（01-bots，D-017）与 Fleet Bot 一起注入（原 routeCommit 的第二拼贴并入这里）。
@@ -1069,13 +1298,19 @@ export class SuperagentFleetService {
       });
       const adopted = workspaces.filter((w) => w.adopted).slice(0, 12);
       const unadopted = workspaces.filter((w) => !w.adopted).slice(0, 8);
+      const formatWorkspaceRoute = (w) => {
+        const profile = typeof w.routingProfile === 'string' && w.routingProfile.trim()
+          ? `（${w.routingProfile.trim().slice(0, 60)}）`
+          : '';
+        return `${w.title || w.id}${profile}(${w.path})`;
+      };
 
       const lines = ['[Fleet 路由名录（按归属优先路由）]'];
       if (adopted.length > 0) {
-        lines.push('已接管工作区：' + adopted.map((w) => `${w.title || w.id}(${w.path})`).join('；'));
+        lines.push('已接管工作区：' + adopted.map(formatWorkspaceRoute).join('；'));
       }
       if (unadopted.length > 0) {
-        lines.push('未接管工作区：' + unadopted.map((w) => `${w.title || w.id}(${w.path})`).join('；'));
+        lines.push('未接管工作区：' + unadopted.map(formatWorkspaceRoute).join('；'));
       }
       if (experts.length > 0) {
         const expItems = [];
