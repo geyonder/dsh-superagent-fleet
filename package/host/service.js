@@ -74,6 +74,117 @@ function detectPureNavigationIntent(text, matchedNames) {
   return rest.length === 0;
 }
 
+function baseNameOfPath(p) {
+  return String(p ?? '').replace(/[/\\]+$/, '').split(/[/\\]/).pop() || '';
+}
+
+/**
+ * Pure deterministic smart-routing engine shared by backend launchSession() and frontend live preview.
+ */
+export function resolveSmartRoute({ text, workspaces = [], nowDigestsById = null, forceSelect = false } = {}) {
+  const cleanText = String(text ?? '').trim();
+  if (!cleanText) {
+    return { kind: 'sandbox', isPureNav: true, matchReason: 'sandbox' };
+  }
+  const normInput = normSlug(cleanText);
+  const directHits = workspaces.filter((w) => {
+    const nt = normSlug(w.title);
+    const nb = normSlug(baseNameOfPath(w.path));
+    return (nt.length >= 2 && normInput.includes(nt)) || (nb.length >= 2 && normInput.includes(nb));
+  });
+  if (directHits.length === 1) {
+    const hit = directHits[0];
+    return {
+      kind: 'workspace',
+      workspace: hit,
+      isPureNav: detectPureNavigationIntent(cleanText, [hit.title, baseNameOfPath(hit.path)]),
+      matchReason: 'name',
+    };
+  }
+  if (directHits.length > 1 && !forceSelect) {
+    return {
+      kind: 'candidates',
+      candidates: [
+        ...directHits.slice(0, 4).map((w) => ({
+          workspaceId: w.id,
+          workspaceName: w.title || baseNameOfPath(w.path),
+          routingProfile: w.routingProfile ?? '',
+          isSandbox: false,
+        })),
+        {
+          workspaceId: 'sandbox',
+          workspaceName: '临时沙箱 (fleet-sandbox)',
+          routingProfile: '无特定项目归属的临时对话与脚本',
+          isSandbox: true,
+        },
+      ],
+    };
+  }
+  if (directHits.length > 1 && forceSelect) {
+    const hit = directHits[0];
+    return {
+      kind: 'workspace',
+      workspace: hit,
+      isPureNav: detectPureNavigationIntent(cleanText, [hit.title, baseNameOfPath(hit.path)]),
+      matchReason: 'name',
+    };
+  }
+
+  const scored = [];
+  const inputWords = cleanText.toLowerCase().split(/[\s,，。；;、/]+/).filter((x) => x.length >= 2);
+  for (const w of workspaces) {
+    const digest = w.nowDigest ?? (nowDigestsById instanceof Map ? nowDigestsById.get(w.id) : nowDigestsById?.[w.id]) ?? null;
+    const corpus = [
+      w.title ?? '',
+      baseNameOfPath(w.path),
+      w.routingProfile ?? '',
+      ...(digest?.summaryItems ?? []),
+      ...(digest?.todoItems ?? []),
+    ].join(' ').toLowerCase();
+    if (!corpus.trim()) continue;
+    let score = 0;
+    const nt = normSlug(w.title);
+    for (const word of inputWords) {
+      const nw = normSlug(word);
+      if (nw.length >= 4 && nt.includes(nw)) score += 3;
+      if (corpus.includes(word)) score += 1.5;
+    }
+    const sim = memorySimilarity(cleanText, `${w.title ?? ''} ${w.routingProfile ?? ''}`);
+    if (sim >= 0.15) score += sim * 5;
+    if (score >= 1.5) scored.push({ ws: w, score });
+  }
+  scored.sort((a, b) => b.score - a.score);
+  if (scored.length === 1 || (scored.length >= 2 && scored[0].score >= scored[1].score * 1.6)) {
+    const hit = scored[0].ws;
+    return {
+      kind: 'workspace',
+      workspace: hit,
+      isPureNav: false,
+      matchReason: 'profile',
+    };
+  }
+  if (scored.length >= 2 && !forceSelect) {
+    return {
+      kind: 'candidates',
+      candidates: [
+        ...scored.slice(0, 3).map(({ ws: w }) => ({
+          workspaceId: w.id,
+          workspaceName: w.title || baseNameOfPath(w.path),
+          routingProfile: w.routingProfile ?? '',
+          isSandbox: false,
+        })),
+        {
+          workspaceId: 'sandbox',
+          workspaceName: '临时沙箱 (fleet-sandbox)',
+          routingProfile: '无特定项目归属的临时对话与脚本',
+          isSandbox: true,
+        },
+      ],
+    };
+  }
+  return { kind: 'sandbox', isPureNav: false, matchReason: 'sandbox' };
+}
+
 function extractAssistantText(data) {
   const content = data?.message?.content;
   if (!Array.isArray(content)) return null;
@@ -713,10 +824,12 @@ export class SuperagentFleetService {
     // 2. 目标工作区解析
     let target = null;
     let isPureNav = false;
+    let matchReason = 'explicit';
 
     if (useSandbox === true || workspaceId === 'sandbox') {
       target = await this.#ensureSandboxWorkspace(settings);
       isPureNav = cleanText.length === 0;
+      matchReason = 'sandbox';
     } else if (typeof workspaceId === 'string' && workspaceId.trim()) {
       const q = workspaceId.trim();
       const qNorm = normSlug(q);
@@ -728,96 +841,40 @@ export class SuperagentFleetService {
       }
       target = { id: hit.id, path: hit.path, title: hit.title || path.basename(hit.path), isSandbox: false };
       isPureNav = cleanText.length === 0 || detectPureNavigationIntent(cleanText, [hit.title, path.basename(hit.path)]);
+      matchReason = 'explicit';
     } else if (!cleanText) {
       target = await this.#ensureSandboxWorkspace(settings);
       isPureNav = true;
+      matchReason = 'sandbox';
     } else {
-      // 第一级：工作区名称/目录名归一化直配
-      const normInput = normSlug(cleanText);
-      const directHits = userWorkspaces.filter((w) => {
-        const nt = normSlug(w.title);
-        const nb = normSlug(path.basename(w.path));
-        return (nt.length >= 2 && normInput.includes(nt)) || (nb.length >= 2 && normInput.includes(nb));
+      const nowDigestsById = new Map();
+      await Promise.all(userWorkspaces.map(async (w) => {
+        const digest = await readWorkspaceNowDigest(w.path).catch(() => null);
+        if (digest) nowDigestsById.set(w.id, digest);
+      }));
+      const routed = resolveSmartRoute({
+        text: cleanText,
+        workspaces: userWorkspaces,
+        nowDigestsById,
+        forceSelect,
       });
-      if (directHits.length === 1) {
-        const hit = directHits[0];
-        target = { id: hit.id, path: hit.path, title: hit.title || path.basename(hit.path), isSandbox: false };
-        isPureNav = detectPureNavigationIntent(cleanText, [hit.title, path.basename(hit.path)]);
-      } else if (directHits.length > 1 && !forceSelect) {
+      if (routed.kind === 'candidates') {
         return {
           ok: true,
           mode: 'candidates',
           cleanText,
-          candidates: [
-            ...directHits.slice(0, 4).map((w) => ({
-              workspaceId: w.id,
-              workspaceName: w.title || path.basename(w.path),
-              routingProfile: w.routingProfile ?? '',
-              isSandbox: false,
-            })),
-            {
-              workspaceId: 'sandbox',
-              workspaceName: '临时沙箱 (fleet-sandbox)',
-              routingProfile: '无特定项目归属的临时对话与脚本',
-              isSandbox: true,
-            },
-          ],
+          candidates: routed.candidates,
         };
-      } else if (directHits.length > 1 && forceSelect) {
-        const hit = directHits[0];
+      }
+      if (routed.kind === 'workspace') {
+        const hit = routed.workspace;
         target = { id: hit.id, path: hit.path, title: hit.title || path.basename(hit.path), isSandbox: false };
+        isPureNav = routed.isPureNav;
+        matchReason = routed.matchReason;
       } else {
-        // 第二级：路由名片 + .memory/NOW.md 摘要关键词匹配；无归属一律进沙箱
-        const scored = [];
-        const inputWords = cleanText.toLowerCase().split(/[\s,，。；;、/]+/).filter((x) => x.length >= 2);
-        for (const w of userWorkspaces) {
-          const digest = await readWorkspaceNowDigest(w.path).catch(() => null);
-          const corpus = [
-            w.title ?? '',
-            path.basename(w.path),
-            w.routingProfile ?? '',
-            ...(digest?.summaryItems ?? []),
-            ...(digest?.todoItems ?? []),
-          ].join(' ').toLowerCase();
-          if (!corpus.trim()) continue;
-          let score = 0;
-          const nt = normSlug(w.title);
-          for (const word of inputWords) {
-            const nw = normSlug(word);
-            if (nw.length >= 4 && nt.includes(nw)) score += 3;
-            if (corpus.includes(word)) score += 1.5;
-          }
-          const sim = memorySimilarity(cleanText, `${w.title ?? ''} ${w.routingProfile ?? ''}`);
-          if (sim >= 0.15) score += sim * 5;
-          if (score >= 1.5) scored.push({ ws: w, score });
-        }
-        scored.sort((a, b) => b.score - a.score);
-        if (scored.length === 1 || (scored.length >= 2 && scored[0].score >= scored[1].score * 1.6)) {
-          const hit = scored[0].ws;
-          target = { id: hit.id, path: hit.path, title: hit.title || path.basename(hit.path), isSandbox: false };
-        } else if (scored.length >= 2 && !forceSelect) {
-          return {
-            ok: true,
-            mode: 'candidates',
-            cleanText,
-            candidates: [
-              ...scored.slice(0, 3).map(({ ws: w }) => ({
-                workspaceId: w.id,
-                workspaceName: w.title || path.basename(w.path),
-                routingProfile: w.routingProfile ?? '',
-                isSandbox: false,
-              })),
-              {
-                workspaceId: 'sandbox',
-                workspaceName: '临时沙箱 (fleet-sandbox)',
-                routingProfile: '无特定项目归属的临时对话与脚本',
-                isSandbox: true,
-              },
-            ],
-          };
-        } else {
-          target = await this.#ensureSandboxWorkspace(settings);
-        }
+        target = await this.#ensureSandboxWorkspace(settings);
+        isPureNav = routed.isPureNav;
+        matchReason = routed.matchReason;
       }
     }
 
@@ -830,6 +887,7 @@ export class SuperagentFleetService {
         workspaceId: target.id,
         workspaceName: target.title,
         isSandbox: Boolean(target.isSandbox),
+        matchReason,
         draftPrompt,
         at: this.now().toISOString(),
       };
@@ -864,6 +922,7 @@ export class SuperagentFleetService {
       workspaceName: target.title,
       title: sessionTitle,
       isSandbox: Boolean(target.isSandbox),
+      matchReason,
       at: this.now().toISOString(),
     };
     if (typeof originSessionId === 'string' && originSessionId) {

@@ -332,3 +332,46 @@ test('panelHome 全景提取 .memory/NOW.md 与 0-Token 行动建议 + advisor �
   assert.equal(chatCreated.created, true);
   assert.equal(sessions.store.get(chatCreated.sessionId).cwd, researchProj.path);
 });
+
+test('panelHome 返回已完成会话与沙箱会话且 launchSession 附带 matchReason', async (t) => {
+  const { service, sessions, wsDsh } = await setupEnv(t);
+
+  // launchSession 返回精确的 matchReason
+  const rName = await service.launchSession({ text: '去 dsh 修一下样式' });
+  assert.equal(rName.matchReason, 'name');
+  const rProfile = await service.launchSession({ text: '推进 arXiv API 重试退避' });
+  assert.equal(rProfile.matchReason, 'profile');
+  const rSandbox = await service.launchSession({ text: '帮我查一个无关的临时日期' });
+  assert.equal(rSandbox.isSandbox, true);
+  assert.equal(rSandbox.matchReason, 'sandbox');
+
+  // 将上面跑起来的两个会话标记为已跑完（idle）并带出一条回复摘要
+  for (const sid of [rName.sessionId, rProfile.sessionId, rSandbox.sessionId]) {
+    const s = sessions.store.get(sid);
+    s.running = false;
+    s.events.push({
+      event: {
+        seq: s.events.length + 1,
+        type: 'assistant/message',
+        data: { message: { content: [{ type: 'text', text: `已完成处理 ${sid}` }] } },
+      },
+    });
+  }
+
+  // 再造 1 个仍在运行的老会话，验证 running 优先级不被新 idle 挤掉
+  const oldRun = await sessions.create({ cwd: wsDsh, workspaceId: 'ws-dsh' });
+  const oldEntry = sessions.store.get(oldRun.sessionId);
+  oldEntry.blank = false;
+  oldEntry.running = true;
+  oldEntry.updatedAt = 1000;
+
+  const home = await service.panelHome();
+  assert.equal(home.activeSessions[0].sessionId, oldRun.sessionId);
+  assert.equal(home.activeSessions[0].running, true);
+  const completedIds = home.activeSessions.filter((s) => !s.running && !s.waitingUser).map((s) => s.sessionId);
+  assert.ok(completedIds.includes(rName.sessionId), '应保留已完成项目会话');
+  assert.ok(completedIds.includes(rSandbox.sessionId), '应保留已完成沙箱会话');
+  const sandboxRow = home.activeSessions.find((s) => s.sessionId === rSandbox.sessionId);
+  assert.equal(sandboxRow.isSandbox, true);
+  assert.match(sandboxRow.lastSummary, /已完成处理/);
+});

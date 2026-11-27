@@ -132,7 +132,14 @@ export async function panelHome(svc) {
       }
     }
 
-    const topSessions = candidates.slice(0, 12);
+    const topSessions = candidates
+      .slice()
+      .sort((a, b) => {
+        const rDiff = (b.running === true ? 1 : 0) - (a.running === true ? 1 : 0);
+        if (rDiff !== 0) return rDiff;
+        return Number(b.updatedAt ?? 0) - Number(a.updatedAt ?? 0);
+      })
+      .slice(0, 20);
     for (const s of topSessions) {
       const cwdCanon = typeof s.cwd === 'string' ? path.resolve(s.cwd) : null;
       const ws = sessionToWs.get(s.sessionId) ?? (cwdCanon ? pathToWs.get(cwdCanon) : null);
@@ -243,7 +250,7 @@ export async function panelHome(svc) {
         title: `${p.title} 有 ${p.pulse.dirtyCount} 个未提交改动`,
         detail: p.nowDigest?.summaryItems?.[0] || '建议检查 git status / diff 并决定是否验证提交',
         prompt: '请检查当前工作区的未提交改动（git status / git diff），汇报现状并给出收尾建议。',
-        actionLabel: '拉起检查 →',
+        actionLabel: '带草稿进入 ↗',
       });
     }
     for (const [idx, todo] of (p.nowDigest?.todoItems ?? []).slice(0, 2).entries()) {
@@ -257,7 +264,7 @@ export async function panelHome(svc) {
         title: todo,
         detail: `${p.title} · 来自 .memory/NOW.md`,
         prompt: `结合本项目 .memory/NOW.md 的上下文，我们来推进这项待办：${todo}`,
-        actionLabel: '一键拉起 →',
+        actionLabel: '带草稿进入 ↗',
       });
     }
   }
@@ -276,7 +283,7 @@ export async function panelHome(svc) {
     router,
     botCount: bots.length,
     pendingConfirmations,
-    activeSessions: activeSessions.map(({ updatedAtMs: _ignore, ...rest }) => rest),
+    activeSessions: activeSessions.slice(0, 12).map(({ updatedAtMs: _ignore, ...rest }) => rest),
     projects,
     suggestions: suggestions.slice(0, 12),
     advisor,
@@ -343,8 +350,8 @@ export async function generateSmartBriefing(svc, { timeoutMs = 20000 } = {}) {
     `- ${s.workspaceName}（${s.runtime}）：${s.pendingQuestion || s.lastSummary || s.title}`);
 
   const rawInput = [
-    '你是用户的个人多项目参谋（Chief of Staff）。请根据下面脱敏后的项目记忆与会话动态，输出严格 JSON：',
-    '{"headline":"一句话全局判断(<=50字)","items":[{"priority":"high|medium|normal","workspaceId":"项目id","title":"建议标题(<=30字)","reason":"依据(<=60字)","prompt":"点击一键拉起时发给目标工作区的开场指令"}]}',
+    '你是用户的个人多项目参谋（Chief of Staff）。请从全局跨项目视角梳理优先级、瓶颈与联动建议，避免逐条复读单项目待办，输出严格 JSON：',
+    '{"headline":"一句话全局判断(<=50字)","items":[{"priority":"high|medium|normal","workspaceId":"项目id","title":"建议标题(<=30字)","reason":"跨项目依据(<=60字)","prompt":"点击后预填进目标工作区输入框的建议草稿"}]}',
     '最多输出 4 条按优先级排列的建议，只输出 JSON，不要多余解释。',
     '',
     '## 已接管项目（.memory/NOW.md 与脉搏）',

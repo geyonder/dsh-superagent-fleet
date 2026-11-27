@@ -37,6 +37,8 @@ test('client.js：插槽注册、API 基路径与安全约束', async () => {
   assert.match(client, /inject: \['slots', 'locale', 'layout', 'uiWorkspace', 'inputTriggers'\]/);
   assert.match(client, /ctx\.slots\.inject\('sidebar\.panellist'/);
   assert.match(client, /ctx\.slots\.inject\('main'/);
+  assert.match(client, /ctx\.slots\.inject\('conversation\.session\.header\.utilities'/);
+  assert.match(client, /ctx\.slots\.inject\('conversation\.hero\.options'/);
   assert.match(client, /ctx\.slots\.inject\('conversation\.input\.dock'/);
   assert.match(client, /key: PANEL_ID/);
   assert.match(client, /api\/superagent-fleet\//);
@@ -81,24 +83,91 @@ test('client.js：插槽注册、API 基路径与安全约束', async () => {
   for (const match of client.matchAll(/--dsw-[a-z0-9-]+/g)) {
     assert.ok(allowed.has(match[0]), `unverified theme token: ${match[0]}`);
   }
-  // 关键交互位存在（v0.3.0：唯一发射台、智能建议、项目记忆全景、拇指胶囊横跳）。
+  // 关键交互位存在（v0.3.1：实时路由预览、近期已完成含沙箱、全景待办带草稿、会话顶栏、落地条）。
   for (const testid of ['fleet-panel', 'fleet-refresh', 'fleet-onboard-init',
     'fleet-tab-home', 'fleet-open-workspaces', 'fleet-open-bots', 'fleet-open-settings',
     'fleet-omni-launcher', 'fleet-launcher-input', 'fleet-launcher-submit', 'fleet-launcher-draft',
-    'fleet-live-sessions', 'fleet-advisor', 'fleet-advisor-btn',
-    'fleet-panorama', 'fleet-pulse-refresh', 'fleet-setting-default-home',
+    'fleet-route-preview', 'fleet-live-sessions', 'fleet-recent-sessions',
+    'fleet-advisor', 'fleet-advisor-btn', 'fleet-panorama', 'fleet-panorama-todo',
+    'fleet-pulse-refresh', 'fleet-setting-default-home',
     'fleet-ws-search', 'fleet-ws-select-all', 'fleet-ws-batch-adopt', 'fleet-ws-open-chat',
     'fleet-ws-init-memory', 'fleet-memory-init-modal', 'fleet-memory-init-confirm', 'fleet-memory-init-cancel',
     'fleet-bot-profile-refresh-', 'fleet-bot-create-open',
-    'fleet-waiting-dock', 'fleet-dock-home', 'fleet-dock-jump-']) {
+    'fleet-session-header', 'fleet-header-workspace', 'fleet-header-home',
+    'fleet-route-landing-banner', 'fleet-waiting-dock', 'fleet-dock-jump-']) {
     assert.ok(client.includes(`'${testid}'`) || client.includes(`"${testid}"`) || client.includes(`\`${testid}`) || client.includes(testid), `missing data-testid ${testid}`);
   }
+  // v0.3.1 不变量：全景待办、未提交改动与 AI 梳理建议只带草稿进输入框，绝不自动 api('launch')
+  const panoStart = client.indexOf('function ProjectsPanoramaSection');
+  const panoEnd = client.indexOf('function FleetPanel');
+  assert.ok(panoStart > 0 && panoEnd > panoStart);
+  const panoSrc = client.slice(panoStart, panoEnd);
+  assert.doesNotMatch(panoSrc, /api\(['"]launch['"]/);
+  assert.match(panoSrc, /navigateToWorkspaceBlank/);
   // v0.3.0 清理：旧任务台/handoff/DispatchDialog/legacy console 已全部移除。
-  assert.doesNotMatch(client, /function InboxCard|function CreateCard|function DispatchDialog|function TaskCard/);
+  assert.doesNotMatch(client, /function InboxCard|function CreateCard|function DispatchDialog|function TaskCard|function AdvisorSection|function FleetQuickSwitcherDock/);
   assert.doesNotMatch(client, /fleet-migrate|fleet-legacy-console|fleet-setting-sync-shared|fleet-plan-save|fleet-auto-handoff/);
   // v0.3.0 新特性断言
   assert.match(client, /defaultHomeScreen/);
   assert.match(client, /jump-poll/);
+});
+
+test('client.js previewSmartRoute 与后端 resolveSmartRoute 判定完全一致', async () => {
+  const vm = await import('node:vm');
+  const { resolveSmartRoute } = await import('../../host/service.js');
+  const src = await read('package/client.js');
+  const start = src.indexOf('function normSlugClient');
+  const end = src.indexOf('    function Chip(');
+  assert.ok(start > 0 && end > start);
+  const fn = vm.runInNewContext(`${src.slice(start, end)}\npreviewSmartRoute;`, {}, { timeout: 2000 });
+
+  const projects = [
+    {
+      id: 'ws-research',
+      title: 'my-deep-research',
+      path: '/tmp/my-deep-research',
+      routingProfile: '学术论文追踪与每日播客生成工作台',
+      nowDigest: { summaryItems: ['RSS 解析去重'], todoItems: ['补齐 arXiv API 重试退避'] },
+    },
+    {
+      id: 'ws-dsh',
+      title: 'dsh',
+      path: '/tmp/dsh',
+      routingProfile: 'DeepSeek Harness 插件宿主与客户端',
+      nowDigest: { summaryItems: ['面板插槽适配'], todoItems: [] },
+    },
+  ];
+
+  const cases = [
+    '我想去 dsh 改一下',
+    '去 my deepresearch 讨论记忆架构',
+    '帮我推进 arXiv API 重试退避',
+    '帮我查一下明年端午节是星期几',
+  ];
+  for (const text of cases) {
+    const clientRes = fn(text, projects);
+    const hostRes = resolveSmartRoute({ text, workspaces: projects });
+    assert.equal(clientRes.kind, hostRes.kind, `kind mismatch for: ${text}`);
+    assert.equal(Boolean(clientRes.isPureNav), Boolean(hostRes.isPureNav), `isPureNav mismatch for: ${text}`);
+    if (hostRes.kind === 'workspace') {
+      assert.equal(clientRes.workspace.id, hostRes.workspace.id, `workspace mismatch for: ${text}`);
+      assert.equal(clientRes.matchReason, hostRes.matchReason, `matchReason mismatch for: ${text}`);
+    }
+  }
+
+  // 歧义候选校验
+  const ambigProjects = [
+    ...projects,
+    { id: 'ws-research-v2', title: 'my-deep-research-v2', path: '/tmp/my-deep-research-v2', routingProfile: '', nowDigest: null },
+  ];
+  const ambigClient = fn('打开 research 看一下', ambigProjects);
+  const ambigHost = resolveSmartRoute({ text: '打开 research 看一下', workspaces: ambigProjects });
+  assert.equal(ambigClient.kind, 'candidates');
+  assert.equal(ambigHost.kind, 'candidates');
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(ambigClient.candidates.map((c) => c.workspaceId))),
+    ambigHost.candidates.map((c) => c.workspaceId),
+  );
 });
 
 test('client.js 工厂可执行：返回 inject/apply，词典键与 JSON 一致', async () => {

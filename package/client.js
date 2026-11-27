@@ -9,7 +9,6 @@ window.__ModuleLoader__.load({
     const h = React.createElement;
     const PANEL_ID = 'superagent-fleet';
     const API_BASE = 'api/superagent-fleet/';
-    const RECENT_STORAGE_KEY = 'fleet.recentSessions.v1';
 
     // ---- 已核验的 DSH 主题 Token（light / dark 自动自适应）----
     const T = {
@@ -471,95 +470,376 @@ window.__ModuleLoader__.load({
         padding: 16px; border-radius: 12px; border: 1px dashed ${T.border2};
         text-align: center; color: ${T.label3}; font-size: 13px;
       }
-      .fleet-dock-strip {
+      .fleet-route-preview {
+        margin-top: 8px;
+        padding: 7px 10px;
+        border-radius: 8px;
+        background: ${T.bgBase};
+        border: 1px solid ${T.border1};
         display: flex;
         align-items: center;
-        gap: 6px;
-        overflow-x: auto;
-        scrollbar-width: none;
-        padding: 4px 2px 6px;
-        margin-bottom: 2px;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+        font-size: 12.5px;
+        color: ${T.label2};
       }
-      .fleet-dock-strip::-webkit-scrollbar { display: none; }
-      .fleet-dock-pill {
+      .fleet-route-chip-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 2px 9px;
+        border-radius: 999px;
+        border: 1px solid ${T.border2};
+        background: ${T.bgLayer1};
+        color: ${T.label};
+        font: inherit;
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+        transition: background-color 0.14s ease, border-color 0.14s ease;
+      }
+      .fleet-route-chip-btn:hover { background: ${T.hoverBg}; border-color: ${T.borderSelected}; }
+      .fleet-chip-btn {
+        cursor: pointer;
+        font: inherit;
+        transition: border-color 0.14s ease, background-color 0.14s ease;
+      }
+      .fleet-chip-btn:hover { border-color: ${T.warn}; }
+      .fleet-todo-btn {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        width: 100%;
+        text-align: left;
+        padding: 4px 7px;
+        border-radius: 7px;
+        border: 1px solid transparent;
+        background: transparent;
+        color: ${T.warnLabel};
+        font: inherit;
+        font-size: 12px;
+        line-height: 1.45;
+        cursor: pointer;
+        transition: background-color 0.14s ease, border-color 0.14s ease;
+      }
+      .fleet-todo-btn:hover { background: ${T.warnSoft}; border-color: ${T.border2}; }
+      .fleet-todo-hint {
+        opacity: 0;
+        font-size: 11px;
+        color: ${T.label3};
+        white-space: nowrap;
+        flex-shrink: 0;
+        transition: opacity 0.14s ease;
+      }
+      .fleet-todo-btn:hover .fleet-todo-hint,
+      .fleet-todo-btn:focus-visible .fleet-todo-hint { opacity: 1; }
+      .fleet-header-utils {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+      }
+      .fleet-header-ws-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        max-width: 180px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        padding: 2px 8px;
+        border-radius: 999px;
+        border: 1px solid ${T.border1};
+        background: ${T.bgPlatform};
+        color: ${T.label2};
+        font-size: 11.5px;
+        font-weight: 500;
+        line-height: 18px;
+      }
+      .fleet-header-ws-sandbox {
+        border-color: ${T.warn};
+        background: ${T.warnSoft};
+        color: ${T.warnLabel};
+      }
+      .fleet-header-home-btn {
         display: inline-flex;
         align-items: center;
         gap: 5px;
-        min-height: 28px;
-        padding: 3px 10px;
-        border-radius: 999px;
+        height: 24px;
+        padding: 0 8px;
+        border-radius: 7px;
         border: 1px solid ${T.border2};
-        background: ${T.cardFill};
+        background: ${T.btnElevated};
         color: ${T.label};
         font: inherit;
         font-size: 12px;
         font-weight: 500;
         cursor: pointer;
         white-space: nowrap;
-        flex-shrink: 0;
         transition: background-color 0.14s ease, border-color 0.14s ease;
       }
-      .fleet-dock-pill:hover { background: ${T.cardHover}; border-color: ${T.border3}; }
-      .fleet-dock-pill-home { background: ${T.bgPlatform}; font-weight: 600; }
-      .fleet-dock-pill-warn { border-color: ${T.warn}; background: ${T.warnSoft}; color: ${T.warnLabel}; }
-      .fleet-dock-pill-done { border-color: ${T.success}; background: ${T.successSoft}; color: ${T.success}; }
-      .fleet-dock-pill-run { border-color: ${T.brand}; background: ${T.brandSoft}; color: ${T.brand}; }
-      .fleet-dock-close {
-        margin-left: 2px;
-        opacity: 0.55;
-        font-size: 11px;
+      .fleet-header-home-btn:hover { background: ${T.hoverBg}; border-color: ${T.border3}; }
+      .fleet-header-attn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 16px;
+        height: 16px;
+        padding: 0 4px;
+        border-radius: 999px;
+        background: ${T.warn};
+        color: ${T.labelPrimaryFg};
+        font-size: 10.5px;
+        font-weight: 600;
         line-height: 1;
-        padding: 0 2px;
       }
-      .fleet-dock-close:hover { opacity: 1; }
+      .fleet-landing-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+        padding: 6px 10px;
+        margin-bottom: 4px;
+        border-radius: 9px;
+        border: 1px solid ${T.border2};
+        border-left: 3px solid ${T.brand};
+        background: ${T.bgPlatform};
+        font-size: 12.5px;
+        color: ${T.label};
+      }
+      .fleet-landing-banner-sandbox { border-left-color: ${T.warn}; }
     `;
 
-    // ---- 近期热会话存储（供拇指快捷胶囊横跳）----
-    const memoryRecentList = [];
-    const recentListeners = new Set();
+    // ---- 工作区元数据缓存 & 最近智能路由落点（供会话顶栏与 6 秒落地条使用）----
     let bootHomeApplied = false;
+    const workspaceMetaCache = new Map();
+    const metaListeners = new Set();
+    let metaFetchedAt = 0;
+    let metaInFlight = null;
 
-    function readRecentSessions() {
-      try {
-        if (typeof localStorage !== 'undefined') {
-          const raw = localStorage.getItem(RECENT_STORAGE_KEY);
-          if (raw) {
-            const parsed = JSON.parse(raw);
-            if (Array.isArray(parsed)) return parsed.filter((x) => x && typeof x.sessionId === 'string');
-          }
-        }
-      } catch { /* 忽略 localStorage 不可用 */ }
-      return memoryRecentList.slice();
-    }
-
-    function writeRecentSessions(list) {
-      const trimmed = list.slice(0, 6);
-      memoryRecentList.splice(0, memoryRecentList.length, ...trimmed);
-      try {
-        if (typeof localStorage !== 'undefined') {
-          localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(trimmed));
-        }
-      } catch { /* ignore */ }
-      for (const fn of recentListeners) {
+    function notifyMetaListeners() {
+      for (const fn of metaListeners) {
         try { fn(); } catch { /* ignore */ }
       }
     }
 
-    function recordRecentSession({ sessionId, workspaceId = null, workspaceName = '', title = '' }) {
-      if (!sessionId) return;
-      const cur = readRecentSessions().filter((x) => x.sessionId !== sessionId);
-      cur.unshift({
-        sessionId,
-        workspaceId,
-        workspaceName: workspaceName || '',
-        title: title || '',
-        at: Date.now(),
-      });
-      writeRecentSessions(cur);
+    function syncWorkspaceMetaCache(homeData, routerData) {
+      let changed = false;
+      const upsert = (rawPath, meta) => {
+        const key = normalizePath(rawPath);
+        if (!key) return;
+        const prev = workspaceMetaCache.get(key);
+        if (!prev || prev.id !== meta.id || prev.title !== meta.title || prev.isSandbox !== meta.isSandbox || prev.isMain !== meta.isMain) {
+          workspaceMetaCache.set(key, meta);
+          changed = true;
+        }
+      };
+      const ctrl = homeData?.controlRoot || routerData?.controlRoot;
+      if (ctrl) {
+        upsert(ctrl, { id: routerData?.workspaceId ?? homeData?.router?.workspaceId ?? null, title: 'superagent-fleet', isSandbox: false, isMain: true });
+      }
+      if (homeData?.sandboxWorkspacePath) {
+        upsert(homeData.sandboxWorkspacePath, { id: 'sandbox', title: 'fleet-sandbox', isSandbox: true, isMain: false });
+      }
+      for (const p of homeData?.projects ?? []) {
+        if (p?.path) upsert(p.path, { id: p.id, title: p.title || baseNameOfPathClient(p.path), isSandbox: false, isMain: false });
+      }
+      if (changed) notifyMetaListeners();
     }
 
-    function removeRecentSession(sessionId) {
-      writeRecentSessions(readRecentSessions().filter((x) => x.sessionId !== sessionId));
+    function ensureWorkspaceMetaLoaded() {
+      if (Date.now() - metaFetchedAt < 30_000 && workspaceMetaCache.size > 0) return Promise.resolve();
+      if (metaInFlight) return metaInFlight;
+      metaInFlight = Promise.all([
+        api('home').catch(() => null),
+        api('router').catch(() => null),
+      ]).then(([hData, rData]) => {
+        metaFetchedAt = Date.now();
+        syncWorkspaceMetaCache(hData, rData);
+      }).finally(() => {
+        metaInFlight = null;
+      });
+      return metaInFlight;
+    }
+
+    let lastRoutedJump = null;
+    let lastRoutedTimer = null;
+    const routedJumpListeners = new Set();
+
+    function notifyRoutedJump() {
+      for (const fn of routedJumpListeners) {
+        try { fn(); } catch { /* ignore */ }
+      }
+    }
+
+    function recordRoutedJump(jump) {
+      if (lastRoutedTimer) {
+        clearTimeout(lastRoutedTimer);
+        lastRoutedTimer = null;
+      }
+      if (!jump) {
+        lastRoutedJump = null;
+        notifyRoutedJump();
+        return;
+      }
+      lastRoutedJump = { ...jump, at: Date.now() };
+      notifyRoutedJump();
+      lastRoutedTimer = setTimeout(() => {
+        lastRoutedJump = null;
+        lastRoutedTimer = null;
+        notifyRoutedJump();
+      }, 6000);
+    }
+
+    function clearRoutedJump() {
+      recordRoutedJump(null);
+    }
+
+    // ---- 实时智能路由预览（与后端 resolveSmartRoute 1:1 对齐，0 Token 同步计算）----
+    function normSlugClient(value) {
+      return String(value ?? '').toLowerCase().replace(/[\s_-]+/g, '');
+    }
+
+    function escapeRegexClient(s) {
+      return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }
+
+    function baseNameOfPathClient(p) {
+      return String(p ?? '').replace(/[/\\]+$/, '').split(/[/\\]/).pop() || '';
+    }
+
+    function detectPureNavigationIntentClient(text, matchedNames) {
+      let rest = String(text ?? '').trim();
+      if (!rest) return true;
+      rest = rest.replace(/^(我想去|我要去|想去|先去|直接去|去|帮我打开|打开|进入|切换到|切到|切去|跳到|跳去|回到|open|go\s+to|switch\s+to)\s*/i, '').trim();
+      for (const rawName of matchedNames) {
+        if (!rawName || rawName.trim().length < 2) continue;
+        const parts = rawName.trim().split(/[\s_-]+/).filter(Boolean).map(escapeRegexClient);
+        if (parts.length > 0) {
+          const flexRe = new RegExp(parts.join('[\\s_-]*'), 'ig');
+          rest = rest.replace(flexRe, ' ');
+        }
+      }
+      rest = rest.replace(/[，,。.\s]*(改一下|修改一下|看看|看一下|聊聊|聊一聊|讨论一下|做点事|干活|处理一下|看看吧|吧|啊|呀|吗|呢|[？?！!])*$/gi, '').trim();
+      return rest.length === 0;
+    }
+
+    function normalizeForCompareClient(text) {
+      return String(text ?? '').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
+    }
+
+    function memorySimilarityClient(a, b) {
+      const x = normalizeForCompareClient(a);
+      const y = normalizeForCompareClient(b);
+      if (!x || !y) return 0;
+      if (x === y) return 1;
+      const grams = (s) => {
+        const set = new Set();
+        for (let i = 0; i < s.length - 1; i += 1) set.add(s.slice(i, i + 2));
+        return set;
+      };
+      const gx = grams(x);
+      const gy = grams(y);
+      if (gx.size === 0 || gy.size === 0) return 0;
+      let inter = 0;
+      for (const g of gx) if (gy.has(g)) inter += 1;
+      return inter / (gx.size + gy.size - inter);
+    }
+
+    function previewSmartRoute(text, projects) {
+      const cleanText = String(text ?? '').trim();
+      if (!cleanText) return { kind: 'sandbox', isPureNav: true, matchReason: 'sandbox' };
+      const workspaces = Array.isArray(projects) ? projects : [];
+      const normInput = normSlugClient(cleanText);
+      const directHits = workspaces.filter((w) => {
+        const nt = normSlugClient(w.title);
+        const nb = normSlugClient(baseNameOfPathClient(w.path));
+        return (nt.length >= 2 && normInput.includes(nt)) || (nb.length >= 2 && normInput.includes(nb));
+      });
+      if (directHits.length === 1) {
+        const hit = directHits[0];
+        return {
+          kind: 'workspace',
+          workspace: hit,
+          isPureNav: detectPureNavigationIntentClient(cleanText, [hit.title, baseNameOfPathClient(hit.path)]),
+          matchReason: 'name',
+        };
+      }
+      if (directHits.length > 1) {
+        return {
+          kind: 'candidates',
+          candidates: [
+            ...directHits.slice(0, 4).map((w) => ({
+              workspaceId: w.id,
+              workspaceName: w.title || baseNameOfPathClient(w.path),
+              routingProfile: w.routingProfile ?? '',
+              isSandbox: false,
+            })),
+            {
+              workspaceId: 'sandbox',
+              workspaceName: 'fleet-sandbox',
+              routingProfile: '',
+              isSandbox: true,
+            },
+          ],
+        };
+      }
+
+      const scored = [];
+      const inputWords = cleanText.toLowerCase().split(/[\s,，。；;、/]+/).filter((x) => x.length >= 2);
+      for (const w of workspaces) {
+        const digest = w.nowDigest ?? null;
+        const corpus = [
+          w.title ?? '',
+          baseNameOfPathClient(w.path),
+          w.routingProfile ?? '',
+          ...(digest?.summaryItems ?? []),
+          ...(digest?.todoItems ?? []),
+        ].join(' ').toLowerCase();
+        if (!corpus.trim()) continue;
+        let score = 0;
+        const nt = normSlugClient(w.title);
+        for (const word of inputWords) {
+          const nw = normSlugClient(word);
+          if (nw.length >= 4 && nt.includes(nw)) score += 3;
+          if (corpus.includes(word)) score += 1.5;
+        }
+        const sim = memorySimilarityClient(cleanText, `${w.title ?? ''} ${w.routingProfile ?? ''}`);
+        if (sim >= 0.15) score += sim * 5;
+        if (score >= 1.5) scored.push({ ws: w, score });
+      }
+      scored.sort((a, b) => b.score - a.score);
+      if (scored.length === 1 || (scored.length >= 2 && scored[0].score >= scored[1].score * 1.6)) {
+        return {
+          kind: 'workspace',
+          workspace: scored[0].ws,
+          isPureNav: false,
+          matchReason: 'profile',
+        };
+      }
+      if (scored.length >= 2) {
+        return {
+          kind: 'candidates',
+          candidates: [
+            ...scored.slice(0, 3).map(({ ws: w }) => ({
+              workspaceId: w.id,
+              workspaceName: w.title || baseNameOfPathClient(w.path),
+              routingProfile: w.routingProfile ?? '',
+              isSandbox: false,
+            })),
+            {
+              workspaceId: 'sandbox',
+              workspaceName: 'fleet-sandbox',
+              routingProfile: '',
+              isSandbox: true,
+            },
+          ],
+        };
+      }
+      return { kind: 'sandbox', isPureNav: false, matchReason: 'sandbox' };
     }
 
     // ---- HTTP JSON API & 宿主导航 ----
@@ -617,9 +897,8 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function navigateToSession(sessionId, meta = {}, showMessage = null) {
+    function navigateToSession(sessionId, _meta = {}, showMessage = null) {
       if (!sessionId) return;
-      recordRecentSession({ sessionId, ...meta });
       const ctx = hostRef.ctx;
       try {
         ctx?.layout?.selectPanel?.(null);
@@ -1895,7 +2174,7 @@ window.__ModuleLoader__.load({
       ]);
     }
 
-    // ---- 1. 顶部万向发射台（OmniLauncher）----
+    // ---- 1. 顶部万向发射台（OmniLauncher，含打字实时路由预览）----
     function OmniLauncher({ t, projects, experts, showMessage, onLaunched }) {
       const [selectedTarget, setSelectedTarget] = React.useState('smart'); // 'smart' | 'sandbox' | workspaceId
       const [expertId, setExpertId] = React.useState('');
@@ -1904,6 +2183,31 @@ window.__ModuleLoader__.load({
       const [candidates, setCandidates] = React.useState(null);
 
       const quickWorkspaces = (projects ?? []).slice(0, 10);
+      const routePreview = React.useMemo(
+        () => (selectedTarget === 'smart' ? previewSmartRoute(text, projects) : null),
+        [selectedTarget, text, projects],
+      );
+
+      const lockedWorkspace = selectedTarget !== 'smart' && selectedTarget !== 'sandbox'
+        ? (projects ?? []).find((p) => p.id === selectedTarget) ?? null
+        : null;
+
+      let submitLabel = t('launcherSubmit');
+      if (pending) {
+        submitLabel = t('launcherLaunching');
+      } else if (selectedTarget === 'sandbox') {
+        submitLabel = text.trim() ? t('launcherSubmitSandbox') : t('launcherOpenSandbox');
+      } else if (lockedWorkspace) {
+        const name = lockedWorkspace.title || baseNameOfPathClient(lockedWorkspace.path) || lockedWorkspace.id;
+        submitLabel = (text.trim() ? t('launcherSubmitTarget') : t('launcherOpenTarget')).replace('{name}', name);
+      } else if (text.trim() && routePreview) {
+        if (routePreview.kind === 'workspace') {
+          const name = routePreview.workspace.title || baseNameOfPathClient(routePreview.workspace.path);
+          submitLabel = (routePreview.isPureNav ? t('launcherOpenTarget') : t('launcherSubmitTarget')).replace('{name}', name);
+        } else if (routePreview.kind === 'sandbox') {
+          submitLabel = t('launcherSubmitSandbox');
+        }
+      }
 
       async function launch({ overrideTarget = null, draftOnly = false, forceSelect = false } = {}) {
         const target = overrideTarget ?? selectedTarget;
@@ -1933,6 +2237,16 @@ window.__ModuleLoader__.load({
           }
           setText('');
           setCandidates(null);
+          if (target === 'smart' || res?.isSandbox) {
+            recordRoutedJump({
+              sessionId: res?.sessionId ?? null,
+              workspaceId: res?.workspaceId ?? null,
+              workspaceName: res?.workspaceName ?? '',
+              isSandbox: Boolean(res?.isSandbox),
+              mode: res?.mode ?? 'session',
+              matchReason: res?.matchReason ?? (res?.isSandbox ? 'sandbox' : 'name'),
+            });
+          }
           if (res?.mode === 'blank') {
             navigateToWorkspaceBlank(res.workspaceId, res.draftPrompt ?? '', showMessage);
           } else if (res?.mode === 'session' && res.sessionId) {
@@ -1949,6 +2263,8 @@ window.__ModuleLoader__.load({
           setPending(false);
         }
       }
+
+      const showPreviewBar = text.trim().length > 0 || selectedTarget !== 'smart';
 
       return h('div', { className: 'fleet-launcher', 'data-testid': 'fleet-omni-launcher' }, [
         h('div', { key: 'hd', className: 'fleet-between', style: { marginBottom: 8 } }, [
@@ -1993,6 +2309,47 @@ window.__ModuleLoader__.load({
           },
         }),
 
+        showPreviewBar ? h('div', { key: 'preview', className: 'fleet-route-preview', 'data-testid': 'fleet-route-preview' }, (() => {
+          if (selectedTarget === 'sandbox') {
+            return [
+              h('span', { key: 'msg' }, t('routeLockedSandbox')),
+              h(Button, { key: 'rst', small: true, ghost: true, onClick: () => setSelectedTarget('smart') }, t('routeUnlockBtn')),
+            ];
+          }
+          if (lockedWorkspace) {
+            const wsName = lockedWorkspace.title || baseNameOfPathClient(lockedWorkspace.path) || lockedWorkspace.id;
+            return [
+              h('span', { key: 'msg' }, t('routeLockedWorkspace').replace('{name}', wsName)),
+              h(Button, { key: 'rst', small: true, ghost: true, onClick: () => setSelectedTarget('smart') }, t('routeUnlockBtn')),
+            ];
+          }
+          if (routePreview?.kind === 'workspace') {
+            const wsName = routePreview.workspace.title || baseNameOfPathClient(routePreview.workspace.path);
+            const msg = routePreview.isPureNav
+              ? t('routePreviewPureNav').replace('{name}', wsName)
+              : (routePreview.matchReason === 'name' ? t('routePreviewByName') : t('routePreviewByProfile')).replace('{name}', wsName);
+            return [
+              h('span', { key: 'msg' }, msg),
+              h('span', { key: 'hint', className: 'fleet-muted' }, t('routePreviewOverrideHint')),
+            ];
+          }
+          if (routePreview?.kind === 'candidates') {
+            return [
+              h('span', { key: 'lbl' }, t('routePreviewCandidates')),
+              h('div', { key: 'chips', className: 'fleet-row', style: { gap: 5 } }, routePreview.candidates.map((c) => h('button', {
+                key: c.workspaceId,
+                type: 'button',
+                className: 'fleet-route-chip-btn',
+                onClick: () => { setSelectedTarget(c.workspaceId === 'sandbox' ? 'sandbox' : c.workspaceId); setCandidates(null); },
+              }, c.isSandbox ? t('launcherSandbox') : c.workspaceName))),
+            ];
+          }
+          return [
+            h('span', { key: 'msg' }, t('routePreviewSandbox')),
+            h('span', { key: 'hint', className: 'fleet-muted' }, t('routePreviewOverrideHint')),
+          ];
+        })()) : null,
+
         h('div', { key: 'foot', className: 'fleet-between', style: { marginTop: 10 } }, [
           h('div', { key: 'left', className: 'fleet-row' }, [
             (experts ?? []).length > 0 ? h('select', {
@@ -2016,7 +2373,7 @@ window.__ModuleLoader__.load({
               key: 'go', primary: true, pending,
               testid: 'fleet-launcher-submit',
               onClick: () => launch(),
-            }, pending ? t('launcherLaunching') : t('launcherSubmit')),
+            }, submitLabel),
           ]),
         ]),
 
@@ -2034,12 +2391,20 @@ window.__ModuleLoader__.load({
       ]);
     }
 
-    // ---- 2. 实时进行中与未读会话（结合 DSH 原生 SessionStatus）----
-    function LiveFocusSection({ t, activeSessions, liveSessionsMap, liveStatusMap, showMessage }) {
-      const merged = React.useMemo(() => {
+    // ---- 2. 会话与任务动态（进行中 / 未读 / 待拍板 + 近期已完成含沙箱）----
+    function LiveFocusSection({ t, home, liveSessionsMap, liveStatusMap, showMessage }) {
+      const [showAllRecent, setShowAllRecent] = React.useState(false);
+      const activeSessions = home?.activeSessions ?? [];
+      const controlRootNorm = normalizePath(home?.controlRoot ?? '');
+      const sandboxNorm = normalizePath(home?.sandboxWorkspacePath ?? '');
+
+      const { urgent, recentDone } = React.useMemo(() => {
         const byId = new Map();
-        for (const s of activeSessions ?? []) {
-          byId.set(s.sessionId, { ...s });
+        for (const s of activeSessions) {
+          byId.set(s.sessionId, {
+            ...s,
+            updatedAtMs: s.updatedAt ? Date.parse(s.updatedAt) || 0 : 0,
+          });
         }
         if (liveStatusMap && typeof liveStatusMap.forEach === 'function') {
           liveStatusMap.forEach((st, sid) => {
@@ -2047,37 +2412,58 @@ window.__ModuleLoader__.load({
             const hostRow = byId.get(sid);
             const liveMeta = liveSessionsMap?.[sid];
             if (liveMeta?.blank) return;
-            const waitingUser = Boolean(st.pendingInteraction) || Boolean(hostRow?.waitingUser);
+            if (!hostRow && (!liveMeta || !liveMeta.cwd)) return;
+            if (liveMeta?.cwd && controlRootNorm && normalizePath(liveMeta.cwd) === controlRootNorm) return;
+            if (typeof liveMeta?.title === 'string' && liveMeta.title.startsWith('[fleet-internal]')) return;
+            const waitingUser = Boolean(st.pendingInteraction);
             const completionUnread = Boolean(st.completionUnread);
-            const running = Boolean(st.running) || Boolean(hostRow?.running);
-            if (!hostRow && !waitingUser && !completionUnread && !running) return;
+            const running = Boolean(st.running);
+            const cwdNorm = normalizePath(liveMeta?.cwd ?? hostRow?.cwd ?? '');
+            const isSandbox = hostRow?.isSandbox ?? Boolean(sandboxNorm && cwdNorm === sandboxNorm);
+            const cachedMeta = cwdNorm ? workspaceMetaCache.get(cwdNorm) : null;
+            const workspaceName = hostRow?.workspaceName
+              ?? (isSandbox ? 'fleet-sandbox' : (cachedMeta?.title || baseNameOfPathClient(liveMeta?.cwd) || 'Session'));
+            const updatedAtMs = hostRow?.updatedAtMs || Number(liveMeta?.updatedAt ?? 0);
             byId.set(sid, {
               sessionId: sid,
-              workspaceId: hostRow?.workspaceId ?? null,
-              workspaceName: hostRow?.workspaceName ?? (liveMeta?.cwd ? liveMeta.cwd.split(/[/\\]/).filter(Boolean).pop() : 'Session'),
+              workspaceId: hostRow?.workspaceId ?? cachedMeta?.id ?? null,
+              workspaceName,
+              isSandbox,
               title: hostRow?.title ?? liveMeta?.displayTitle ?? liveMeta?.title ?? sid,
               waitingUser,
               completionUnread,
               running,
-              pendingQuestion: hostRow?.pendingQuestion ?? null,
+              pendingQuestion: waitingUser ? (hostRow?.pendingQuestion ?? null) : null,
               lastSummary: hostRow?.lastSummary ?? null,
-              updatedAt: hostRow?.updatedAt ?? null,
+              updatedAt: hostRow?.updatedAt ?? (updatedAtMs ? new Date(updatedAtMs).toISOString() : null),
+              updatedAtMs,
             });
           });
         }
-        const items = [...byId.values()].filter((x) => x.waitingUser || x.completionUnread || x.running);
-        items.sort((a, b) => {
-          const rank = (x) => (x.waitingUser ? 0 : x.completionUnread ? 1 : x.running ? 2 : 3);
-          return rank(a) - rank(b);
-        });
-        return items.slice(0, 6);
-      }, [activeSessions, liveSessionsMap, liveStatusMap]);
+        const all = [...byId.values()];
+        const urg = all
+          .filter((x) => x.waitingUser || x.completionUnread || x.running)
+          .sort((a, b) => {
+            const rank = (x) => (x.waitingUser ? 0 : x.completionUnread ? 1 : 2);
+            const rDiff = rank(a) - rank(b);
+            return rDiff !== 0 ? rDiff : b.updatedAtMs - a.updatedAtMs;
+          })
+          .slice(0, 6);
+        const rec = all
+          .filter((x) => !x.waitingUser && !x.completionUnread && !x.running)
+          .sort((a, b) => b.updatedAtMs - a.updatedAtMs)
+          .slice(0, 12);
+        return { urgent: urg, recentDone: rec };
+      }, [activeSessions, liveSessionsMap, liveStatusMap, controlRootNorm, sandboxNorm]);
 
-      if (merged.length === 0) return null;
+      if (urgent.length === 0 && recentDone.length === 0) return null;
+
+      const visibleRecent = showAllRecent ? recentDone : recentDone.slice(0, 5);
+      const totalCount = urgent.length + recentDone.length;
 
       return h('div', { 'data-testid': 'fleet-live-sessions', style: { marginBottom: 14 } }, [
-        h('h2', { key: 'h', className: 'fleet-h2', style: { marginTop: 4 } }, `${t('liveSectionTitle')}（${merged.length}）`),
-        ...merged.map((s) => {
+        h('h2', { key: 'h', className: 'fleet-h2', style: { marginTop: 4 } }, `${t('liveSectionTitle')}（${totalCount}）`),
+        ...urgent.map((s) => {
           const cardCls = s.waitingUser
             ? 'fleet-card fleet-card-interactive fleet-card-warn'
             : s.completionUnread
@@ -2089,6 +2475,7 @@ window.__ModuleLoader__.load({
             : s.completionUnread
               ? t('liveUnreadBadge')
               : t('liveRunningBadge');
+          const wsLabel = s.isSandbox ? t('headerSandboxBadge') : `📁 ${s.workspaceName}`;
           return h('div', {
             key: s.sessionId,
             className: cardCls,
@@ -2098,7 +2485,7 @@ window.__ModuleLoader__.load({
             h('div', { key: 'r1', className: 'fleet-between' }, [
               h('div', { key: 'l', className: 'fleet-row', style: { minWidth: 0, flex: 1 } }, [
                 h(Chip, { key: 'b', tone: badgeTone }, badgeText),
-                h(Chip, { key: 'w' }, s.workspaceName),
+                h(Chip, { key: 'w', tone: s.isSandbox ? 'warn' : 'neutral' }, wsLabel),
                 h('strong', { key: 't', style: { fontSize: 13.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, s.title),
               ]),
               h(Button, {
@@ -2113,83 +2500,51 @@ window.__ModuleLoader__.load({
               s.pendingQuestion || s.lastSummary) : null,
           ]);
         }),
-      ]);
-    }
-
-    // ---- 3. 全局智能建议与 AI 参谋 ----
-    function AdvisorSection({ t, home, onRefreshAdvisor, advisorPending, showMessage }) {
-      const advisor = home?.advisor ?? null;
-      const items = (advisor?.items?.length > 0 ? advisor.items : home?.suggestions) ?? [];
-      const [launchingId, setLaunchingId] = React.useState(null);
-
-      async function handleAction(item, idx) {
-        const key = item.id ?? String(idx);
-        if (item.sessionId && !item.prompt) {
-          navigateToSession(item.sessionId, { workspaceId: item.workspaceId, workspaceName: item.workspaceName, title: item.title }, showMessage);
-          return;
-        }
-        if (item.workspaceId && item.prompt) {
-          setLaunchingId(key);
-          try {
-            const res = await api('launch', {
-              method: 'POST',
-              body: { workspaceId: item.workspaceId, text: item.prompt, forceSelect: true },
-            });
-            if (res?.sessionId) {
-              navigateToSession(res.sessionId, { workspaceId: res.workspaceId, workspaceName: res.workspaceName, title: res.title }, showMessage);
-            }
-          } catch (e) {
-            showMessage(`${e.code ?? 'LAUNCH_FAILED'}: ${e.message}`, 'error');
-          } finally {
-            setLaunchingId(null);
-          }
-          return;
-        }
-        if (item.workspaceId) {
-          navigateToWorkspaceBlank(item.workspaceId, '', showMessage);
-        }
-      }
-
-      return h('div', { 'data-testid': 'fleet-advisor', style: { marginBottom: 14 } }, [
-        h('div', { key: 'h', className: 'fleet-between', style: { margin: '18px 0 10px' } }, [
-          h('div', { key: 'l', className: 'fleet-row' }, [
-            h('h2', { key: 't', className: 'fleet-h2', style: { margin: 0 } }, t('advisorSectionTitle')),
-            advisor ? h(Chip, { key: 'src', tone: advisor.source === 'llm' ? 'info' : 'neutral' },
-              advisor.source === 'llm' ? t('advisorSourceLlm') : t('advisorSourceDet')) : null,
-          ]),
-          h(Button, {
-            key: 'btn', small: true, pending: advisorPending,
-            testid: 'fleet-advisor-btn', onClick: onRefreshAdvisor,
-          }, advisorPending ? t('advisorRefreshing') : t('advisorRefreshBtn')),
-        ]),
-        advisor?.headline ? h('div', { key: 'hl', className: 'fleet-banner fleet-banner-ok', style: { marginBottom: 10 } }, advisor.headline) : null,
-        items.length === 0
-          ? h('div', { key: 'empty', className: 'fleet-empty-box' }, t('advisorEmpty'))
-          : items.map((item, idx) => {
-            const key = item.id ?? `adv-${idx}`;
-            const pTone = item.priority === 'high' ? 'warn' : item.priority === 'medium' ? 'info' : 'neutral';
-            const pLabel = item.priority === 'high' ? t('advisorPriorityHigh') : item.priority === 'medium' ? t('advisorPriorityMedium') : t('advisorPriorityNormal');
-            return h('div', { key, className: 'fleet-card', style: { padding: '10px 13px' } }, [
+        recentDone.length > 0 ? h('div', { key: 'recent', 'data-testid': 'fleet-recent-sessions' }, [
+          urgent.length > 0 ? h('div', { key: 'sub', className: 'fleet-muted', style: { margin: '8px 0 6px', fontWeight: 500 } }, t('liveRecentSubheading')) : null,
+          ...visibleRecent.map((s) => {
+            const wsLabel = s.isSandbox ? t('headerSandboxBadge') : `📁 ${s.workspaceName}`;
+            const timeStr = formatTime(s.updatedAt, t);
+            return h('div', {
+              key: s.sessionId,
+              className: 'fleet-card fleet-card-interactive',
+              style: { padding: '9px 13px' },
+              onClick: () => navigateToSession(s.sessionId, { workspaceId: s.workspaceId, workspaceName: s.workspaceName, title: s.title }, showMessage),
+            }, [
               h('div', { key: 'r1', className: 'fleet-between' }, [
                 h('div', { key: 'l', className: 'fleet-row', style: { minWidth: 0, flex: 1 } }, [
-                  h(Chip, { key: 'p', tone: pTone }, pLabel),
-                  item.workspaceName ? h(Chip, { key: 'w' }, item.workspaceName) : null,
-                  h('strong', { key: 't', style: { fontSize: 13.5 } }, item.title),
+                  h(Chip, { key: 'b', tone: 'neutral' }, t('liveCompletedBadge')),
+                  h(Chip, { key: 'w', tone: s.isSandbox ? 'warn' : 'neutral' }, wsLabel),
+                  h('strong', { key: 't', style: { fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, s.title),
                 ]),
-                h(Button, {
-                  key: 'go', small: true, primary: item.priority === 'high', pending: launchingId === key,
-                  onClick: () => handleAction(item, idx),
-                }, item.actionLabel || t('advisorLaunchBtn')),
+                h('div', { key: 'r', className: 'fleet-row', style: { flexShrink: 0 } }, [
+                  timeStr ? h('span', { key: 'tm', className: 'fleet-muted' }, timeStr) : null,
+                  h(Button, {
+                    key: 'go', small: true, ghost: true,
+                    onClick: (e) => {
+                      e.stopPropagation();
+                      navigateToSession(s.sessionId, { workspaceId: s.workspaceId, workspaceName: s.workspaceName, title: s.title }, showMessage);
+                    },
+                  }, t('liveViewBtn')),
+                ]),
               ]),
-              (item.reason || item.detail) ? h('p', { key: 'd', className: 'fleet-sub', style: { marginTop: 4 } }, item.reason || item.detail) : null,
+              s.lastSummary ? h('p', { key: 'sum', className: 'fleet-sub', style: { marginTop: 4 } }, s.lastSummary) : null,
             ]);
           }),
+          recentDone.length > 5 ? h('div', { key: 'more', style: { display: 'flex', justifyContent: 'center', marginTop: 4 } }, [
+            h(Button, {
+              key: 'btn', small: true, ghost: true,
+              onClick: () => setShowAllRecent((v) => !v),
+            }, showAllRecent ? t('liveShowLess') : t('liveShowMore').replace('{count}', String(recentDone.length))),
+          ]) : null,
+        ]) : null,
       ]);
     }
 
-    // ---- 4. 项目记忆全貌与脉搏（ProjectsPanoramaSection）----
-    function ProjectsPanoramaSection({ t, projects, onNavigate, onPulseRefreshed, showMessage }) {
+    // ---- 3. 项目记忆全貌与脉搏（含待办/脏改动直带草稿 + 按需 ✨ AI 梳理简报）----
+    function ProjectsPanoramaSection({ t, projects, advisor, onNavigate, onPulseRefreshed, onRefreshAdvisor, advisorPending, showMessage }) {
       const [pulsePending, setPulsePending] = React.useState(false);
+      const [advisorOpen, setAdvisorOpen] = React.useState(false);
       const adopted = (projects ?? []).filter((p) => p.adopted);
 
       async function refreshPulse() {
@@ -2204,11 +2559,89 @@ window.__ModuleLoader__.load({
         }
       }
 
+      async function handleRunAdvisor() {
+        const ok = await onRefreshAdvisor?.();
+        if (ok !== false) setAdvisorOpen(true);
+      }
+
+      function handleAdvisorItem(item) {
+        if (item.sessionId && !item.prompt) {
+          navigateToSession(item.sessionId, { workspaceId: item.workspaceId, workspaceName: item.workspaceName, title: item.title }, showMessage);
+          return;
+        }
+        if (item.workspaceId) {
+          navigateToWorkspaceBlank(item.workspaceId, item.prompt ?? '', showMessage);
+        }
+      }
+
+      const advisorItems = advisor?.items ?? [];
+
       return h('div', { 'data-testid': 'fleet-panorama', style: { marginTop: 18 } }, [
         h('div', { key: 'h', className: 'fleet-between', style: { marginBottom: 10 } }, [
           h('h2', { key: 't', className: 'fleet-h2', style: { margin: 0 } }, t('panoramaSectionTitle')),
-          h(Button, { key: 'r', small: true, pending: pulsePending, onClick: refreshPulse, testid: 'fleet-pulse-refresh' }, t('pulseRefreshButton')),
+          h('div', { key: 'acts', className: 'fleet-row' }, [
+            (advisor && !advisorOpen) ? h(Button, {
+              key: 'view-adv', small: true, ghost: true,
+              onClick: () => setAdvisorOpen(true),
+            }, t('advisorViewLastBtn')) : null,
+            h(Button, {
+              key: 'adv', small: true, pending: advisorPending,
+              testid: 'fleet-advisor-btn', onClick: handleRunAdvisor,
+            }, advisorPending ? t('advisorRefreshing') : t('advisorRefreshBtn')),
+            h(Button, {
+              key: 'r', small: true, pending: pulsePending,
+              onClick: refreshPulse, testid: 'fleet-pulse-refresh',
+            }, t('pulseRefreshButton')),
+          ]),
         ]),
+
+        (advisorOpen && advisor) ? h('div', {
+          key: 'advisor-panel',
+          className: 'fleet-card fleet-card-brand',
+          'data-testid': 'fleet-advisor',
+          style: { marginBottom: 12 },
+        }, [
+          h('div', { key: 'ah', className: 'fleet-between', style: { marginBottom: 8 } }, [
+            h('div', { key: 'l', className: 'fleet-row' }, [
+              h('strong', { key: 't', style: { fontSize: 13.5 } }, t('advisorPanelTitle')),
+              h(Chip, { key: 'src', tone: advisor.source === 'llm' ? 'info' : 'neutral' },
+                advisor.source === 'llm' ? t('advisorSourceLlm') : t('advisorSourceDet')),
+            ]),
+            h(Button, { key: 'cls', small: true, ghost: true, onClick: () => setAdvisorOpen(false) }, t('advisorCollapseBtn')),
+          ]),
+          advisor.headline ? h('div', { key: 'hl', className: 'fleet-banner fleet-banner-ok', style: { marginBottom: 8 } }, advisor.headline) : null,
+          advisorItems.length === 0
+            ? h('div', { key: 'empty', className: 'fleet-muted' }, t('advisorEmpty'))
+            : advisorItems.map((item, idx) => {
+              const pTone = item.priority === 'high' ? 'warn' : item.priority === 'medium' ? 'info' : 'neutral';
+              const pLabel = item.priority === 'high' ? t('advisorPriorityHigh') : item.priority === 'medium' ? t('advisorPriorityMedium') : t('advisorPriorityNormal');
+              const btnText = (item.sessionId && !item.prompt) ? t('liveResumeBtn') : t('advisorDraftBtn');
+              return h('div', {
+                key: item.id ?? `adv-${idx}`,
+                style: {
+                  padding: '8px 10px',
+                  borderRadius: 8,
+                  border: `1px solid ${T.border1}`,
+                  background: T.bgBase,
+                  marginTop: idx > 0 ? 6 : 0,
+                },
+              }, [
+                h('div', { key: 'r1', className: 'fleet-between' }, [
+                  h('div', { key: 'l', className: 'fleet-row', style: { minWidth: 0, flex: 1 } }, [
+                    h(Chip, { key: 'p', tone: pTone }, pLabel),
+                    item.workspaceName ? h(Chip, { key: 'w' }, item.workspaceName) : null,
+                    h('strong', { key: 't', style: { fontSize: 13 } }, item.title),
+                  ]),
+                  h(Button, {
+                    key: 'go', small: true, primary: item.priority === 'high',
+                    onClick: () => handleAdvisorItem(item),
+                  }, btnText),
+                ]),
+                (item.reason || item.detail) ? h('p', { key: 'd', className: 'fleet-sub', style: { marginTop: 4 } }, item.reason || item.detail) : null,
+              ]);
+            }),
+        ]) : null,
+
         adopted.length === 0
           ? h('div', { key: 'empty', className: 'fleet-empty-box' }, [
             h('p', { key: 'p', style: { margin: '0 0 8px' } }, t('panoramaEmpty')),
@@ -2223,7 +2656,18 @@ window.__ModuleLoader__.load({
                 h('strong', { key: 'n', style: { fontSize: 14 } }, p.title),
                 h('div', { key: 'chips', className: 'fleet-row' }, [
                   p.pulse ? (dirty > 0
-                    ? h(Chip, { key: 'd', tone: 'warn', testid: `fleet-pulse-dirty-${p.id}` }, `${dirty} ${t('pulseDirty')}`)
+                    ? h('button', {
+                      key: 'd',
+                      type: 'button',
+                      className: 'fleet-chip fleet-chip-warn fleet-chip-btn',
+                      'data-testid': `fleet-pulse-dirty-${p.id}`,
+                      title: t('panoramaDirtyHint'),
+                      onClick: () => navigateToWorkspaceBlank(
+                        p.id,
+                        '请检查当前工作区的未提交改动（git status / git diff），汇报现状并给出收尾建议。',
+                        showMessage,
+                      ),
+                    }, `${dirty} ${t('pulseDirty')} ↗`)
                     : h(Chip, { key: 'c', tone: 'active', testid: `fleet-pulse-clean-${p.id}` }, t('pulseClean'))) : null,
                   p.memoryEnabled ? h(Chip, { key: 'm', tone: 'info' }, t('memEnabledCountChip').replace('{count}', String(p.memoryDocCount ?? 0))) : null,
                 ]),
@@ -2233,8 +2677,22 @@ window.__ModuleLoader__.load({
                   summaryList.slice(0, 2).map((line, i) => h('div', { key: i }, `• ${line}`)))
                 : h('div', { key: 'desc', className: 'fleet-muted' }, p.routingProfile || t('panoramaNoNow')),
               todoList.length > 0
-                ? h('div', { key: 'todos', style: { fontSize: 12, color: T.warnLabel, lineHeight: 1.45 } },
-                  todoList.slice(0, 2).map((todo, i) => h('div', { key: i }, `□ ${todo}`)))
+                ? h('div', { key: 'todos', style: { display: 'grid', gap: 2 } },
+                  todoList.slice(0, 3).map((todo, i) => h('button', {
+                    key: i,
+                    type: 'button',
+                    className: 'fleet-todo-btn',
+                    'data-testid': 'fleet-panorama-todo',
+                    title: t('panoramaDraftHint'),
+                    onClick: () => navigateToWorkspaceBlank(
+                      p.id,
+                      `结合本项目 .memory/NOW.md 的上下文，我们来推进这项待办：${todo}`,
+                      showMessage,
+                    ),
+                  }, [
+                    h('span', { key: 'txt', style: { minWidth: 0, flex: 1 } }, `□ ${todo}`),
+                    h('span', { key: 'h', className: 'fleet-todo-hint' }, t('panoramaDraftHint')),
+                  ])))
                 : null,
               h('div', { key: 'acts', className: 'fleet-row', style: { marginTop: 'auto', paddingTop: 4 } }, [
                 p.latestSessionId ? h(Button, {
@@ -2280,6 +2738,7 @@ window.__ModuleLoader__.load({
             ]);
             setHome(hData);
             setBots(Array.isArray(bData?.bots) ? bData.bots : []);
+            syncWorkspaceMetaCache(hData, hData?.router ?? null);
           }
         } catch (e) {
           setError(e);
@@ -2321,8 +2780,10 @@ window.__ModuleLoader__.load({
         try {
           await api('advisor', { method: 'POST', body: {} });
           await load();
+          return true;
         } catch (e) {
           showMessage(`${e.code ?? 'ADVISOR_FAILED'}: ${e.message}`, 'error');
+          return false;
         } finally {
           setAdvisorPending(false);
         }
@@ -2368,25 +2829,20 @@ window.__ModuleLoader__.load({
           h(LiveFocusSection, {
             key: 'live',
             t,
-            activeSessions: home?.activeSessions ?? [],
+            home,
             liveSessionsMap: liveSessionsState?.byId ?? null,
             liveStatusMap,
-            showMessage,
-          }),
-          h(AdvisorSection, {
-            key: 'advisor',
-            t,
-            home,
-            onRefreshAdvisor: refreshAdvisor,
-            advisorPending,
             showMessage,
           }),
           h(ProjectsPanoramaSection, {
             key: 'panorama',
             t,
             projects,
+            advisor: home?.advisor ?? null,
             onNavigate: setPanelView,
             onPulseRefreshed: () => load(),
+            onRefreshAdvisor: refreshAdvisor,
+            advisorPending,
             showMessage,
           }),
         ]);
@@ -2469,25 +2925,88 @@ window.__ModuleLoader__.load({
       ]);
     }
 
-    // ---- 手机小屏友好的底部拇指胶囊横跳条（conversation.input.dock）----
-    function FleetQuickSwitcherDock({ t, currentSessionId, sessionId, useSessions, useSessionStatus }) {
+    // ---- 会话顶栏工作区标识 + 一键回 Fleet 按钮（conversation.session.header.utilities / conversation.hero.options）----
+    function FleetSessionHeaderUtilities({ t, currentSessionId, sessionId, hideWorkspaceBadge = false, useSessions, useSessionStatus }) {
       const tr = typeof t === 'function' ? t : localeRef.t;
       const activeId = currentSessionId ?? sessionId ?? null;
       const liveSessionsState = typeof useSessions === 'function' ? useSessions((s) => s) : null;
       const liveStatusMap = typeof useSessionStatus === 'function' ? useSessionStatus((m) => m) : null;
-
-      const [recentTick, setRecentTick] = React.useState(0);
-      const [routerInfo, setRouterInfo] = React.useState(null);
-      const [pendingJump, setPendingJump] = React.useState(null);
+      const [, setMetaTick] = React.useState(0);
 
       React.useEffect(() => {
-        const listener = () => setRecentTick((n) => n + 1);
-        recentListeners.add(listener);
-        return () => recentListeners.delete(listener);
+        const listener = () => setMetaTick((n) => n + 1);
+        metaListeners.add(listener);
+        ensureWorkspaceMetaLoaded().catch(() => {});
+        return () => metaListeners.delete(listener);
+      }, []);
+
+      const activeMeta = activeId ? liveSessionsState?.byId?.[activeId] : null;
+      const cwdNorm = normalizePath(activeMeta?.cwd ?? '');
+      const cached = cwdNorm ? workspaceMetaCache.get(cwdNorm) : null;
+      const wsLabel = cached
+        ? (cached.isSandbox ? tr('headerSandboxLabel') : cached.isMain ? tr('headerMainLabel') : cached.title)
+        : (activeMeta?.cwd ? baseNameOfPathClient(activeMeta.cwd) : '');
+
+      const attentionCount = React.useMemo(() => {
+        if (!liveStatusMap || typeof liveStatusMap.forEach !== 'function') return 0;
+        const byId = liveSessionsState?.byId ?? {};
+        let count = 0;
+        liveStatusMap.forEach((st, sid) => {
+          if (!st || sid === activeId) return;
+          const meta = byId[sid];
+          if (meta?.blank) return;
+          const mCwd = normalizePath(meta?.cwd ?? '');
+          const mCached = mCwd ? workspaceMetaCache.get(mCwd) : null;
+          if (mCached?.isMain) return;
+          if (typeof meta?.title === 'string' && meta.title.startsWith('[fleet-internal]')) return;
+          if (st.pendingInteraction || st.completionUnread) count += 1;
+        });
+        return count;
+      }, [liveSessionsState, liveStatusMap, activeId]);
+
+      return h('div', { className: 'fleet-header-utils', 'data-testid': 'fleet-session-header' }, [
+        (!hideWorkspaceBadge && wsLabel) ? h('span', {
+          key: 'ws',
+          className: `fleet-header-ws-badge${cached?.isSandbox ? ' fleet-header-ws-sandbox' : ''}`,
+          'data-testid': 'fleet-header-workspace',
+          title: activeMeta?.cwd || wsLabel,
+        }, cached?.isSandbox ? `🧪 ${wsLabel}` : cached?.isMain ? `🏠 ${wsLabel}` : `📁 ${wsLabel}`) : null,
+        h('button', {
+          key: 'home',
+          type: 'button',
+          className: 'fleet-header-home-btn',
+          'data-testid': 'fleet-header-home',
+          title: tr('headerHomeTitle'),
+          onClick: openFleetHome,
+        }, [
+          h('span', { key: 'lbl' }, tr('dockHomeBtn')),
+          attentionCount > 0 ? h('span', { key: 'cnt', className: 'fleet-header-attn' }, String(attentionCount)) : null,
+        ]),
+      ]);
+    }
+
+    // ---- 无感跳转桥与 6 秒智能路由落地提示条（conversation.input.dock，常态返回 null）----
+    function FleetSessionBridgeDock({ t, currentSessionId, sessionId, useSessions }) {
+      const tr = typeof t === 'function' ? t : localeRef.t;
+      const activeId = currentSessionId ?? sessionId ?? null;
+      const liveSessionsState = typeof useSessions === 'function' ? useSessions((s) => s) : null;
+
+      const [routerInfo, setRouterInfo] = React.useState(null);
+      const [pendingJump, setPendingJump] = React.useState(null);
+      const [routedTick, setRoutedTick] = React.useState(0);
+
+      React.useEffect(() => {
+        const listener = () => setRoutedTick((n) => n + 1);
+        routedJumpListeners.add(listener);
+        ensureWorkspaceMetaLoaded().catch(() => {});
+        return () => routedJumpListeners.delete(listener);
       }, []);
 
       React.useEffect(() => {
-        api('router').then((r) => setRouterInfo(r ?? null)).catch(() => {});
+        api('router').then((r) => {
+          setRouterInfo(r ?? null);
+          if (r) syncWorkspaceMetaCache(null, r);
+        }).catch(() => {});
       }, []);
 
       const activeMeta = activeId ? liveSessionsState?.byId?.[activeId] : null;
@@ -2495,17 +3014,6 @@ window.__ModuleLoader__.load({
         activeId && activeMeta?.cwd && routerInfo?.controlRoot
         && normalizePath(activeMeta.cwd) === normalizePath(routerInfo.controlRoot),
       );
-
-      // 当前位于非空白普通工作区会话时，自动登记进近期热会话列表
-      React.useEffect(() => {
-        if (!activeId || !activeMeta || activeMeta.blank || isMainWorkspaceSession) return;
-        const wsName = activeMeta.cwd ? activeMeta.cwd.split(/[/\\]/).filter(Boolean).pop() : '';
-        recordRecentSession({
-          sessionId: activeId,
-          workspaceName: wsName,
-          title: activeMeta.displayTitle ?? activeMeta.title ?? '',
-        });
-      }, [activeId, activeMeta?.blank, activeMeta?.cwd, activeMeta?.title, isMainWorkspaceSession]);
 
       // 主工作区会话调用 fleet_jump 工具时，自动跳转并保留单枚兜底按钮
       React.useEffect(() => {
@@ -2518,6 +3026,14 @@ window.__ModuleLoader__.load({
             const jump = res?.jump ?? null;
             if (!disposed && jump) {
               setPendingJump(jump);
+              recordRoutedJump({
+                sessionId: jump.sessionId ?? null,
+                workspaceId: jump.workspaceId ?? null,
+                workspaceName: jump.workspaceName ?? '',
+                isSandbox: Boolean(jump.isSandbox),
+                mode: jump.mode ?? 'session',
+                matchReason: jump.matchReason ?? (jump.isSandbox ? 'sandbox' : 'name'),
+              });
               if (jump.mode === 'blank' && jump.workspaceId) {
                 navigateToWorkspaceBlank(jump.workspaceId, jump.draftPrompt ?? '');
               } else if (jump.mode === 'session' && jump.sessionId) {
@@ -2535,122 +3051,57 @@ window.__ModuleLoader__.load({
         return () => { disposed = true; clearInterval(timer); };
       }, [isMainWorkspaceSession, activeId]);
 
-      const { pills, attentionCount } = React.useMemo(() => {
-        const byId = liveSessionsState?.byId ?? {};
-        const recents = readRecentSessions();
-        const itemMap = new Map();
-        let attn = 0;
+      const activeCwdNorm = normalizePath(activeMeta?.cwd ?? '');
+      const activeWsMeta = activeCwdNorm ? workspaceMetaCache.get(activeCwdNorm) : null;
+      const showRoutedBanner = Boolean(
+        routedTick >= 0 && lastRoutedJump && activeId && (
+          (lastRoutedJump.sessionId && lastRoutedJump.sessionId === activeId)
+          || (lastRoutedJump.mode === 'blank' && (
+            (lastRoutedJump.isSandbox && activeWsMeta?.isSandbox)
+            || (lastRoutedJump.workspaceId && activeWsMeta?.id === lastRoutedJump.workspaceId)
+          ))
+        ),
+      );
 
-        const labelOf = (sid, fallback = {}) => {
-          const meta = byId[sid];
-          const ws = fallback.workspaceName || (meta?.cwd ? meta.cwd.split(/[/\\]/).filter(Boolean).pop() : '');
-          const title = fallback.title || meta?.displayTitle || meta?.title || '';
-          return { ws: ws || 'Session', title };
-        };
+      if (!showRoutedBanner && !(isMainWorkspaceSession && pendingJump)) {
+        return null;
+      }
 
-        if (liveStatusMap && typeof liveStatusMap.forEach === 'function') {
-          liveStatusMap.forEach((st, sid) => {
-            if (!st || sid === activeId) return;
-            const meta = byId[sid];
-            if (meta?.blank) return;
-            if (meta?.cwd && routerInfo?.controlRoot && normalizePath(meta.cwd) === normalizePath(routerInfo.controlRoot)) return;
-            const waiting = Boolean(st.pendingInteraction);
-            const unread = Boolean(st.completionUnread);
-            const running = Boolean(st.running);
-            if (!waiting && !unread && !running) return;
-            if (waiting || unread) attn += 1;
-            const { ws, title } = labelOf(sid);
-            itemMap.set(sid, {
-              sessionId: sid,
-              ws,
-              title,
-              state: waiting ? 'waiting' : unread ? 'unread' : 'running',
-              rank: waiting ? 0 : unread ? 1 : 2,
-              isRecent: false,
-            });
-          });
-        }
-
-        for (const r of recents) {
-          if (!r?.sessionId || r.sessionId === activeId) continue;
-          if (itemMap.has(r.sessionId)) continue;
-          const meta = byId[r.sessionId];
-          if (meta?.blank) continue;
-          const { ws, title } = labelOf(r.sessionId, r);
-          itemMap.set(r.sessionId, {
-            sessionId: r.sessionId,
-            ws,
-            title,
-            state: 'recent',
-            rank: 3,
-            isRecent: true,
-          });
-        }
-
-        const list = [...itemMap.values()].sort((a, b) => a.rank - b.rank).slice(0, 5);
-        return { pills: list, attentionCount: attn };
-      }, [liveSessionsState, liveStatusMap, activeId, routerInfo, recentTick]);
-
-      return h('div', { className: 'fleet-dock-strip', 'data-testid': 'fleet-waiting-dock' }, [
-        h('button', {
-          key: 'home',
-          type: 'button',
-          className: 'fleet-dock-pill fleet-dock-pill-home',
-          'data-testid': 'fleet-dock-home',
-          onClick: openFleetHome,
+      if (showRoutedBanner) {
+        const wsName = lastRoutedJump.isSandbox ? tr('headerSandboxLabel') : (lastRoutedJump.workspaceName || activeWsMeta?.title || 'Workspace');
+        const msg = lastRoutedJump.isSandbox
+          ? tr('landingRoutedSandbox')
+          : tr('landingRoutedWorkspace').replace('{name}', wsName);
+        return h('div', {
+          className: `fleet-landing-banner${lastRoutedJump.isSandbox ? ' fleet-landing-banner-sandbox' : ''}`,
+          'data-testid': 'fleet-route-landing-banner',
         }, [
-          h('span', { key: 'lbl' }, tr('dockHomeBtn')),
-          attentionCount > 0 ? h(Chip, { key: 'cnt', tone: 'warn' }, String(attentionCount)) : null,
-        ]),
+          h('span', { key: 'msg' }, msg),
+          h('div', { key: 'acts', className: 'fleet-row', style: { gap: 4 } }, [
+            h(Button, { key: 'home', small: true, ghost: true, onClick: () => { clearRoutedJump(); openFleetHome(); } }, tr('landingBackFleetBtn')),
+            h(Button, { key: 'cls', small: true, ghost: true, onClick: clearRoutedJump }, '✕'),
+          ]),
+        ]);
+      }
 
-        pendingJump ? h('button', {
-          key: 'jump-last',
-          type: 'button',
-          className: 'fleet-dock-pill fleet-dock-pill-run',
-          'data-testid': 'fleet-dock-jump-target',
-          onClick: () => {
-            if (pendingJump.mode === 'blank') {
-              navigateToWorkspaceBlank(pendingJump.workspaceId, pendingJump.draftPrompt ?? '');
-            } else if (pendingJump.sessionId) {
-              navigateToSession(pendingJump.sessionId, { workspaceId: pendingJump.workspaceId, workspaceName: pendingJump.workspaceName, title: pendingJump.title });
-            }
-          },
-        }, `${tr('dockJumpTargetBtn')} (${pendingJump.workspaceName})`) : null,
-
-        ...pills.map((p) => {
-          const cls = p.state === 'waiting'
-            ? 'fleet-dock-pill fleet-dock-pill-warn'
-            : p.state === 'unread'
-              ? 'fleet-dock-pill fleet-dock-pill-done'
-              : p.state === 'running'
-                ? 'fleet-dock-pill fleet-dock-pill-run'
-                : 'fleet-dock-pill';
-          const badge = p.state === 'waiting'
-            ? `🟠 ${p.ws} · ${tr('dockBadgeWaiting')}`
-            : p.state === 'unread'
-              ? `🟢 ${p.ws} · ${tr('dockBadgeUnread')}`
-              : p.state === 'running'
-                ? `🔄 ${p.ws} · ${tr('dockBadgeRunning')}`
-                : `💬 ${p.ws}${p.title ? ` · ${p.title.slice(0, 10)}` : ''}`;
-          return h('button', {
-            key: p.sessionId,
+      return h('div', { className: 'fleet-landing-banner', 'data-testid': 'fleet-waiting-dock' }, [
+        h('span', { key: 'msg' }, `${tr('dockJumpedHint')} ${pendingJump.workspaceName}`),
+        h('div', { key: 'acts', className: 'fleet-row', style: { gap: 4 } }, [
+          h('button', {
+            key: 'jump-last',
             type: 'button',
-            className: cls,
-            'data-testid': `fleet-dock-switch-${p.sessionId}`,
-            onClick: () => navigateToSession(p.sessionId, { workspaceName: p.ws, title: p.title }),
-          }, [
-            h('span', { key: 't' }, badge),
-            p.isRecent ? h('span', {
-              key: 'x',
-              title: tr('dockRemoveRecent'),
-              className: 'fleet-dock-close',
-              onClick: (e) => {
-                e.stopPropagation();
-                removeRecentSession(p.sessionId);
-              },
-            }, '×') : null,
-          ]);
-        }),
+            className: 'fleet-btn fleet-btn-sm',
+            'data-testid': 'fleet-dock-jump-target',
+            onClick: () => {
+              if (pendingJump.mode === 'blank') {
+                navigateToWorkspaceBlank(pendingJump.workspaceId, pendingJump.draftPrompt ?? '');
+              } else if (pendingJump.sessionId) {
+                navigateToSession(pendingJump.sessionId, { workspaceId: pendingJump.workspaceId, workspaceName: pendingJump.workspaceName, title: pendingJump.title });
+              }
+            },
+          }, `${tr('dockJumpTargetBtn')} (${pendingJump.workspaceName})`),
+          h(Button, { key: 'cls', small: true, ghost: true, onClick: () => setPendingJump(null) }, '✕'),
+        ]),
       ]);
     }
 
@@ -2680,22 +3131,44 @@ window.__ModuleLoader__.load({
         launcherExpertLabel: '+ @Expert',
         launcherExpertNone: 'No expert',
         launcherSubmit: 'Launch →',
+        launcherSubmitTarget: 'Send to {name} →',
+        launcherOpenTarget: 'Open {name} →',
+        launcherSubmitSandbox: 'Send to Sandbox →',
+        launcherOpenSandbox: 'Open Sandbox →',
         launcherLaunching: 'Launching…',
         launcherDraft: 'Edit in workspace ↗',
         launcherCandidatesTitle: 'Multiple workspaces match — pick where to go:',
-        liveSectionTitle: 'Active & Unread Sessions',
+        routeLockedSandbox: '🧪 Target locked: Shared Sandbox',
+        routeLockedWorkspace: '📁 Target locked: {name}',
+        routeUnlockBtn: 'Reset',
+        routePreviewPureNav: '⚡ Will open blank chat in: {name}',
+        routePreviewByName: '⚡ Will send to: {name} (matched workspace name)',
+        routePreviewByProfile: '⚡ Will send to: {name} (matched profile / NOW.md)',
+        routePreviewOverrideHint: 'Pick a pill above to override',
+        routePreviewCandidates: '⚡ Multiple matches — pick one:',
+        routePreviewSandbox: '🧪 No project matched — will send to: Shared Sandbox',
+        liveSectionTitle: 'Sessions & Activity',
         liveWaitingBadge: 'Needs you',
         liveUnreadBadge: 'Just finished',
         liveRunningBadge: 'Running',
         liveIdleBadge: 'Recent',
+        liveCompletedBadge: 'Done',
+        liveRecentSubheading: 'Recently completed',
+        liveShowMore: 'Show all ({count})',
+        liveShowLess: 'Show fewer',
         liveResumeBtn: 'Open →',
+        liveViewBtn: 'View →',
         advisorSectionTitle: 'Next-Step Suggestions',
         advisorRefreshBtn: '✨ AI Briefing',
+        advisorViewLastBtn: 'Last briefing',
+        advisorPanelTitle: '✨ AI Cross-Project Briefing',
+        advisorCollapseBtn: 'Collapse',
         advisorRefreshing: 'Analyzing…',
         advisorEmpty: 'All clear! No pending questions, uncommitted changes, or NOW.md todos.',
         advisorSourceLlm: 'AI Briefing',
         advisorSourceDet: 'Live Digest',
         advisorLaunchBtn: 'Go →',
+        advisorDraftBtn: 'Open draft ↗',
         advisorPriorityHigh: 'Urgent',
         advisorPriorityMedium: 'Check',
         advisorPriorityNormal: 'Todo',
@@ -2705,6 +3178,8 @@ window.__ModuleLoader__.load({
         panoramaNoNow: 'No .memory/NOW.md yet — ready for a fresh chat or enable memory.',
         panoramaContinueBtn: 'Resume latest',
         panoramaNewChatBtn: 'New chat →',
+        panoramaDirtyHint: 'Click to open workspace with a git check draft',
+        panoramaDraftHint: 'Open draft ↗',
         dockHomeBtn: '🏠 Fleet',
         dockBadgeWaiting: 'Needs you',
         dockBadgeUnread: 'Done',
@@ -2712,6 +3187,13 @@ window.__ModuleLoader__.load({
         dockRemoveRecent: 'Hide from quick bar',
         dockJumpedHint: 'Session ready:',
         dockJumpTargetBtn: 'Open session →',
+        headerSandboxLabel: 'Sandbox',
+        headerSandboxBadge: '🧪 Sandbox',
+        headerMainLabel: 'Fleet Home',
+        headerHomeTitle: 'Back to Fleet Launchpad',
+        landingRoutedSandbox: '🧪 No project matched — opened in Shared Sandbox',
+        landingRoutedWorkspace: '⚡ Smart-routed to workspace: {name}',
+        landingBackFleetBtn: 'Switch in Fleet',
         onboardTitle: 'Set up the Fleet home directory',
         onboardIntro: 'Confirm the Fleet control workspace path. Initialization never alters any project repository.',
         controlRoot: 'Control directory',
@@ -2834,7 +3316,7 @@ window.__ModuleLoader__.load({
         pulseActiveSessions: 'active sessions',
         pulseLastCommit: 'Last commit',
         settingDefaultHomeScreen: 'Open Fleet Launchpad on startup',
-        settingDefaultHomeScreenHint: 'Automatically show the Fleet Launchpad when opening DSH; always reachable from the sidebar or quick bar.',
+        settingDefaultHomeScreenHint: 'Automatically show the Fleet Launchpad when opening DSH; always reachable from the sidebar or session header.',
         settingSensitivePaths: 'Sensitive paths',
         settingSensitivePathsHint: 'Paths that should trigger confirmation before modification (comma or newline separated)',
         settingSaveButton: 'Save settings',
@@ -2934,22 +3416,44 @@ window.__ModuleLoader__.load({
         launcherExpertLabel: '+ @专家',
         launcherExpertNone: '不挂载专家',
         launcherSubmit: '出发 →',
+        launcherSubmitTarget: '发往 {name} →',
+        launcherOpenTarget: '打开 {name} →',
+        launcherSubmitSandbox: '发往临时沙箱 →',
+        launcherOpenSandbox: '打开临时沙箱 →',
         launcherLaunching: '正在跳转…',
         launcherDraft: '带草稿进输入框 ↗',
         launcherCandidatesTitle: '命中多个候选工作区，点选一个立即出发：',
-        liveSectionTitle: '进行中与未读动态',
+        routeLockedSandbox: '🧪 已锁定目标：临时沙箱',
+        routeLockedWorkspace: '📁 已锁定目标：{name}',
+        routeUnlockBtn: '恢复智能路由',
+        routePreviewPureNav: '⚡ 将打开空白对话：{name}',
+        routePreviewByName: '⚡ 将发往：{name}（命中项目名称）',
+        routePreviewByProfile: '⚡ 将发往：{name}（命中路由名片 / NOW.md）',
+        routePreviewOverrideHint: '点上方胶囊可改选',
+        routePreviewCandidates: '⚡ 命中多个工作区：',
+        routePreviewSandbox: '🧪 未命中具体项目，将前往：临时沙箱',
+        liveSectionTitle: '会话与任务动态',
         liveWaitingBadge: '等你拍板',
         liveUnreadBadge: '刚跑完未读',
         liveRunningBadge: '后台运行中',
         liveIdleBadge: '近期会话',
+        liveCompletedBadge: '已完成',
+        liveRecentSubheading: '近期已完成',
+        liveShowMore: '展开全部（{count}）',
+        liveShowLess: '收起',
         liveResumeBtn: '拉起 →',
+        liveViewBtn: '查看 →',
         advisorSectionTitle: '全局智能建议',
         advisorRefreshBtn: '✨ AI 梳理全貌',
+        advisorViewLastBtn: '查看上次梳理',
+        advisorPanelTitle: '✨ AI 跨项目梳理',
+        advisorCollapseBtn: '收起',
         advisorRefreshing: '梳理中…',
         advisorEmpty: '当前很清爽，暂无待确认会话、未提交改动或 NOW.md 待办事项。',
         advisorSourceLlm: 'AI 深度梳理',
         advisorSourceDet: '实时规则摘要',
         advisorLaunchBtn: '一键拉起 →',
+        advisorDraftBtn: '带草稿进入 ↗',
         advisorPriorityHigh: '优先',
         advisorPriorityMedium: '建议',
         advisorPriorityNormal: '待办',
@@ -2959,13 +3463,22 @@ window.__ModuleLoader__.load({
         panoramaNoNow: '尚未开启 .memory/NOW.md，可直接新建对话或按需开启记忆。',
         panoramaContinueBtn: '继续上次会话',
         panoramaNewChatBtn: '新开对话 →',
-        dockHomeBtn: '🏠 主台',
+        panoramaDirtyHint: '点击带检查草稿进入该工作区输入框',
+        panoramaDraftHint: '带草稿 ↗',
+        dockHomeBtn: '🏠 Fleet',
         dockBadgeWaiting: '待确认',
         dockBadgeUnread: '已完成',
         dockBadgeRunning: '运行中',
         dockRemoveRecent: '从快捷条移出',
         dockJumpedHint: '已为你打开新会话：',
         dockJumpTargetBtn: '进入目标会话 →',
+        headerSandboxLabel: '临时沙箱',
+        headerSandboxBadge: '🧪 临时沙箱',
+        headerMainLabel: 'Fleet 主工作区',
+        headerHomeTitle: '返回 Fleet 主控台',
+        landingRoutedSandbox: '🧪 未命中具体项目，已进入「临时沙箱」',
+        landingRoutedWorkspace: '⚡ 已智能路由至「{name}」',
+        landingBackFleetBtn: '回主台重选',
         onboardTitle: '初始化 Fleet 主目录',
         onboardIntro: '请确认 Fleet 主工作区路径。初始化不会修改任何业务项目目录。',
         controlRoot: '控制目录',
@@ -3088,7 +3601,7 @@ window.__ModuleLoader__.load({
         pulseActiveSessions: '活跃会话',
         pulseLastCommit: '最近提交',
         settingDefaultHomeScreen: '打开 DSH 时默认显示 Fleet 主控台',
-        settingDefaultHomeScreenHint: '启动时自动进入 Fleet 唯一主界面（可随时从左侧栏或底部快捷胶囊切换）。',
+        settingDefaultHomeScreenHint: '启动时自动进入 Fleet 唯一主界面（可随时从左侧栏或会话顶栏返回）。',
         settingSensitivePaths: '敏感路径清单',
         settingSensitivePathsHint: '涉及这些路径的敏感操作前提醒确认（逗号或换行分隔）',
         settingSaveButton: '保存设置',
@@ -3284,6 +3797,22 @@ window.__ModuleLoader__.load({
               key: PANEL_ID,
               locale: 'superagent-fleet',
             }, FleetPanel));
+          const disposeHeaderUtils = ctx.slots.inject('conversation.session.header.utilities', () =>
+            ctx.slots.register({
+              name: 'conversation.session.header.utilities',
+              id: 'fleet-session-header',
+              order: 20,
+              locale: 'superagent-fleet',
+              inject: (sessionId) => ({ currentSessionId: sessionId }),
+            }, FleetSessionHeaderUtilities));
+          const disposeHeroHome = ctx.slots.inject('conversation.hero.options', () =>
+            ctx.slots.register({
+              name: 'conversation.hero.options',
+              id: 'fleet-hero-home',
+              order: 90,
+              locale: 'superagent-fleet',
+              inject: (sessionId) => ({ currentSessionId: sessionId, hideWorkspaceBadge: true }),
+            }, FleetSessionHeaderUtilities));
           const disposeWaitingDock = ctx.slots.inject('conversation.input.dock', () =>
             ctx.slots.register({
               name: 'conversation.input.dock',
@@ -3291,7 +3820,7 @@ window.__ModuleLoader__.load({
               order: 5,
               locale: 'superagent-fleet',
               inject: (sessionId) => ({ currentSessionId: sessionId }),
-            }, FleetQuickSwitcherDock));
+            }, FleetSessionBridgeDock));
           let disposeTriggers = null;
           if (ctx.inputTriggers && typeof ctx.inputTriggers.registerSource === 'function') {
             disposeTriggers = ctx.inputTriggers.registerSource(buildBotTriggerSource());
@@ -3312,6 +3841,8 @@ window.__ModuleLoader__.load({
           }
 
           return () => {
+            disposeHeroHome();
+            disposeHeaderUtils();
             disposeWaitingDock();
             disposeMain();
             disposeSidebar();
