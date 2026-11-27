@@ -1,88 +1,30 @@
-// 面板首页聚合、待决策收件箱（A1）、主对话动态提醒（A2）与项目脉搏采集（B1）（从 service.js 拆出）。
+// 面板首页全景聚合（activeSessions + .memory/NOW.md + 0 Token 建议）、AI 智能参谋与项目脉搏采集。
 import { execFile } from 'node:child_process';
-import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, readdir, readFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 
-import { classifyTask } from './classification.js';
 import { AGENTS_DOC_VERSION } from './home.js';
 import { runPulseCollection } from './pulse.js';
-import { FleetServiceError, extractQuestionFromSessionEvents, workspaceTitleMap } from './service-shared.js';
+import {
+  atomicWriteAbs,
+  canonicalize,
+  extractQuestionFromSessionEvents,
+  FleetServiceError,
+  isBlockingPendingInput,
+  newRequestId,
+  structuredQuestionText,
+  workspaceTitleMap,
+} from './service-shared.js';
+import { readWorkspaceNowDigest } from './workspace-memory.js';
 
-function renderInboxPromptLine(counts) {
-  const parts = [];
-  if (counts.waitingAnswer > 0) parts.push(`${counts.waitingAnswer} 个待回答`);
-  if (counts.awaitingReview > 0) parts.push(`${counts.awaitingReview} 个待验收`);
-  if (counts.reminderConfirm > 0) parts.push(`${counts.reminderConfirm} 个提醒待确认`);
-  if (parts.length === 0) return '';
-  return `【Fleet】${counts.total} 件事等你：${parts.join('，')}。让我逐条处理，或问我收件箱详情。不要自行结单。`;
-}
-
-function inboxCountsOf(inbox) {
-  return {
-    total: inbox.length,
-    waitingAnswer: inbox.filter((i) => i.category === 'waiting-answer').length,
-    awaitingReview: inbox.filter((i) => i.category === 'awaiting-review').length,
-    reminderConfirm: inbox.filter((i) => i.category === 'reminder-confirm').length,
-  };
-}
-
-function buildInboxItem(entry, { category, question, focus, workspaceNames, observedAt }) {
-  const payload = entry.payload;
-  const item = {
-    taskId: entry.taskId,
-    title: payload.title,
-    category,
-    workspaceId: payload.workspaceId,
-    workspaceName: workspaceNames.get(payload.workspaceId) ?? payload.workspaceId,
-    kind: payload.kind ?? 'execute',
-    updatedAt: payload.updatedAt,
-    activeSessionId: payload.activeSessionId,
-    evidence: null,
-    observedAt,
-    text: null,
-  };
-  if (category === 'waiting-answer') {
-    item.questionRaw = question !== null;
-    item.text = question ?? '执行会话等待回答';
-    item.evidence = 'session-runtime';
-  } else if (category === 'awaiting-review') {
-    item.text = focus?.nextActionSummary ?? '执行会话已空闲，等结果回报或验收';
-    item.evidence = 'session-runtime';
-  } else if (category === 'reminder-confirm') {
-    item.scheduleState = payload.scheduleState;
-    item.scheduleId = payload.scheduleId ?? null;
-    item.text = payload.scheduleError ?? `远端定时器清理结果未确认（${payload.scheduleState}）`;
-    item.evidence = 'schedule-sync';
-    item.observedAt = payload.scheduleSyncedAt ?? payload.updatedAt ?? observedAt;
-  }
-  return item;
-}
-
-function buildInboxItems(classified, workspaceNames, observedAt) {
-  const items = [];
-  for (const { entry, focus, inboxCategory, inboxQuestion } of classified) {
-    if (!inboxCategory) continue;
-    items.push(buildInboxItem(entry, { category: inboxCategory, question: inboxQuestion, focus, workspaceNames, observedAt }));
-  }
-  const order = { 'waiting-answer': 0, 'awaiting-review': 1, 'reminder-confirm': 2 };
-  items.sort((a, b) => (order[a.category] - order[b.category])
-    || String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')));
-  return items;
-}
-
-// 补全阻塞式提问卡的真实问题文本（宿主 pendingInput 为占位标记 'question' 时从会话事件提取）。
-async function enrichWaitingInboxQuestions(svc, inbox) {
-  if (!svc.sessions || !Array.isArray(inbox) || inbox.length === 0) return;
-  for (const item of inbox) {
-    if (item.category !== 'waiting-answer' || item.questionRaw !== false || !item.activeSessionId) continue;
-    const extracted = await extractQuestionFromSessionEvents(svc.sessions, item.activeSessionId);
-    if (!extracted) continue;
-    const redacted = typeof svc.redactText === 'function' ? await svc.redactText(extracted) : extracted;
-    if (redacted) {
-      item.text = redacted;
-      item.questionRaw = true;
-    }
-  }
+function isSystemWorkspacePath(wsPath, { controlCanon, sandboxCanon, expertsBase }) {
+  if (!wsPath) return true;
+  const p = path.resolve(wsPath);
+  if (p === controlCanon) return true;
+  if (sandboxCanon && p === sandboxCanon) return true;
+  if (expertsBase && (p === expertsBase || p.startsWith(expertsBase + path.sep))) return true;
+  return false;
 }
 
 async function countPendingConfirmations(svc) {
@@ -98,231 +40,386 @@ async function countPendingConfirmations(svc) {
   return count;
 }
 
-function interactionSummaryText(inter) {
-  if (!inter) return null;
-  if (inter.kind === 'approval') {
-    return inter.reason
-      ? `【权限审批】${inter.toolName}：${inter.reason}`
-      : `【权限审批】${inter.toolName} 请求授权`;
-  }
-  const firstQ = Array.isArray(inter.questions) && inter.questions[0]?.question
-    ? inter.questions[0].question
-    : null;
-  return firstQ || '执行会话等待回答';
+function extractAssistantText(data) {
+  const content = data?.message?.content;
+  if (!Array.isArray(content)) return null;
+  const text = content
+    .filter((c) => c?.type === 'text' && typeof c.text === 'string')
+    .map((c) => c.text)
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return text || null;
 }
 
-function mergePendingInteractionsIntoInbox(svc, registry, inbox, workspaceNames, observedAt) {
-  const live = typeof svc.listPendingInteractions === 'function' ? svc.listPendingInteractions() : [];
-  if (live.length === 0) return { inbox, pendingInteractions: [] };
-  const byTask = new Map();
-  for (const inter of live) {
-    if (inter?.taskId && !byTask.has(inter.taskId)) byTask.set(inter.taskId, inter);
-  }
-  const seen = new Set();
-  for (const item of inbox) {
-    const inter = byTask.get(item.taskId);
-    if (!inter) continue;
-    seen.add(item.taskId);
-    item.category = 'waiting-answer';
-    item.interaction = inter;
-    item.originSessionId = inter.originSessionId ?? item.originSessionId ?? null;
-    item.text = interactionSummaryText(inter) ?? item.text;
-    item.questionRaw = true;
-    item.evidence = 'live-waterfall';
-  }
-  for (const [taskId, inter] of byTask) {
-    if (seen.has(taskId)) continue;
-    const entry = (registry.tasks ?? []).find((t) => t.taskId === taskId);
-    if (!entry) continue;
-    const payload = entry.payload;
-    inbox.unshift({
-      taskId,
-      title: payload.title,
-      category: 'waiting-answer',
-      workspaceId: payload.workspaceId,
-      workspaceName: workspaceNames.get(payload.workspaceId) ?? payload.workspaceId,
-      kind: payload.kind ?? 'execute',
-      updatedAt: payload.updatedAt,
-      activeSessionId: payload.activeSessionId,
-      originSessionId: inter.originSessionId ?? payload.originSessionId ?? null,
-      evidence: 'live-waterfall',
-      observedAt,
-      text: interactionSummaryText(inter),
-      questionRaw: true,
-      interaction: inter,
-    });
-  }
-  return { inbox, pendingInteractions: live };
-}
-
-async function resolveLatestMainSessionId(svc) {
-  if (!svc.sessions || typeof svc.sessions.list !== 'function') return null;
+async function readAdvisorSnapshot(controlRoot) {
+  const file = path.join(controlRoot, '.fleet', 'advisor-latest.json');
   try {
-    const controlRoot = path.resolve(svc.controlRoot);
-    const list = await svc.sessions.list();
-    const main = (Array.isArray(list) ? list : [])
-      .filter((s) => typeof s?.cwd === 'string' && path.resolve(s.cwd) === controlRoot)
-      .sort((a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')));
-    return main[0]?.sessionId ?? null;
+    const raw = await readFile(file, 'utf8');
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
   } catch {
     return null;
   }
 }
 
-export async function inboxFromRegistry(svc, registry) {
-  const observedAt = svc.now().toISOString();
-  const runtimeMap = new Map();
-  if (svc.sessions) {
-    for (const entry of registry.tasks) {
-      if (entry.payload.status !== 'active' || !entry.payload.activeSessionId) continue;
-      try {
-        runtimeMap.set(entry.taskId, await svc.sessions.runtimeOf(entry.payload.activeSessionId));
-      } catch { /* runtime 缺失按 unknown */ }
-    }
-  }
-  const workspaceNames = await workspaceTitleMap(svc);
-  const classified = registry.tasks.map((entry) => ({
-    entry,
-    ...classifyTask(entry.payload, runtimeMap.get(entry.taskId) ?? null),
-  }));
-  const rawInbox = buildInboxItems(classified, workspaceNames, observedAt);
-  await enrichWaitingInboxQuestions(svc, rawInbox);
-  const { inbox, pendingInteractions } = mergePendingInteractionsIntoInbox(svc, registry, rawInbox, workspaceNames, observedAt);
-  for (const item of inbox) {
-    if (item.originSessionId === undefined) {
-      const entry = (registry.tasks ?? []).find((t) => t.taskId === item.taskId);
-      item.originSessionId = entry?.payload?.originSessionId ?? null;
-    }
-  }
-  const routerSessionId = await resolveLatestMainSessionId(svc);
-  const activeWorkerSessionIds = (registry.tasks ?? [])
-    .filter((t) => ['planned', 'active', 'blocked'].includes(t.payload?.status) && t.payload?.activeSessionId)
-    .map((t) => t.payload.activeSessionId);
-  return { ok: true, observedAt, inbox, pendingInteractions, routerSessionId, activeWorkerSessionIds, counts: inboxCountsOf(inbox) };
-}
-
-export async function listDecisionInbox(svc) {
-  const registry = await svc.requireStore().readRegistry();
-  return inboxFromRegistry(svc, registry);
-}
-
-export async function panelHome(svc, { taskProgress }) {
+export async function panelHome(svc) {
   const settings = await svc.home.readSettings();
   const router = await svc.routerStatus();
-  let groups = null;
-  let counts = { waitingDecision: 0, working: 0, awaitingReview: 0 };
-  let inbox = [];
-  let inboxCounts = { total: 0, waitingAnswer: 0, awaitingReview: 0, reminderConfirm: 0 };
-  let progress = [];
-  try {
-    const store = svc.requireStore();
-    const registry = await store.readRegistry();
-    const runtimeMap = new Map();
-    if (svc.sessions) {
-      for (const entry of registry.tasks) {
-        if (!entry.payload.activeSessionId) continue;
-        if (['draft', 'completed', 'archived', 'cancelled'].includes(entry.payload.status)) continue;
-        try {
-          runtimeMap.set(entry.taskId, await svc.sessions.runtimeOf(entry.payload.activeSessionId));
-        } catch { /* runtime 缺失按 unknown */ }
-      }
-    }
-    const workspaceNames = await workspaceTitleMap(svc);
-    const classified = registry.tasks.map((entry) => ({
-      entry,
-      ...classifyTask(entry.payload, runtimeMap.get(entry.taskId) ?? null),
-    }));
-    const views = classified.map(({ entry, focus }) => ({
-      taskId: entry.taskId,
-      title: entry.payload.title,
-      status: entry.payload.status,
-      kind: entry.payload.kind ?? 'execute',
-      workspaceId: entry.payload.workspaceId,
-      workspaceName: workspaceNames.get(entry.payload.workspaceId) ?? entry.payload.workspaceId,
-      updatedAt: entry.payload.updatedAt,
-      activeSessionId: entry.payload.activeSessionId,
-      focus,
-    }));
-    groups = { waitingDecision: [], working: [], awaitingReview: [], other: [] };
-    for (const task of views) {
-      if (task.focus.kind === 'waiting-decision' || ['draft', 'planned'].includes(task.status)) {
-        groups.waitingDecision.push(task);
-      } else if (task.focus.kind === 'awaiting-review' || task.status === 'completed') {
-        groups.awaitingReview.push(task);
-      } else if (task.status === 'active' || task.status === 'blocked') {
-        groups.working.push(task);
-      } else {
-        groups.other.push(task);
-      }
-    }
-    groups.other.sort((a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')));
-    if (groups.other.length > 50) groups.other = groups.other.slice(0, 50);
-    counts = {
-      waitingDecision: groups.waitingDecision.length,
-      working: groups.working.length,
-      awaitingReview: groups.awaitingReview.length,
-    };
-    const observedAt = svc.now().toISOString();
-    const rawInbox = buildInboxItems(classified, workspaceNames, observedAt);
-    await enrichWaitingInboxQuestions(svc, rawInbox);
-    inbox = mergePendingInteractionsIntoInbox(svc, registry, rawInbox, workspaceNames, observedAt).inbox;
-    inboxCounts = inboxCountsOf(inbox);
-    const open = registry.tasks.filter((t) => ['active', 'blocked', 'planned'].includes(t.payload.status));
-    progress = [];
-    for (const entry of open) {
-      progress.push(await taskProgress(entry));
-    }
-  } catch { /* registry 未初始化：面板仍可显示主对话与 Bot */ }
-  const bots = await svc.home.listBots();
+  const bots = await svc.home.listBots().catch(() => []);
   const pendingConfirmations = await countPendingConfirmations(svc);
+  const controlCanon = path.resolve(svc.controlRoot);
+  const sandboxCanon = path.resolve(svc.home.effectiveSandboxPath(settings));
+  const expertsBase = path.resolve(svc.home.effectiveGlobalMemoryRoot(settings), 'experts');
+  const ignoredSet = new Set((settings.ignoredWorkspacePaths ?? []).map((p) => path.resolve(String(p))));
+
+  const discovered = await svc.listDiscoveredWorkspaces();
+  const dshList = svc.workspaceRegistry && typeof svc.workspaceRegistry.list === 'function'
+    ? svc.workspaceRegistry.list()
+    : [];
+  const dshById = new Map(dshList.map((w) => [w.id, w]));
+  const sessionToWs = new Map();
+  const pathToWs = new Map();
+  for (const ws of discovered) {
+    if (ws.path) pathToWs.set(path.resolve(ws.path), ws);
+    const dshWs = dshById.get(ws.id);
+    for (const sid of dshWs?.sessionIds ?? []) {
+      sessionToWs.set(sid, ws);
+    }
+  }
+
+  const userWorkspaces = discovered.filter((w) => {
+    if (!w.path) return false;
+    const p = path.resolve(w.path);
+    if (ignoredSet.has(p)) return false;
+    return !isSystemWorkspacePath(p, { controlCanon, sandboxCanon, expertsBase });
+  });
+
+  const pulseSnap = (await pulseSnapshot(svc.controlRoot))?.snapshot ?? null;
+  const pulseMap = new Map((pulseSnap?.workspaces ?? []).map((p) => [p.workspaceId, p]));
+  const wsTitles = await workspaceTitleMap(svc);
+
+  // 1. 活跃与近期会话（直接基于 DSH 原生会话与 runtime，不再依赖独立工单表）
+  const activeSessions = [];
+  const latestSessionByWs = new Map();
+  const runningCountByWs = new Map();
+  if (svc.sessions && typeof svc.sessions.list === 'function') {
+    let rawList = [];
+    try {
+      rawList = await svc.sessions.list();
+    } catch { rawList = []; }
+
+    const candidates = (Array.isArray(rawList) ? rawList : [])
+      .filter((s) => {
+        if (!s?.sessionId) return false;
+        if (s.blank === true) return false;
+        if (svc.isInternalSession?.(s.sessionId)) return false;
+        if (typeof s.title === 'string' && s.title.startsWith('[fleet-internal]')) return false;
+        if (typeof s.cwd === 'string' && path.resolve(s.cwd) === controlCanon) return false;
+        return true;
+      })
+      .sort((a, b) => Number(b.updatedAt ?? 0) - Number(a.updatedAt ?? 0));
+
+    for (const s of candidates) {
+      const cwdCanon = typeof s.cwd === 'string' ? path.resolve(s.cwd) : null;
+      const ws = sessionToWs.get(s.sessionId) ?? (cwdCanon ? pathToWs.get(cwdCanon) : null);
+      const wsId = ws?.id ?? null;
+      if (wsId && !latestSessionByWs.has(wsId)) {
+        latestSessionByWs.set(wsId, s.sessionId);
+      }
+      if (wsId && s.running === true) {
+        runningCountByWs.set(wsId, (runningCountByWs.get(wsId) ?? 0) + 1);
+      }
+    }
+
+    const topSessions = candidates.slice(0, 12);
+    for (const s of topSessions) {
+      const cwdCanon = typeof s.cwd === 'string' ? path.resolve(s.cwd) : null;
+      const ws = sessionToWs.get(s.sessionId) ?? (cwdCanon ? pathToWs.get(cwdCanon) : null);
+      const isSandbox = cwdCanon === sandboxCanon;
+      const isExpert = Boolean(cwdCanon && cwdCanon.startsWith(expertsBase + path.sep));
+      let rt = null;
+      try {
+        rt = await svc.sessions.runtimeOf(s.sessionId);
+      } catch { rt = null; }
+      const blocking = isBlockingPendingInput(rt);
+      const waitingUser = rt?.runtime === 'waiting-user' || blocking;
+      const running = rt?.runtime === 'running' || s.running === true;
+
+      let pendingQuestion = null;
+      if (waitingUser) {
+        pendingQuestion = structuredQuestionText(rt);
+        if (!pendingQuestion) {
+          pendingQuestion = await extractQuestionFromSessionEvents(svc.sessions, s.sessionId);
+        }
+        if (pendingQuestion) {
+          pendingQuestion = await svc.redactText(pendingQuestion);
+        }
+      }
+
+      const lastSummary = await svc.readSessionSummaryCached(s.sessionId);
+      const workspaceName = isSandbox
+        ? 'fleet-sandbox'
+        : (ws ? (wsTitles.get(ws.id) ?? ws.title ?? path.basename(ws.path)) : (cwdCanon ? path.basename(cwdCanon) : 'Session'));
+
+      activeSessions.push({
+        sessionId: s.sessionId,
+        workspaceId: ws?.id ?? null,
+        workspaceName,
+        cwd: s.cwd ?? null,
+        title: s.title || workspaceName,
+        isSandbox,
+        isExpert,
+        running,
+        waitingUser,
+        runtime: waitingUser ? 'waiting-user' : (rt?.runtime ?? (running ? 'running' : 'idle')),
+        pendingQuestion,
+        lastSummary,
+        updatedAt: typeof s.updatedAt === 'number' ? new Date(s.updatedAt).toISOString() : null,
+        updatedAtMs: typeof s.updatedAt === 'number' ? s.updatedAt : 0,
+      });
+    }
+
+    activeSessions.sort((a, b) => {
+      const rank = (x) => (x.waitingUser ? 0 : x.running ? 1 : 2);
+      const rDiff = rank(a) - rank(b);
+      if (rDiff !== 0) return rDiff;
+      return b.updatedAtMs - a.updatedAtMs;
+    });
+  }
+
+  // 2. 全局项目记忆全景（.memory/NOW.md + 脉搏 + 活跃会话）
+  const sortedWorkspaces = userWorkspaces.slice().sort((a, b) => {
+    if (a.adopted !== b.adopted) return a.adopted ? -1 : 1;
+    return String(a.title || a.id).localeCompare(String(b.title || b.id));
+  });
+
+  const projects = [];
+  for (const ws of sortedWorkspaces) {
+    const nowDigest = await readWorkspaceNowDigest(ws.path).catch(() => null);
+    projects.push({
+      id: ws.id,
+      title: ws.title || path.basename(ws.path),
+      path: ws.path,
+      adopted: ws.adopted,
+      memoryEnabled: ws.memoryEnabled,
+      memoryDocCount: ws.memoryDocCount,
+      routingProfile: ws.routingProfile ?? '',
+      projectBotId: ws.projectBotId ?? null,
+      nowDigest,
+      pulse: pulseMap.get(ws.id) ?? null,
+      latestSessionId: latestSessionByWs.get(ws.id) ?? null,
+      runningCount: runningCountByWs.get(ws.id) ?? 0,
+    });
+  }
+
+  // 3. 0 Token 确定性智能建议（待拍板会话 → 未提交改动 → .memory/NOW.md 待办）
+  const suggestions = [];
+  for (const s of activeSessions) {
+    if (!s.waitingUser) continue;
+    suggestions.push({
+      id: `wait-${s.sessionId}`,
+      kind: 'waiting',
+      priority: 'high',
+      workspaceId: s.workspaceId,
+      workspaceName: s.workspaceName,
+      sessionId: s.sessionId,
+      title: `${s.workspaceName} 有会话等你回答或审批`,
+      detail: s.pendingQuestion || s.lastSummary || '点击立即拉起会话处理',
+      prompt: null,
+      actionLabel: '立即处理 →',
+    });
+  }
+  for (const p of projects) {
+    if (!p.adopted) continue;
+    if ((p.pulse?.dirtyCount ?? 0) > 0) {
+      suggestions.push({
+        id: `dirty-${p.id}`,
+        kind: 'dirty',
+        priority: 'medium',
+        workspaceId: p.id,
+        workspaceName: p.title,
+        sessionId: p.latestSessionId,
+        title: `${p.title} 有 ${p.pulse.dirtyCount} 个未提交改动`,
+        detail: p.nowDigest?.summaryItems?.[0] || '建议检查 git status / diff 并决定是否验证提交',
+        prompt: '请检查当前工作区的未提交改动（git status / git diff），汇报现状并给出收尾建议。',
+        actionLabel: '拉起检查 →',
+      });
+    }
+    for (const [idx, todo] of (p.nowDigest?.todoItems ?? []).slice(0, 2).entries()) {
+      suggestions.push({
+        id: `todo-${p.id}-${idx}`,
+        kind: 'memory-todo',
+        priority: 'normal',
+        workspaceId: p.id,
+        workspaceName: p.title,
+        sessionId: null,
+        title: todo,
+        detail: `${p.title} · 来自 .memory/NOW.md`,
+        prompt: `结合本项目 .memory/NOW.md 的上下文，我们来推进这项待办：${todo}`,
+        actionLabel: '一键拉起 →',
+      });
+    }
+  }
+
+  const advisor = await readAdvisorSnapshot(svc.controlRoot);
+
   return {
     ok: true,
-    router,
-    counts,
-    groups,
-    inbox,
-    inboxCounts,
-    progress,
-    botCount: bots.length,
-    pendingConfirmations,
-    agentsVersion: settings.agentsVersion ?? null,
-    agentsDocCurrent: AGENTS_DOC_VERSION,
-    controlRoot: svc.controlRoot,
+    initialized: existsSync(path.join(svc.controlRoot, 'settings.json')),
     initializedConfirmed: settings.initializedConfirmed === true,
     initializedAt: settings.initializedAt ?? null,
+    defaultHomeScreen: settings.defaultHomeScreen !== false,
+    controlRoot: svc.controlRoot,
     globalMemoryRoot: svc.home.effectiveGlobalMemoryRoot(settings),
     sandboxWorkspacePath: svc.home.effectiveSandboxPath(settings),
+    router,
+    botCount: bots.length,
+    pendingConfirmations,
+    activeSessions: activeSessions.map(({ updatedAtMs: _ignore, ...rest }) => rest),
+    projects,
+    suggestions: suggestions.slice(0, 12),
+    advisor,
+    pulseCapturedAt: pulseSnap?.capturedAt ?? null,
   };
 }
 
-export async function refreshInboxPromptCache(svc, cache) {
-  if (cache.refreshing) return;
-  cache.refreshing = true;
+function buildDeterministicBriefing(home, nowIso) {
+  const waitingCount = home.activeSessions.filter((s) => s.waitingUser).length;
+  const dirtyCount = home.projects.filter((p) => p.adopted && (p.pulse?.dirtyCount ?? 0) > 0).length;
+  const todoCount = home.suggestions.filter((s) => s.kind === 'memory-todo').length;
+
+  let headline = '当前工作区整体干净，可直接从顶部发射框开启新对话。';
+  if (waitingCount > 0) {
+    headline = `有 ${waitingCount} 个会话正在等你拍板，建议优先拉起处理。`;
+  } else if (dirtyCount > 0 || todoCount > 0) {
+    headline = `共有 ${dirtyCount} 个项目存在未提交改动、${todoCount} 项近期记忆待办，建议按优先级逐个推进。`;
+  }
+
+  return {
+    generatedAt: nowIso,
+    source: 'deterministic',
+    headline,
+    items: home.suggestions.slice(0, 5).map((s) => ({
+      priority: s.priority,
+      workspaceId: s.workspaceId,
+      workspaceName: s.workspaceName,
+      sessionId: s.sessionId ?? null,
+      title: s.title,
+      reason: s.detail,
+      prompt: s.prompt,
+    })),
+  };
+}
+
+function tryParseAdvisorJson(text) {
+  if (typeof text !== 'string' || !text.trim()) return null;
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text);
+  const raw = fenced ? fenced[1].trim() : text.trim();
+  const start = raw.indexOf('{');
+  const end = raw.lastIndexOf('}');
+  if (start === -1 || end <= start) return null;
   try {
-    let counts = { total: 0, waitingAnswer: 0, awaitingReview: 0, reminderConfirm: 0 };
-    const workerIds = new Set();
-    try {
-      const registry = await svc.requireStore().readRegistry();
-      for (const task of registry.tasks) {
-        if (task.payload.activeSessionId) workerIds.add(task.payload.activeSessionId);
-      }
-      counts = (await inboxFromRegistry(svc, registry)).counts;
-    } catch { /* registry 未初始化等：按空收件箱处理 */ }
-    cache.line = renderInboxPromptLine(counts);
-    cache.workerSessionIds = workerIds;
-    cache.at = svc.now().toISOString();
-  } finally {
-    cache.refreshing = false;
+    const parsed = JSON.parse(raw.slice(start, end + 1));
+    if (!parsed || typeof parsed.headline !== 'string' || !Array.isArray(parsed.items)) return null;
+    return parsed;
+  } catch {
+    return null;
   }
 }
 
-export function readMainSessionInboxLine(context, { canonicalControlRoot, cache }) {
-  const cwd = context?.agent?.session?.header?.cwd;
-  if (typeof cwd !== 'string' || cwd.length === 0) return '';
-  if (path.resolve(cwd) !== canonicalControlRoot) return '';
-  const sessionId = context?.agent?.session?.id;
-  if (typeof sessionId === 'string' && cache.workerSessionIds.has(sessionId)) return '';
-  return cache.line;
+export async function generateSmartBriefing(svc, { timeoutMs = 20000 } = {}) {
+  const home = await panelHome(svc);
+  const nowIso = svc.now().toISOString();
+  const adoptedProjects = home.projects.filter((p) => p.adopted);
+
+  const projectDigestLines = adoptedProjects.slice(0, 12).map((p) => {
+    const dirty = p.pulse?.dirtyCount != null ? `未提交=${p.pulse.dirtyCount}` : '脉搏未知';
+    const summary = p.nowDigest?.summaryItems?.join('；') || p.routingProfile || '无摘要';
+    const todos = p.nowDigest?.todoItems?.join('；') || '无';
+    return `- [${p.id}] ${p.title}（${dirty}）｜现状：${summary}｜待办：${todos}`;
+  });
+  const sessionLines = home.activeSessions.slice(0, 6).map((s) =>
+    `- ${s.workspaceName}（${s.runtime}）：${s.pendingQuestion || s.lastSummary || s.title}`);
+
+  const rawInput = [
+    '你是用户的个人多项目参谋（Chief of Staff）。请根据下面脱敏后的项目记忆与会话动态，输出严格 JSON：',
+    '{"headline":"一句话全局判断(<=50字)","items":[{"priority":"high|medium|normal","workspaceId":"项目id","title":"建议标题(<=30字)","reason":"依据(<=60字)","prompt":"点击一键拉起时发给目标工作区的开场指令"}]}',
+    '最多输出 4 条按优先级排列的建议，只输出 JSON，不要多余解释。',
+    '',
+    '## 已接管项目（.memory/NOW.md 与脉搏）',
+    projectDigestLines.length > 0 ? projectDigestLines.join('\n') : '（暂无已接管项目）',
+    '',
+    '## 近期会话',
+    sessionLines.length > 0 ? sessionLines.join('\n') : '（暂无活跃会话）',
+  ].join('\n');
+
+  const redactedPrompt = await svc.redactText(rawInput.slice(0, 6000));
+  let briefing = null;
+
+  if (svc.sessions && typeof svc.sessions.create === 'function' && typeof svc.sessions.prompt === 'function') {
+    let internalSessionId = null;
+    try {
+      const wsId = home.router?.workspaceId ?? null;
+      if (wsId) {
+        const created = await svc.sessions.create({ workspaceId: wsId });
+        internalSessionId = created?.sessionId ?? null;
+        if (internalSessionId) {
+          svc.markInternalSession?.(internalSessionId);
+          await svc.sessions.rename({ sessionId: internalSessionId, title: '[fleet-internal] advisor' }).catch(() => {});
+          await svc.sessions.prompt({
+            sessionId: internalSessionId,
+            requestId: newRequestId(),
+            mode: 'queue',
+            text: redactedPrompt,
+          });
+          const maxPolls = Math.max(1, Math.ceil(timeoutMs / 250));
+          for (let i = 0; i < maxPolls; i += 1) {
+            const rt = await svc.sessions.runtimeOf(internalSessionId).catch(() => null);
+            if (!rt?.running) break;
+            await new Promise((r) => setTimeout(r, 250));
+          }
+          const evRes = await svc.sessions.events({ sessionId: internalSessionId, maxMessages: 20 }).catch(() => null);
+          const records = (evRes?.records ?? []).slice().reverse();
+          for (const r of records) {
+            if (r?.event?.type === 'assistant/message') {
+              const text = extractAssistantText(r.event.data);
+              const parsed = tryParseAdvisorJson(text);
+              if (parsed) {
+                const projMap = new Map(home.projects.map((p) => [p.id, p]));
+                briefing = {
+                  generatedAt: nowIso,
+                  source: 'llm',
+                  headline: String(parsed.headline).slice(0, 120),
+                  items: parsed.items.slice(0, 5).map((item) => {
+                    const proj = projMap.get(item.workspaceId) ?? null;
+                    return {
+                      priority: ['high', 'medium', 'normal'].includes(item.priority) ? item.priority : 'normal',
+                      workspaceId: proj?.id ?? item.workspaceId ?? null,
+                      workspaceName: proj?.title ?? item.workspaceName ?? item.workspaceId ?? '工作区',
+                      sessionId: null,
+                      title: String(item.title ?? '').slice(0, 80),
+                      reason: String(item.reason ?? '').slice(0, 160),
+                      prompt: typeof item.prompt === 'string' && item.prompt.trim() ? item.prompt.trim() : null,
+                    };
+                  }).filter((x) => x.title),
+                };
+              }
+              break;
+            }
+          }
+        }
+      }
+    } catch { /* 参谋模型调用失败：诚实降级到确定性建议 */ }
+  }
+
+  if (!briefing) {
+    briefing = buildDeterministicBriefing(home, nowIso);
+  }
+
+  const advisorFile = path.join(svc.controlRoot, '.fleet', 'advisor-latest.json');
+  await atomicWriteAbs(advisorFile, `${canonicalize(briefing)}\n`);
+  return { ok: true, ...briefing };
 }
 
 export function realPulseGit(args, { timeoutMs, cwd, env } = {}) {
@@ -353,7 +450,7 @@ async function writePulseSnapshot(controlRoot, snapshot) {
   const dir = path.join(controlRoot, 'pulse');
   await mkdir(dir, { recursive: true });
   const file = path.join(dir, `${snapshot.capturedAt.replace(/[:.]/g, '-')}.json`);
-  await writeFile(file, `${JSON.stringify(snapshot, null, 2)}\n`, 'utf8');
+  await atomicWriteAbs(file, `${JSON.stringify(snapshot, null, 2)}\n`);
   const files = (await readdir(dir)).filter((f) => f.endsWith('.json')).sort();
   while (files.length > 30) {
     await rm(path.join(dir, files[0]), { force: true });
@@ -417,19 +514,23 @@ export async function pulseRefresh(svc, state) {
       }
     }
     let sessionUpdatedAtById = null;
-    try {
-      const list = await svc.sessions.list();
-      sessionUpdatedAtById = new Map((list ?? []).map((s) => [s.sessionId, s.updatedAt]));
-    } catch { /* 会话列表不可读：时间置空 */ }
+    if (svc.sessions && typeof svc.sessions.list === 'function') {
+      try {
+        const list = await svc.sessions.list();
+        sessionUpdatedAtById = new Map((list ?? []).map((s) => [s.sessionId, s.updatedAt]));
+      } catch { /* 会话列表不可读：时间置空 */ }
+    }
     const sessions = svc.sessions;
     const buildSessionsInfo = async (target) => {
       const ids = target.sessionIds ?? [];
       let active = 0;
-      for (const sessionId of ids) {
-        try {
-          const rt = await sessions.runtimeOf(sessionId);
-          if (rt?.runtime === 'running' || (rt?.queueLength ?? 0) > 0) active += 1;
-        } catch { /* 运行态不可读：不计入活跃 */ }
+      if (sessions && typeof sessions.runtimeOf === 'function') {
+        for (const sessionId of ids) {
+          try {
+            const rt = await sessions.runtimeOf(sessionId);
+            if (rt?.runtime === 'running' || (rt?.queueLength ?? 0) > 0) active += 1;
+          } catch { /* 运行态不可读：不计入活跃 */ }
+        }
       }
       let lastAt = null;
       if (sessionUpdatedAtById) {

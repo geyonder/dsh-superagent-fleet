@@ -87,7 +87,6 @@ async function setup(t) {
     now: () => FIXED,
   });
   await service.bootstrap();
-  await service.updateSettings({ defaultDocsBase: 'workspace' }); // 本文件焦点非 docsBase 落位：显式选回业务仓库（2026-11-22 UX 模块四起默认 auto）
   await service.adoptWorkspace({ workspaceId: 'proj-a' });
   return { service, sessions, wsA, scratch };
 }
@@ -209,42 +208,33 @@ test('Bot 直接对话：cwd=bot 目录创建固定会话并改名；重复 ensu
   assert.ok(unsupported === null || unsupported !== undefined);
 });
 
-// ---------- P3-9：多 Bot 协作 ----------
+// ---------- P3-9：跨项目专家 Bot 协同 ----------
 
-test('多 Bot 派发：默认项目 Bot 负责；多专家无项目 Bot → NEED_OWNER；ownerBotId 校验', async (t) => {
+test('跳转挂载 Bot 边界：允许多个跨项目 expert Bot；严禁传入项目 Bot', async (t) => {
   const { service, sessions } = await setup(t);
   const projBot = (await service.listDiscoveredWorkspaces()).find((w) => w.id === 'proj-a').projectBotId;
   const expertA = (await service.createFleetBot({ name: '专家甲', kind: 'expert' })).bot;
   const expertB = (await service.createFleetBot({ name: '专家乙', kind: 'expert' })).bot;
 
-  // 多 Bot 且含项目 Bot → 默认项目 Bot 负责
-  const r1 = await service.dispatchFromRouter({
-    text: '协作任务', botIds: [projBot, expertA.id],
+  // 允许多个 expert Bot 同时挂载
+  const r1 = await service.launchSession({
+    workspaceId: 'proj-a',
+    text: '协作任务',
+    expertBotIds: [expertA.id, expertB.id],
   });
-  const d1 = await service.getTaskDetail(r1.taskId);
-  assert.equal(d1.ownerBotId, projBot);
-  assert.equal(d1.fleetBots.length, 2);
+  assert.equal(r1.mode, 'session');
+  assert.match(sessions.calls.prompts[0].text, /专家甲/);
+  assert.match(sessions.calls.prompts[0].text, /专家乙/);
 
-  // D-002：同工作区同时只能有一个 active 任务。清掉第一个再继续。
-  sessions.store.get(r1.sessionId).running = false;
-  await service.cancelTask({ taskId: r1.taskId, userConfirmed: true, reason: '测试腾位' });
-  await service.archiveTask({ taskId: r1.taskId, userConfirmed: true });
-
-  // 多专家 Bot（无项目 Bot）→ NEED_OWNER
+  // 严禁把任何项目 Bot 塞入 expertBotIds（零污染铁律）
   await expectCode(
-    () => service.dispatchFromRouter({ text: '协作任务', botIds: [expertA.id, expertB.id] }),
-    'NEED_OWNER',
-  );
-  // 显式指定负责人 → 通过
-  const r2 = await service.dispatchFromRouter({
-    text: '协作任务二', botIds: [expertA.id, expertB.id], ownerBotId: expertB.id,
-  });
-  const d2 = await service.getTaskDetail(r2.taskId);
-  assert.equal(d2.ownerBotId, expertB.id);
-  // ownerBotId 不在 botIds → 拒绝
-  await expectCode(
-    () => service.dispatchFromRouter({ text: 'x', botIds: [expertA.id, expertB.id], ownerBotId: 'ghost' }),
+    () => service.launchSession({ workspaceId: 'proj-a', text: '协作', expertBotIds: [projBot] }),
     'INVALID_INPUT',
+  );
+  // 不存在的 Bot id → BOT_NOT_FOUND
+  await expectCode(
+    () => service.launchSession({ workspaceId: 'proj-a', text: 'x', expertBotIds: ['ghost'] }),
+    'BOT_NOT_FOUND',
   );
 });
 

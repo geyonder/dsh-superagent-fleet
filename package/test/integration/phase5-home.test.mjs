@@ -54,17 +54,16 @@ test('bootstrap: migrate legacy home, init registry, register fleet workspace, g
 
   const first = await service.bootstrap();
   assert.equal(first.ok, true);
-  assert.equal(first.registryInitialized, true);
   assert.equal(first.fleetWorkspace.id, 'ws-a' in registry.created ? '' : 'ws-generated'); // create 新登记
-  assert.ok(existsSync(path.join(root, 'registry.json')));
   assert.ok(existsSync(path.join(root, 'settings.json')));
+  assert.equal(existsSync(path.join(root, 'registry.json')), false, 'v0.3.0 不再生成 registry.json');
   assert.equal(first.projectBots.length, 2); // 每个 DSH 工作区一个默认项目 Bot
   const projA = first.projectBots.find((b) => b.workspaceId === 'ws-a');
   assert.equal(projA.kind, 'project');
 
-  // 幂等：再次 bootstrap 不重复建 Bot、不重建 registry。
+  // 幂等：再次 bootstrap 不重复建 Bot。
   const second = await service.bootstrap();
-  assert.equal(second.registryInitialized, false);
+  assert.equal(second.ok, true);
   assert.equal(second.projectBots.length, 2);
 
   const bots = await service.listFleetBots();
@@ -88,23 +87,18 @@ test('bootstrap: migrate legacy home, init registry, register fleet workspace, g
   assert.deepEqual(settings.settings.ignoredWorkspacePaths, ['/private/tmp']);
 });
 
-test('bootstrap without workspaceRegistry falls back to legacy registry entries', async (t) => {
+test('bootstrap without workspaceRegistry returns empty workspace list and defaults defaultHomeScreen=true', async (t) => {
   const scratch = await tmpHome(t);
   const root = path.join(scratch, 'fleet-home');
   const service = new SuperagentFleetService({ controlRoot: root });
   const first = await service.bootstrap();
   assert.equal(first.ok, true);
   assert.equal(first.fleetWorkspace, null);
-  // 先写一个旧登记表，再读取发现列表回退 legacy 源。
-  const registryFile = path.join(root, 'registry.json');
-  const raw = JSON.parse(await readFile(registryFile, 'utf8'));
-  raw.workspaces.push({ workspaceId: 'ws-old', path: '/Users/demo/old', registeredAt: '2026-01-01T00:00:00.000Z' });
-  await writeFile(registryFile, JSON.stringify(raw, null, 2), 'utf8');
-  const service2 = new SuperagentFleetService({ controlRoot: root });
-  const discovered = await service2.listDiscoveredWorkspaces();
-  const legacy = discovered.find((w) => w.id === 'ws-old');
-  assert.equal(legacy.source, 'legacy');
-  assert.equal(legacy.adopted, false);
+  assert.equal(existsSync(path.join(root, 'registry.json')), false);
+  const discovered = await service.listDiscoveredWorkspaces();
+  assert.deepEqual(discovered, []);
+  const settings = await service.getSettings();
+  assert.equal(settings.settings.defaultHomeScreen, true);
 });
 
 test('adoptWorkspace rejects unknown workspace', async (t) => {

@@ -1,36 +1,38 @@
 # Superagent Fleet（DSH 插件包）
 
-`@local/superagent-fleet`：DeepSeek Harness（DSH）的跨项目调度、零侵入路由与目录型记忆插件。
+`@local/superagent-fleet`（`v0.3.0`）：DeepSeek Harness（DSH）的统一启动主控台、零污染纯净跳转引擎与工作区 `.memory/` 记忆扩展。
 
-> 面向用户与开源社区的文档见仓库根 [README](../README.md) 与 [docs/guides/](../docs/guides/getting-started.md)；本文面向插件包维护者。
+> 面向用户的指南见仓库根 [README](../README.md) 与 [docs/guides/](../docs/guides/getting-started.md)；本文面向插件包维护者。
 
-## 核心设计（v0.2.0）
+## 核心架构（v0.3.0）
 
-- **接管与记忆彻底解耦**：
-  - `adoptWorkspace` 默认零侵入：仅授权派发与脉搏、建项目 Bot、只读提取 `README.md` / `package.json` 生成「路由名片」；
-  - `initWorkspaceMemory` 独立按需开启 `.memory/`：仅落 `.memory/PROTOCOL.md` + 可选 2 行 `AGENTS.md` 极薄指针（原文件备份外置至控制目录 `backups/`），不预铺 `（待补充）` 空壳，支持 `scanProject: true` 触发轻量调研建档。
-- **路由名片（Routing Profile）**：`refreshRouterDirectoryCache` 将项目 Bot 的一句话简介注入主对话 `[Fleet 路由名录]`；`refreshWorkspaceProfile` 与 `fleet-bot/update` 支持随时重读 `README.md` 或手改并立即刷新缓存。
-- **统一目录型 Bot 模型**：项目 Bot（`project`）与专家 Bot（`knowledge`）统一为「注册卡 + 独立目录 `workspacePath`（`AGENTS.md` 索引 + 专题文档 + `archive/`）」，工作区同仓派发自动跳过重复注入长 `AGENTS.md`（`skipAgentsIndex: true`）；支持 `fleet_bot_ingest_doc` 收编零散文档与分级 `SECRET_WARNING` 放行。
-- **主对话闭环与原地交互**：`InteractionBridge`（`ctx.on` prepend 拦截审批/提问）、`FleetWaitingDock` 原地卡片与一键返回主对话、快慢双档回报环、A1 收件箱与 B1 项目脉搏。
+- **默认首屏统一主控台**：客户端启动自动调用 `layout.selectPanel('superagent-fleet')`（设置页 `defaultHomeScreen` 可关）；顶部按 `--dsh-frame-leading-clearance` 避让 macOS/桌面端窗口控制按钮与侧栏开关。
+- **纯净跳转引擎（`launchSession`）**：放弃旧版 `registry.json` 任务状态机与 5 相位交接，直接创建/打开 DSH 原生会话：
+  - **三级定位**：显式 `workspaceId` / `useSandbox` → 归一化名称/目录匹配 → 路由名片 + `.memory/NOW.md` 关键词评分（歧义返回 `candidates`，无归属落入 `fleet-sandbox`）。
+  - **纯导航空白模式**：未带明确任务时返回 `mode: 'blank'`，前端用 `uiWorkspace.startSession(workspaceId, { prompt, whenDraftExists })` 落入干净输入框。
+  - **零污染铁律**：绝不往目标会话灌注项目 Bot 记忆或模板护栏；硬拒绝把 `kind === 'project'` 的 Bot 传入 `expertBotIds`。
+- **拇指胶囊横跳条（`conversation.input.dock`）**：挂载 `FleetQuickSwitcherDock`，利用 DSH 原生 `useSessionStatus`（`running` / `pendingInteraction` / `completionUnread`）+ `jump-poll` 自动跳转 + `localStorage` 最近会话列表实现单手横跳与回主台。
+- **项目 `.memory/NOW.md` 全景与 AI 参谋**：零 Token 确定性聚合待确认会话、Git 脏改动、`.memory/NOW.md` 主线与待办；支持一键触发内部会话生成 JSON 智能简报（失败安全降级为 `deterministic` 摘要）。
 
 ## 目录结构
 
 | 文件 | 职责 |
 | --- | --- |
-| `index.js` | 宿主入口：装配服务、HTTP 路由、命令、24 个工具、`InteractionBridge` 与回报环 |
-| `host/service.js` | 唯一业务与权限入口：接管/记忆开启/名片刷新、派发/改向/结单/归档、路由名录缓存 |
-| `host/service-memory.js` | 目录型 Bot CRUD、上下文渲染（支持 `skipAgentsIndex`）、文档收编、提案与 Dreamer |
-| `host/service-pulse.js` / `service-reports.js` / `service-interactions.js` | 面板首页、A1 收件箱、B1 脉搏、双档回报环与主对话原地交互桥 |
-| `host/workspace-memory.js` | 目录记忆引擎：`.memory/PROTOCOL.md`、极薄指针、`extractWorkspaceRoutingProfile`、受控 Dreamer |
-| `host/home.js` / `registry.js` / `templates.js` | `FleetHome`（`settings.json`、`AGENTS.md` v12）、任务原子写与隔离守卫 |
-| `host/routes.js` / `tools.js` | `/api/superagent-fleet/*` 路由与 24 个模型工具定义 |
-| `client.js` + `locale/{zh,en}.json` | 单文件无构建面板（`WorkspacesView`、`MemoryInitModal`、`BotCenter` 名片编辑与刷新、三处同键同值） |
+| `index.js` | 宿主入口：装配服务、HTTP 路由、命令、18 个模型工具与 `[Fleet 路由名录]` `systemPrompt` 注入 |
+| `host/service.js` | 核心服务：`bootstrap`、非侵入 `adoptWorkspace`、纯净 `launchSession`、`consumePendingJump`、`settings` |
+| `host/service-memory.js` | 目录型 Bot CRUD、上下文渲染（支持 `skipAgentsIndex`）、文档收编、记忆提案与 Dreamer |
+| `host/service-pulse.js` | `panelHome` 全景聚合、`generateSmartBriefing` AI 参谋（含降级）与 `pulseRefresh` Git 脉搏采集 |
+| `host/service-shared.js` | 错误类型、原子写、运行时阻塞提问提取、全局辅助原语 |
+| `host/workspace-memory.js` | `.memory/PROTOCOL.md`、极薄指针、`.memory/NOW.md` 摘要解析（`readWorkspaceNowDigest`）、路由名片提取与 `chore(memory)` Dreamer |
+| `host/home.js` / `templates.js` | `FleetHome`（`settings.json`、`AGENTS.md` v13、Bot 目录）、默认骨架 |
+| `host/routes.js` / `commands.js` / `tools.js` | `/api/superagent-fleet/*` 路由（含 `/home`、`/launch`、`/jump-poll`、`/advisor`）、`fleet-init`/`fleet-status`、18 个模型工具 |
+| `client.js` + `locale/{zh,en}.json` | 单文件无构建面板（`OmniLauncher`、`LiveFocusSection`、`AdvisorSection`、`ProjectsPanoramaSection`、`FleetQuickSwitcherDock`、`WorkspacesView`、`BotCenter`、`SettingsCard`，三处同键同值） |
 
 ## 约束与验证
 
-- 零运行时依赖；`engines.dsh >= 0.2.2-rc.2`（实测 `0.2.2-rc.5`）。
-- 仅主工作区会话可调用核心调度与配置变更工具（`guardRouterOnly` fail-closed）。
-- 密钥与防提示注入护栏：路由名片、`AGENTS.md`、Git 工程记忆硬拦截密钥；知识正文经用户确认方可 `allow_secrets: true` 放行。
+- 零运行时依赖；`engines.dsh >= 0.2.2-rc.5`。
+- `package/client.js` 仅使用经过白名单核验的 `--dsw-*` CSS 变量与原生 `--dsh-frame-leading-clearance`。
+- 密钥与权限边界：仅主工作区会话可调用 `fleet_jump` 与工作区管理写工具；项目工程记忆与名片硬拦截密钥。
 
 ```bash
 cd package && npm test

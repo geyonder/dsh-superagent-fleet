@@ -41,11 +41,12 @@ for (const hostFile of [
   'host/routes.js',
   'host/commands.js',
   'host/tools.js',
-  'host/registry.js',
-  'host/state-machine.js',
-  'host/task-schema.js',
+  'host/home.js',
   'host/templates.js',
-  'host/status-projection.js',
+  'host/workspace-memory.js',
+  'host/service-memory.js',
+  'host/service-pulse.js',
+  'host/service-shared.js',
 ]) {
   await readFile(new URL(`package/${hostFile}`, root), 'utf8');
 }
@@ -83,13 +84,13 @@ function sessionsText() {
 assert.match(routes, /ctx\.connection\.fetch\.register/);
 assert.match(routes, /requestBody: 'buffered'/);
 assert.match(commands, /name: 'fleet-init'/);
-assert.match(commands, /name: 'fleet-done'/);
+assert.match(commands, /name: 'fleet-status'/);
 assert.match(commands, /recordInput: false/, 'no-argument command must not declare an empty input hint');
 assert.match(tools, /ctx\.tools\.register/);
-assert.match(tools, /fleet_list/);
-assert.match(tools, /fleet_get/);
-assert.match(tools, /fleet_create_draft_task/);
-assert.match(tools, /fleet_steer/); // 2026-11-20：fleet_route_preview 死工具已删，由 fleet_steer 取代
+assert.match(tools, /fleet_jump/);
+assert.match(tools, /fleet_panorama/);
+assert.match(tools, /fleet_workspaces/);
+assert.match(tools, /fleet_pulse/);
 assert.doesNotMatch(tools, /\.routeCommit\(/, 'model tools must not call confirmation-gated writes');
 
 assert.match(client, /id: '@local\/superagent-fleet'/);

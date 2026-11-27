@@ -1,0 +1,334 @@
+// v0.3.0 Launchpad & Pure Teleport 集成测试：
+// 覆盖纯净跳转、归一化工作区直配、纯跳转空白开框、歧义候选、沙箱兜底、专家 Bot 边界、
+// 同工作区并发多会话、jump-poll 一次性消费、.memory/NOW.md 全景与智能参谋、项目 Bot 直聊。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import { SuperagentFleetService } from '../../host/service.js';
+import { buildToolDefinitions } from '../../host/tools.js';
+import { buildRouteTable } from '../../host/routes.js';
+
+const FIXED = new Date('2026-11-27T12:00:00Z');
+
+function fakeRegistry(entries) {
+  let seq = 0;
+  return {
+    async create(p, title) {
+      const found = entries.find((e) => path.resolve(e.path) === path.resolve(p));
+      if (found) return found;
+      const ws = { id: `ws-gen-${++seq}`, path: p, title: title ?? path.basename(p), sessionIds: [] };
+      entries.push(ws);
+      return ws;
+    },
+    get(id) { return entries.find((e) => e.id === id); },
+    list() { return entries.slice(); },
+    async resolveByPath(p) { return entries.find((e) => path.resolve(e.path) === path.resolve(p)) ?? undefined; },
+  };
+}
+
+function fakeSessions(registry) {
+  const store = new Map();
+  let seq = 0;
+  const calls = { created: [], renamed: [], prompts: [] };
+  return {
+    calls,
+    store,
+    async list() {
+      return [...store.values()].map((s) => ({
+        sessionId: s.sessionId,
+        cwd: s.cwd,
+        title: s.title,
+        running: s.running,
+        blank: s.blank,
+        updatedAt: s.updatedAt,
+        agentAvailable: true,
+      }));
+    },
+    async get(sessionId) {
+      const s = store.get(sessionId);
+      return s ? { sessionId: s.sessionId, cwd: s.cwd, title: s.title, running: s.running, agentAvailable: true } : null;
+    },
+    async runtimeOf(sessionId) {
+      const s = store.get(sessionId);
+      if (!s) return { sessionId, exists: false, running: false, active: false, pendingInput: [], runtime: 'stale' };
+      return {
+        sessionId,
+        exists: true,
+        running: s.running,
+        active: true,
+        pendingInput: s.pendingInput ?? [],
+        runtime: s.waitingUser ? 'waiting-user' : (s.running ? 'running' : 'idle'),
+      };
+    },
+    async create(request) {
+      const sessionId = request.sessionId ?? `session-${String(++seq).padStart(3, '0')}`;
+      const ws = request.workspaceId ? registry.get(request.workspaceId) : null;
+      const cwd = request.cwd ?? ws?.path ?? '/tmp/unknown';
+      const entry = {
+        sessionId,
+        cwd,
+        title: null,
+        running: false,
+        waitingUser: false,
+        blank: true,
+        pendingInput: [],
+        events: [],
+        updatedAt: FIXED.getTime() + seq * 1000,
+      };
+      store.set(sessionId, entry);
+      if (ws && Array.isArray(ws.sessionIds) && !ws.sessionIds.includes(sessionId)) {
+        ws.sessionIds.push(sessionId);
+      }
+      calls.created.push(request);
+      return { sessionId, agentPreset: request.agentPreset ?? null };
+    },
+    async rename({ sessionId, title }) {
+      const s = store.get(sessionId);
+      if (s) s.title = title;
+      calls.renamed.push({ sessionId, title });
+      return { title, seq: 1 };
+    },
+    async prompt({ sessionId, requestId, mode, text }) {
+      const s = store.get(sessionId);
+      s.blank = false;
+      s.running = true;
+      s.events.push({
+        event: {
+          seq: s.events.length + 1,
+          type: 'user/message',
+          data: { source: { rpcId: requestId }, content: [{ type: 'text', text }] },
+        },
+      });
+      calls.prompts.push({ sessionId, requestId, mode, text });
+      return { accepted: true };
+    },
+    async events({ sessionId }) {
+      return { records: store.get(sessionId)?.events ?? [], hasMore: false };
+    },
+    async isIdle(sessionId) {
+      return !store.get(sessionId)?.running;
+    },
+    async isBlankSession(sessionId) {
+      return store.get(sessionId)?.blank === true;
+    },
+  };
+}
+
+async function setupEnv(t) {
+  const scratch = await mkdtemp(path.join(os.tmpdir(), 'fleet-v03-tp-'));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const wsResearch = path.join(scratch, 'my-deep-research');
+  const wsDsh = path.join(scratch, 'dsh');
+  await mkdir(path.join(wsResearch, '.memory'), { recursive: true });
+  await mkdir(wsDsh, { recursive: true });
+  await writeFile(
+    path.join(wsResearch, '.memory', 'NOW.md'),
+    '# NOW\n\n> 更新日期：2026-11-27\n\n## 当前主线\n- 完成论文 RSS 抓取去重\n- 收尾每日播客生成脚本\n\n## 下一步待办\n- [ ] 补齐 arXiv API 重试退避\n- [ ] 校验本地 Whisper 模型路径\n',
+    'utf8',
+  );
+  await writeFile(
+    path.join(wsDsh, 'README.md'),
+    '# DSH\n\nDeepSeek Harness 插件宿主与客户端工作台。\n',
+    'utf8',
+  );
+
+  const registry = fakeRegistry([
+    { id: 'ws-research', path: wsResearch, title: 'my-deep-research', sessionIds: [] },
+    { id: 'ws-dsh', path: wsDsh, title: 'dsh', sessionIds: [] },
+  ]);
+  const sessions = fakeSessions(registry);
+  const service = new SuperagentFleetService({
+    controlRoot: path.join(scratch, 'fleet-home'),
+    workspaceRegistry: registry,
+    sessions,
+    now: () => FIXED,
+  });
+  await service.bootstrap();
+  await service.adoptWorkspace({ workspaceId: 'ws-research' });
+  await service.adoptWorkspace({ workspaceId: 'ws-dsh' });
+  return { scratch, wsResearch, wsDsh, registry, sessions, service };
+}
+
+test('零污染纯净跳转：不注入项目 Bot 记忆或护栏，不创建 docs/active 与 plan.md', async (t) => {
+  const { service, sessions, wsResearch } = await setupEnv(t);
+  const projBot = (await service.listDiscoveredWorkspaces()).find((w) => w.id === 'ws-research').projectBotId;
+  await service.addFleetMemory({ botId: projBot, kind: 'rule', content: '绝对不该泄漏给目标工作区的私房话' });
+
+  const launched = await service.launchSession({
+    text: '我想去 my deepresearch 讨论记忆架构与播客脚本',
+  });
+  assert.equal(launched.ok, true);
+  assert.equal(launched.mode, 'session');
+  assert.equal(launched.workspaceId, 'ws-research');
+  assert.equal(sessions.calls.prompts.length, 1);
+  assert.equal(sessions.calls.prompts[0].text, '我想去 my deepresearch 讨论记忆架构与播客脚本');
+  assert.ok(!sessions.calls.prompts[0].text.includes('绝对不该泄漏'));
+  assert.ok(!sessions.calls.prompts[0].text.includes('plan.md'));
+  assert.equal(existsSync(path.join(wsResearch, 'docs', 'active')), false);
+  assert.equal(existsSync(path.join(service.controlRoot, 'registry.json')), false);
+});
+
+test('纯导航跳转返回 blank，不发送多余开场消息', async (t) => {
+  const { service, sessions } = await setupEnv(t);
+  const res = await service.launchSession({ text: '我想去 dsh 改一下' });
+  assert.equal(res.ok, true);
+  assert.equal(res.mode, 'blank');
+  assert.equal(res.workspaceId, 'ws-dsh');
+  assert.equal(sessions.calls.prompts.length, 0);
+});
+
+test('专家 Bot 校验、未知意图沙箱兜底、歧义返回 candidates', async (t) => {
+  const { service, registry, scratch } = await setupEnv(t);
+  const projBot = (await service.listDiscoveredWorkspaces()).find((w) => w.id === 'ws-dsh').projectBotId;
+  const expert = (await service.createFleetBot({ name: '架构专家', kind: 'expert' })).bot;
+
+  // 严禁传项目 Bot 到 expertBotIds
+  await assert.rejects(
+    () => service.launchSession({ workspaceId: 'ws-dsh', text: 'hello', expertBotIds: [projBot] }),
+    (e) => e.code === 'INVALID_INPUT',
+  );
+  // 允许传 expert Bot
+  const okExpert = await service.launchSession({ workspaceId: 'ws-dsh', text: '做个架构评审', expertBotIds: [expert.id] });
+  assert.equal(okExpert.mode, 'session');
+
+  // 明显无归属提问自动进 fleet-sandbox
+  const sb = await service.launchSession({ text: '帮我查一下明年端午节是星期几' });
+  assert.equal(sb.ok, true);
+  assert.equal(sb.mode, 'session');
+  assert.equal(sb.isSandbox, true);
+  assert.equal(sb.workspaceName, 'fleet-sandbox');
+
+  // 双同名关键词触发 candidates 澄清
+  const wsResearchV2 = path.join(scratch, 'my-deep-research-v2');
+  await mkdir(wsResearchV2, { recursive: true });
+  await registry.create(wsResearchV2, 'my-deep-research-v2');
+  const ambig = await service.launchSession({ text: '打开 research 看一下进度' });
+  assert.equal(ambig.ok, true);
+  assert.equal(ambig.mode, 'candidates');
+  assert.ok(ambig.candidates.some((c) => c.workspaceId === 'ws-research'));
+  assert.ok(ambig.candidates.some((c) => c.workspaceId === 'sandbox'));
+});
+
+test('同工作区支持多会话并发，不存在 WORKSPACE_BUSY 阻塞', async (t) => {
+  const { service } = await setupEnv(t);
+  const [a, b] = await Promise.all([
+    service.launchSession({ workspaceId: 'ws-dsh', text: '任务一：修前端样式' }),
+    service.launchSession({ workspaceId: 'ws-dsh', text: '任务二：跑接口单测' }),
+  ]);
+  assert.equal(a.mode, 'session');
+  assert.equal(b.mode, 'session');
+  assert.notEqual(a.sessionId, b.sessionId);
+});
+
+test('fleet_jump 工具与 jump-poll 一次性消费闭环', async (t) => {
+  const { service, sessions } = await setupEnv(t);
+  const router = await sessions.create({ cwd: service.controlRoot });
+  const tools = buildToolDefinitions(service);
+  const jumpTool = tools.find((x) => x.name === 'fleet_jump');
+
+  const res = await jumpTool.execute(
+    { text: '优化 my deepresearch 播客脚本' },
+    { agent: { id: router.sessionId } },
+  );
+  assert.equal(res.ok, true);
+  assert.equal(res.mode, 'session');
+  assert.equal(res.workspaceId, 'ws-research');
+
+  // jump-poll 路由首次消费拿到跳转目标，第二次为 null
+  const routes = buildRouteTable(service);
+  const pollRoute = routes.find((r) => r.path === '/api/superagent-fleet/jump-poll');
+  const r1 = await (await pollRoute.run({}, {}, { url: `http://localhost/api/superagent-fleet/jump-poll?sessionId=${router.sessionId}` })).json();
+  assert.equal(r1.ok, true);
+  assert.equal(r1.data.jump.sessionId, res.sessionId);
+
+  const r2 = await (await pollRoute.run({}, {}, { url: `http://localhost/api/superagent-fleet/jump-poll?sessionId=${router.sessionId}` })).json();
+  assert.equal(r2.data.jump, null);
+});
+
+test('panelHome 全景提取 .memory/NOW.md 与 0-Token 行动建议 + advisor 降级简报 + project Bot 直聊', async (t) => {
+  const { service, sessions, wsDsh } = await setupEnv(t);
+  // 造一个等待用户回答的会话与一个运行中的会话
+  const sWait = await sessions.create({ cwd: wsDsh, workspaceId: 'ws-dsh' });
+  const waitEntry = sessions.store.get(sWait.sessionId);
+  waitEntry.blank = false;
+  waitEntry.waitingUser = true;
+  waitEntry.pendingInput = [{ prompt: '确认迁移方案 A 还是 B？' }];
+
+  const sRun = await sessions.create({ cwd: wsDsh, workspaceId: 'ws-dsh' });
+  const runEntry = sessions.store.get(sRun.sessionId);
+  runEntry.blank = false;
+  runEntry.running = true;
+
+  const home = await service.panelHome();
+  assert.equal(home.ok, true);
+  assert.equal(home.defaultHomeScreen, true);
+  assert.equal(home.activeSessions.length, 2);
+  assert.equal(home.activeSessions[0].sessionId, sWait.sessionId, '等待拍板的会话排在最前');
+  assert.equal(home.activeSessions[0].pendingQuestion, '确认迁移方案 A 还是 B？');
+
+  const researchProj = home.projects.find((p) => p.id === 'ws-research');
+  assert.equal(researchProj.nowDigest.updatedDate, '2026-11-27');
+  assert.ok(researchProj.nowDigest.summaryItems.some((x) => x.includes('RSS')));
+  assert.ok(researchProj.nowDigest.todoItems.some((x) => x.includes('arXiv')));
+
+  assert.ok(home.suggestions.some((s) => s.kind === 'waiting' && s.sessionId === sWait.sessionId));
+  assert.ok(home.suggestions.some((s) => s.kind === 'memory-todo' && s.workspaceId === 'ws-research'));
+
+  // 智能参谋生成：假会话未回复时快速安全降级为 deterministic 简报
+  const briefing = await service.generateSmartBriefing({ timeoutMs: 100 });
+  assert.equal(briefing.ok, true);
+  assert.equal(briefing.source, 'deterministic');
+  assert.ok(Array.isArray(briefing.items) && briefing.items.length >= 1);
+
+  // 智能参谋 LLM JSON 解析路径验证
+  const origPrompt = sessions.prompt;
+  sessions.prompt = async (req) => {
+    const res = await origPrompt(req);
+    const s = sessions.store.get(req.sessionId);
+    s.running = false;
+    s.events.push({
+      event: {
+        seq: s.events.length + 1,
+        type: 'assistant/message',
+        data: {
+          message: {
+            content: [{
+              type: 'text',
+              text: JSON.stringify({
+                headline: '优先响应 DSH 等待审批的迁移提问，其次推进 my-deep-research',
+                items: [
+                  {
+                    priority: 'high',
+                    workspaceId: 'ws-research',
+                    title: '补齐 arXiv API 重试退避',
+                    reason: '来自 NOW.md 待办',
+                    prompt: '推进 arXiv API 重试退避实现',
+                  },
+                ],
+              }),
+            }],
+          },
+        },
+      },
+    });
+    return res;
+  };
+  const llmBriefing = await service.generateSmartBriefing({ timeoutMs: 1000 });
+  sessions.prompt = origPrompt;
+  assert.equal(llmBriefing.ok, true);
+  assert.equal(llmBriefing.source, 'llm');
+  assert.match(llmBriefing.headline, /my-deep-research/);
+  assert.equal(llmBriefing.items[0].workspaceId, 'ws-research');
+
+  // project Bot 直聊不再报错 CHAT_UNSUPPORTED
+  const projBotId = researchProj.projectBotId;
+  const chatStatus = await service.getBotChatStatus({ botId: projBotId });
+  assert.equal(chatStatus.supported, true);
+  const chatCreated = await service.ensureBotChatSession({ botId: projBotId });
+  assert.equal(chatCreated.created, true);
+  assert.equal(sessions.store.get(chatCreated.sessionId).cwd, researchProj.path);
+});

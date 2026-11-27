@@ -26,7 +26,8 @@ export const BOT_KINDS = Object.freeze(['project', 'expert']);
 // 新增文档收编（fleet_bot_ingest_doc）与密钥分级放行（L1 禁密钥、L2 提示后按需放行）。
 // v12 = 2026-11-26 接管与记忆彻底解耦（adopt 默认零侵入 + 自动提取路由名片；
 // 新增 fleet_workspace_memory_init 独立开启 .memory/ 与 fleet_workspace_profile_refresh 刷新路由名片）。
-export const AGENTS_DOC_VERSION = 12;
+// v13 = 2026-11-27 极简重构：砍掉 Task 状态机与工单，主工作区只负责分诊跳转（fleet_jump）与全局记忆管理。
+export const AGENTS_DOC_VERSION = 13;
 
 // ---------- 记忆模型 v2（第三阶段 P3-1 / D-031）----------
 // 四类：rule（它遵守的规则）/ profile（它对项目的了解）/ experience（它做过的事）/ belief（它的判断）。
@@ -243,6 +244,7 @@ export class FleetHome {
     if (!existsSync(this.settingsFile)) {
       await writeJsonAtomic(this.settingsFile, {
         version: SETTINGS_VERSION,
+        defaultHomeScreen: true,
         adoptedWorkspaces: {},
         ignoredWorkspacePaths: [],
         agentsVersion: null,
@@ -259,13 +261,13 @@ export class FleetHome {
         initializedAt: null,
         globalMemoryRoot: null,
         sandboxWorkspacePath: null,
+        defaultHomeScreen: true,
         adoptedWorkspaces: {},
         ignoredWorkspacePaths: [],
         agentsVersion: null,
-        defaultDocsBase: 'workspace',
+        sensitivePaths: ['~/.ssh', '.credentials.yaml', '.env'],
       };
     }
-    // 主会话登记已废除（2026-11-19：主工作区即主对话）；旧文件里的 router/routerHistory 字段按白名单忽略。
     return {
       version: SETTINGS_VERSION,
       initializedConfirmed: value.initializedConfirmed === true,
@@ -276,29 +278,14 @@ export class FleetHome {
       sandboxWorkspacePath: typeof value.sandboxWorkspacePath === 'string' && value.sandboxWorkspacePath.trim()
         ? value.sandboxWorkspacePath.trim()
         : null,
+      defaultHomeScreen: value.defaultHomeScreen !== false,
       adoptedWorkspaces: isRecord(value.adoptedWorkspaces) ? value.adoptedWorkspaces : {},
       ignoredWorkspacePaths: Array.isArray(value.ignoredWorkspacePaths) ? value.ignoredWorkspacePaths : [],
       // null = 从未写过规则文件；写入时记录 AGENTS_DOC_VERSION。
       agentsVersion: typeof value.agentsVersion === 'number' ? value.agentsVersion : null,
-      // ---- 第四阶段（P4-1/P4-2/P4-3）----
-      // 档位自动选择：auto=false 回退手动（沿用任务 modelTier 与阶段预设）。
-      tierPolicy: isRecord(value.tierPolicy)
-        ? { auto: value.tierPolicy.auto !== false, overrides: isRecord(value.tierPolicy.overrides) ? value.tierPolicy.overrides : {} }
-        : { auto: true, overrides: {} },
-      // 最近 20 次档位选择（设置页只读展示）。
-      tierLog: (Array.isArray(value.tierLog) ? value.tierLog : []).filter(isRecord).slice(0, 20),
-      // 敏感路径：派发正文要求执行会话触碰前先确认（P4-2 §3.2）。
       sensitivePaths: Array.isArray(value.sensitivePaths) && value.sensitivePaths.length > 0
         ? value.sensitivePaths.map(String)
         : ['~/.ssh', '.credentials.yaml', '.env'],
-      // 主动通知（P4-3）：默认关；同任务只发一次。
-      notifyOnDone: value.notifyOnDone === true,
-      notifiedTasks: (Array.isArray(value.notifiedTasks) ? value.notifiedTasks : []).map(String).slice(0, 200),
-      // 任务文档挂载根策略（2026-11-25 废除「不污染工作区」假红线）：默认 'workspace'（业务仓库 docs/active/），
-      // 避免 workspace-write 执行会话写控制目录触发反复越权审批；仅显式 'control' 才落控制目录。
-      defaultDocsBase: ['control', 'workspace', 'auto'].includes(value.defaultDocsBase) ? value.defaultDocsBase : 'workspace',
-      // 共享记忆同步业务仓库（2026-11-22 UX 模块五）：默认开，可在设置页关。
-      syncSharedMemoryToRepo: value.syncSharedMemoryToRepo !== false,
     };
   }
 

@@ -1293,3 +1293,70 @@ export async function dreamWorkspaceMemory(workspacePath, {
 }
 
 export const dreamDirectoryMemory = dreamWorkspaceMemory;
+
+function stripMarkdownFormatting(text) {
+  return String(text ?? '')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// 从工作区 .memory/NOW.md 提取轻量结构化摘要与待办，供主控台全景与智能参谋使用（0 Token）。
+export async function readWorkspaceNowDigest(wsPath) {
+  if (typeof wsPath !== 'string' || !wsPath.trim()) return null;
+  const nowPath = path.join(path.resolve(wsPath), '.memory', 'NOW.md');
+  const raw = await readTextOrNull(nowPath);
+  if (raw === null) return null;
+
+  const dateMatch = /更新日期[：:]\s*(\d{4}-\d{2}-\d{2})/.exec(raw);
+  const updatedDate = dateMatch ? dateMatch[1] : null;
+  const summaryItems = [];
+  const todoItems = [];
+  const todoSeen = new Set();
+
+  let inTodoSection = false;
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    if (/^#{1,3}\s+/.test(trimmed)) {
+      inTodoSection = /开放|待办|下一步|已知边界|todo|next|open/i.test(trimmed);
+      continue;
+    }
+    if (trimmed.startsWith('>')) continue;
+
+    const unchecked = /^-\s*\[\s\]\s+(.+)$/.exec(trimmed);
+    if (unchecked) {
+      const clean = stripMarkdownFormatting(unchecked[1]).slice(0, 120);
+      if (clean && !todoSeen.has(clean) && todoItems.length < 4) {
+        todoSeen.add(clean);
+        todoItems.push(clean);
+      }
+      continue;
+    }
+
+    const bullet = /^[-*]\s+(.+)$/.exec(trimmed) || /^\d+\.\s+(.+)$/.exec(trimmed);
+    if (!bullet) continue;
+    const clean = stripMarkdownFormatting(bullet[1]);
+    if (!clean) continue;
+
+    if (inTodoSection) {
+      const clipped = clean.slice(0, 120);
+      if (!todoSeen.has(clipped) && todoItems.length < 4) {
+        todoSeen.add(clipped);
+        todoItems.push(clipped);
+      }
+    } else if (summaryItems.length < 3) {
+      summaryItems.push(clean.slice(0, 100));
+    }
+  }
+
+  return {
+    exists: true,
+    updatedDate,
+    summaryItems,
+    todoItems,
+  };
+}

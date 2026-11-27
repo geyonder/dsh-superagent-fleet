@@ -215,7 +215,7 @@ test('Router 瘦身与统一可复用沙箱工作区路由 + HTTP 路由集成',
   assert.equal(service.readRouterDirectorySection(otherCtx), '');
 
   // 无归属重任务落入统一沙箱工作区
-  const d1 = await service.dispatchFromRouter({ text: '做个临时性能基准测试', useSandbox: true });
+  const d1 = await service.launchSession({ text: '做个临时性能基准测试', useSandbox: true });
   assert.equal(d1.ok, true);
   assert.equal(d1.workspaceName, 'fleet-sandbox');
 
@@ -228,10 +228,10 @@ test('Router 瘦身与统一可复用沙箱工作区路由 + HTTP 路由集成',
   assert.equal(bpRes.ok, true);
   assert.equal(bpRes.data.initializedConfirmed, true);
 
-  // 工具 smoke：registerTools 不抛且包含 fleet_dispatch.use_sandbox 与 fleet_memory_dream.episode
+  // 工具 smoke：registerTools 不抛且包含 fleet_jump.use_sandbox 与 fleet_memory_dream.episode
   const tools = registerTools({ tools: { register: () => () => {} }, effect: (fn) => fn() }, service);
-  const dispatchTool = tools.find((x) => x.name === 'fleet_dispatch');
-  assert.ok(dispatchTool.parameters.properties.use_sandbox);
+  const jumpTool = tools.find((x) => x.name === 'fleet_jump');
+  assert.ok(jumpTool.parameters.properties.use_sandbox);
   const dreamTool = tools.find((x) => x.name === 'fleet_memory_dream');
   assert.ok(dreamTool.parameters.properties.episode);
 });
@@ -346,20 +346,16 @@ test('路由名片提取/刷新、密钥防护、新工具路由与 skipAgentsIn
   await assert.rejects(() => service.refreshWorkspaceProfile({ workspaceId: 'proj-a' }), (e) => e.code === 'SECRET_DETECTED');
   await assert.rejects(() => service.refreshWorkspaceProfile({ workspaceId: 'proj-a', description: 'use ghp_1234567890abcdefghij1234567890' }), (e) => e.code === 'SECRET_DETECTED');
 
-  // skipAgentsIndex：工作区派发不重复塞长 AGENTS.md 正文，保留预算给 .memory/NOW.md
+  // skipAgentsIndex：目录型 Bot 读取跳过长 AGENTS.md 正文，保留预算给 .memory/NOW.md
   await service.initWorkspaceMemory({ workspaceId: 'proj-a', userConfirmed: true });
   const longRules = `# Project A\n\n<!-- memory-protocol: v1 -->\n` + Array.from({ length: 40 }, (_, i) => `- 规则条目 ${i + 1}: 保持代码整洁`).join('\n');
   await writeFile(path.join(wsA, 'AGENTS.md'), longRules, 'utf8');
   await writeFile(path.join(wsA, '.memory', 'NOW.md'), '# NOW\n\n- 当前正在推进 RSS 解析优化\n', 'utf8');
   const projABot = (await service.listDiscoveredWorkspaces()).find((w) => w.id === 'proj-a').projectBotId;
-  const botMeta = await service.home.getBot(projABot);
-  const dispatchBody = await service.renderRouterDispatchBody('修复 RSS 解析', [botMeta], {
-    targetWorkspaceDshId: 'proj-a',
-    targetWorkspacePath: wsA,
-  });
-  assert.doesNotMatch(dispatchBody, /规则条目 40/, '同仓派发不应重复全文注入长 AGENTS.md');
-  assert.match(dispatchBody, /宿主已原生加载/);
-  assert.match(dispatchBody, /当前正在推进 RSS 解析优化/);
+  const ctxRes = await service.getFleetBotContext({ botId: projABot, skipAgentsIndex: true });
+  assert.doesNotMatch(ctxRes.context, /规则条目 40/, 'skipAgentsIndex 不重复注入长 AGENTS.md');
+  assert.match(ctxRes.context, /宿主已原生加载/);
+  assert.match(ctxRes.context, /当前正在推进 RSS 解析优化/);
 
   // 新路由 smoke
   const routes = buildRouteTable(service);

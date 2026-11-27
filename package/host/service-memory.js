@@ -1,12 +1,10 @@
-// Bot、记忆、建 Bot 提案、Bot 直接对话、双层记忆同步、Dream 与旧领域胶囊迁移（从 service.js 拆出）。
+// Bot、记忆、建 Bot 提案、Bot 直接对话、Dream 与目录文档收编（从 service.js 拆出）。
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 
-import { canonicalize } from './registry.js';
-import { botRunbookSeed, botStateSeed } from './templates.js';
 import { detectSecret, isProposalExpired, memorySimilarity } from './home.js';
-import { atomicWriteAbs, FleetServiceError, MAX_BOT_FILE_CHARS, readdirOrEmptyLocal } from './service-shared.js';
+import { atomicWriteAbs, canonicalize, FleetServiceError, readdirOrEmptyLocal } from './service-shared.js';
 import {
   readWorkspaceMemory,
   writeWorkspaceMemoryEntry,
@@ -16,8 +14,6 @@ import {
   renderDirectoryBotContext,
   ingestDocToBotDirectory,
 } from './workspace-memory.js';
-
-const MAX_PLAN_BYTES = 256 * 1024;
 
 // 建 Bot 提案 id 白名单（§2.1）：合法格式为 `bp-<ISO 时间戳(含:/.-)>-<6 位小写随机>`。
 const SAFE_PROPOSAL_ID = /^bp-\d{4}-\d{2}-\d{2}T[\d:.-]+Z-[a-z0-9]{6}$/;
@@ -29,14 +25,6 @@ function assertSafeProposalId(proposalId) {
 
 function botProposalsDir(svc) {
   return path.join(svc.controlRoot, '.fleet', 'bot-proposals');
-}
-
-function splitCapsuleState(text) {
-  return String(text)
-    .split(/\n(?=#{1,3}\s|\n)/)
-    .map((p) => p.replace(/^#{1,3}\s.*$/m, '').trim())
-    .filter((p) => p.length > 0 && !/^（?本文件是/.test(p))
-    .map((p) => p.replace(/\s+/g, ' ').slice(0, 300));
 }
 
 function memoryIdentifiers(text) {
@@ -189,100 +177,6 @@ export async function addFleetMemory(svc, { botId, kind, content, source, ref, m
   return { ok: true, entry, duplicateOf };
 }
 
-// ---------- P4-5 迁移工具：旧胶囊 01-bots/ → Fleet Bot 记忆 ----------
-
-export async function migrateLegacyCapsules(svc, { dryRun = true } = {}) {
-  const store = svc.requireStore();
-  const capsulesDir = path.join(svc.controlRoot, '01-bots');
-  const plan = { capsules: [], tasks: 0, notes: [] };
-  if (!existsSync(capsulesDir)) {
-    return { ok: true, dryRun, plan, message: '没有 01-bots/ 目录，无需迁移。' };
-  }
-  const ids = (await readdirOrEmptyLocal(capsulesDir))
-    .filter((name) => /^[a-z0-9][a-z0-9._-]{0,63}$/.test(name));
-  const existingBots = await svc.home.listBots();
-  for (const id of ids) {
-    const statePath = path.join(capsulesDir, id, 'state.md');
-    const runbookPath = path.join(capsulesDir, id, 'runbook.md');
-    const state = existsSync(statePath) ? await readFile(statePath, 'utf8').catch(() => '') : '';
-    const runbook = existsSync(runbookPath) ? await readFile(runbookPath, 'utf8').catch(() => '') : '';
-    const paragraphs = splitCapsuleState(state);
-    const existing = existingBots.find((b) => b.id === id);
-    plan.capsules.push({
-      botId: id,
-      existed: Boolean(existing),
-      profileEntries: paragraphs,
-      runbookAppended: runbook.trim().length > 0,
-    });
-  }
-  const registry = await store.readRegistry();
-  plan.tasks = registry.tasks.filter((t) => t.payload.origin == null).length;
-  plan.notes.push('执行时：01-bots/ 整体改名为 01-bots.migrated/（不删除）');
-  if (dryRun === true) {
-    return { ok: true, dryRun: true, plan, message: `干跑完成：${plan.capsules.length} 个胶囊、${plan.tasks} 个旧任务可迁移。确认后执行。` };
-  }
-  const applied = [];
-  for (const capsule of plan.capsules) {
-    let botId = capsule.botId;
-    const existing = await svc.home.getBot(botId);
-    if (existing) {
-      applied.push({ botId, skipped: 'fleet bot already exists' });
-      continue;
-    }
-    const bot = await svc.home.createBot({
-      name: botId,
-      kind: 'expert',
-      description: `由旧领域胶囊 01-bots/${botId} 迁移。`,
-      instructions: `# ${botId}\n\n（职责说明迁移自 01-bots/${botId}；领域规约见下方追加段。）\n`,
-    });
-    botId = bot.id;
-    let added = 0;
-    for (const paragraph of capsule.profileEntries) {
-      try {
-        await svc.home.addMemoryEntry(bot.id, {
-          kind: 'profile', mode: 'evidence', content: paragraph,
-          source: { type: 'legacy', ref: `01-bots/${capsule.botId}/state.md` },
-        });
-        added += 1;
-      } catch { /* 单条失败跳过（去重提示等） */ }
-    }
-    if (capsule.runbookAppended) {
-      const runbookText = await readFile(path.join(capsulesDir, capsule.botId, 'runbook.md'), 'utf8').catch(() => '');
-      const current = await readFile(path.join(svc.home.botDir(bot.id), 'instructions.md'), 'utf8').catch(() => '');
-      await atomicWriteAbs(
-        path.join(svc.home.botDir(bot.id), 'instructions.md'),
-        `${current.replace(/\s*$/, '')}\n\n---\n\n## 领域规约（迁移自 01-bots/${capsule.botId}/runbook.md）\n\n${runbookText}`,
-      );
-      await svc.home.updateBot(bot.id, {});
-    }
-    applied.push({ botId: bot.id, addedProfiles: added, runbookAppended: capsule.runbookAppended });
-  }
-  let tasksPatched = 0;
-  for (const entry of registry.tasks) {
-    if (entry.payload.origin == null) {
-      entry.payload.origin = 'legacy';
-      entry.revision += 1;
-      tasksPatched += 1;
-    }
-  }
-  await atomicWriteAbs(path.join(svc.controlRoot, 'registry.json'), `${canonicalize(registry)}\n`);
-  const migratedDir = path.join(svc.controlRoot, '01-bots.migrated');
-  let renamed = false;
-  try {
-    await rename(capsulesDir, migratedDir);
-    renamed = true;
-  } catch { /* 已被并发迁移：跳过 */ }
-  const report = { at: svc.now().toISOString(), applied, tasksPatched, renamed };
-  await atomicWriteAbs(
-    path.join(svc.controlRoot, '.fleet', 'operations', `migrate-legacy-${Date.now()}.json`),
-    `${canonicalize(report)}\n`,
-  );
-  return {
-    ok: true, dryRun: false, applied, tasksPatched, renamed,
-    message: `迁移完成：${applied.length} 个胶囊、${tasksPatched} 个旧任务补 origin；旧目录已改名 01-bots.migrated/。报告在 .fleet/operations/。`,
-  };
-}
-
 // ---------- 一句话建 Bot（P3-6，D-031 §7）：提案 → 用户确认 → 落盘 ----------
 
 export async function proposeBotCreation(svc, { name, description = '', instructions = '', initialRules = [], capabilities = [] } = {}) {
@@ -431,22 +325,13 @@ async function latestWorkspaceChatSession(svc, ws) {
   if (!svc.sessions || typeof svc.sessions.list !== 'function') return null;
   let list = [];
   try { list = await svc.sessions.list(); } catch { return null; }
-  const busy = new Set();
-  try {
-    const registry = await svc.requireStore().readRegistry();
-    for (const t of registry.tasks) {
-      if (t.payload.activeSessionId && ['planned', 'active', 'blocked'].includes(t.payload.status)) {
-        busy.add(t.payload.activeSessionId);
-      }
-    }
-  } catch { /* registry 不可用：尽力而为，不做占用排除 */ }
   const ids = new Set(Array.isArray(ws.sessionIds) ? ws.sessionIds : []);
   const wsPath = path.resolve(ws.path);
   const candidates = (Array.isArray(list) ? list : []).filter((s) =>
     typeof s?.cwd === 'string'
-    && (ids.has(s.sessionId) || path.resolve(s.cwd) === wsPath)
-    && !busy.has(s.sessionId));
-  candidates.sort((a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')));
+    && s.blank !== true
+    && (ids.has(s.sessionId) || path.resolve(s.cwd) === wsPath));
+  candidates.sort((a, b) => Number(b.updatedAt ?? 0) - Number(a.updatedAt ?? 0));
   return candidates[0] ?? null;
 }
 
@@ -456,8 +341,16 @@ export async function getBotChatStatus(svc, { botId } = {}) {
   }
   const bot = await svc.home.getBot(botId);
   if (!bot) throw new FleetServiceError('BOT_NOT_FOUND', `fleet bot not found: ${botId}`);
-  if (bot.kind === 'project' && bot.workspaceId) {
-    const ws = (await svc.listDiscoveredWorkspaces()).find((w) => w.id === bot.workspaceId);
+  if (bot.kind === 'project') {
+    const discovered = await svc.listDiscoveredWorkspaces();
+    let ws = (bot.workspaceId ? discovered.find((w) => w.id === bot.workspaceId) : null)
+      ?? (bot.workspacePath ? discovered.find((w) => path.resolve(w.path) === path.resolve(bot.workspacePath)) : null);
+    if (!ws && bot.workspacePath && existsSync(bot.workspacePath) && svc.workspaceRegistry?.create) {
+      try {
+        const createdWs = await svc.workspaceRegistry.create(bot.workspacePath, bot.name);
+        if (createdWs) ws = { id: createdWs.id, path: createdWs.path ?? bot.workspacePath, title: createdWs.title ?? bot.name, sessionIds: [] };
+      } catch { /* 忽略登记失败 */ }
+    }
     if (ws) {
       const latest = await latestWorkspaceChatSession(svc, ws);
       return {
@@ -469,10 +362,22 @@ export async function getBotChatStatus(svc, { botId } = {}) {
         workspaceId: ws.id,
         chatSessionId: latest?.sessionId ?? null,
         exists: Boolean(latest),
-        title: `Bot · ${bot.name}`,
+        title: ws.title || `Bot · ${bot.name}`,
         cwd: ws.path,
       };
     }
+    return {
+      ok: true,
+      botId,
+      botName: bot.name,
+      supported: false,
+      kind: 'project',
+      workspaceId: bot.workspaceId ?? null,
+      chatSessionId: null,
+      exists: false,
+      title: `Bot · ${bot.name}`,
+      cwd: bot.workspacePath ?? null,
+    };
   }
   const botDir = await resolveBotWorkspacePath(svc, bot);
   const raw = await svc.home.readBotRaw(botId);
@@ -1193,136 +1098,4 @@ export async function dreamWorkspace(svc, {
     }
     throw err;
   }
-}
-
-// ---------- 领域 Bot 胶囊（阶段 D / D-017） ----------
-
-function legacyBotDir(svc, botId) {
-  if (typeof botId !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(botId)) {
-    throw new FleetServiceError('INVALID_INPUT', `invalid bot id: ${String(botId)}`);
-  }
-  return path.join(svc.controlRoot, '01-bots', botId);
-}
-
-export async function listBots(svc) {
-  const dir = path.join(svc.controlRoot, '01-bots');
-  const entries = await readdirOrEmptyLocal(dir);
-  const bots = [];
-  for (const botId of entries.filter((name) => /^[a-z0-9][a-z0-9._-]{0,63}$/.test(name)).sort()) {
-    const statePath = path.join(dir, botId, 'state.md');
-    let updatedAt = null;
-    try {
-      updatedAt = (await stat(statePath)).mtime.toISOString();
-    } catch { /* state.md 缺失时保持 null */ }
-    bots.push({ botId, updatedAt, hasRunbook: existsSync(path.join(dir, botId, 'runbook.md')) });
-  }
-  return bots;
-}
-
-export async function createBot(svc, { botId } = {}) {
-  const dir = legacyBotDir(svc, botId);
-  if (existsSync(dir)) {
-    throw new FleetServiceError('BOT_EXISTS', `bot capsule already exists: ${botId}`);
-  }
-  await mkdir(path.join(dir), { recursive: true });
-  await atomicWriteAbs(path.join(dir, 'state.md'), botStateSeed(botId));
-  await atomicWriteAbs(path.join(dir, 'runbook.md'), botRunbookSeed(botId));
-  return { ok: true, botId, statePath: `01-bots/${botId}/state.md`, runbookPath: `01-bots/${botId}/runbook.md` };
-}
-
-export async function getBot(svc, { botId } = {}) {
-  const dir = legacyBotDir(svc, botId);
-  const state = await readFile(path.join(dir, 'state.md'), 'utf8').catch(() => {
-    throw new FleetServiceError('BOT_NOT_FOUND', `bot capsule does not exist: ${botId}`);
-  });
-  const runbook = await readFile(path.join(dir, 'runbook.md'), 'utf8').catch(() => null);
-  return { ok: true, botId, state, runbook };
-}
-
-export async function renderBotContext(svc, botIds) {
-  const ids = Array.isArray(botIds) ? botIds : [];
-  if (ids.length === 0) return '';
-  const blocks = [];
-  for (const botId of ids) {
-    const dir = legacyBotDir(svc, botId);
-    const state = await readFile(path.join(dir, 'state.md'), 'utf8').catch(() => null);
-    if (state === null) continue;
-    const runbook = await readFile(path.join(dir, 'runbook.md'), 'utf8').catch(() => '');
-    blocks.push([
-      `## 领域胶囊 @${botId}（只读上下文）`,
-      '',
-      '### state.md（领域活状态账本）',
-      '',
-      state.slice(0, MAX_BOT_FILE_CHARS),
-      '',
-      runbook ? `### runbook.md（领域操作规约）\n\n${runbook.slice(0, MAX_BOT_FILE_CHARS)}` : '',
-      '',
-      `### 写回规则（@${botId}）`,
-      '',
-      `如需更新该领域账本：把完整的新 state.md 内容写入任务目录的 bot-patch-${botId}.md 文件（业务仓库内，可直接写）。`,
-      '不要试图直接修改控制目录的 01-bots/； Fleet 会在用户确认后原子写回，你的提案文件会被归档留痕。',
-    ].filter(Boolean).join('\n'));
-  }
-  return blocks.join('\n\n---\n\n');
-}
-
-export async function listBotPatches(svc, { taskId } = {}) {
-  const store = svc.requireStore();
-  const entry = await store.getTask(taskId);
-  if (!entry) throw new FleetServiceError('TASK_NOT_FOUND', `no such taskId: ${String(taskId)}`);
-  if (!entry.payload.planPath) throw new FleetServiceError('INVALID_INPUT', 'task has no plan directory yet');
-  const dir = path.dirname(await svc.taskDocPath(entry.payload, entry.payload.planPath));
-  const names = await readdirOrEmptyLocal(dir);
-  const patches = [];
-  for (const name of names) {
-    const match = /^bot-patch-([a-z0-9][a-z0-9._-]{0,63})\.md$/.exec(name);
-    if (!match) continue;
-    try {
-      const info = await stat(path.join(dir, name));
-      const text = await readFile(path.join(dir, name), 'utf8');
-      patches.push({ botId: match[1], file: name, bytes: info.size, content: text.slice(0, MAX_PLAN_BYTES) });
-    } catch { /* 读取失败跳过 */ }
-  }
-  return { ok: true, taskId, mounted: entry.payload.bots ?? [], patches };
-}
-
-export async function applyBotPatch(svc, { taskId, botId, userConfirmed } = {}) {
-  if (userConfirmed !== true) {
-    throw new FleetServiceError('CONFIRMATION_REQUIRED', 'bot patch apply requires explicit user confirmation');
-  }
-  const store = svc.requireStore();
-  const entry = await store.getTask(taskId);
-  if (!entry) throw new FleetServiceError('TASK_NOT_FOUND', `no such taskId: ${String(taskId)}`);
-  if (!(entry.payload.bots ?? []).includes(botId)) {
-    throw new FleetServiceError('BOT_NOT_MOUNTED', `bot ${botId} is not mounted on task ${taskId}`);
-  }
-  const dir = path.dirname(await svc.taskDocPath(entry.payload, entry.payload.planPath));
-  const proposalPath = path.join(dir, `bot-patch-${botId}.md`);
-  let content;
-  try {
-    content = await readFile(proposalPath, 'utf8');
-  } catch {
-    throw new FleetServiceError('BOT_PATCH_MISSING', `no proposal file for ${botId}: bot-patch-${botId}.md`);
-  }
-  if (content.trim().length === 0) {
-    throw new FleetServiceError('INVALID_INPUT', `proposal for ${botId} is empty`);
-  }
-  const statePath = path.join(svc.controlRoot, '01-bots', botId, 'state.md');
-  if (!existsSync(statePath)) {
-    throw new FleetServiceError('BOT_NOT_FOUND', `bot capsule does not exist: ${botId}`);
-  }
-  await atomicWriteAbs(statePath, content);
-  const receiptName = `bot-patch-applied-${taskId}-${botId}-${Date.now()}.md`;
-  await atomicWriteAbs(path.join(svc.controlRoot, '.fleet', 'operations', receiptName), content);
-  await rm(proposalPath, { force: true });
-  return { ok: true, taskId, botId, bytes: Buffer.byteLength(content, 'utf8'), receipt: `.fleet/operations/${receiptName}` };
-}
-
-export async function rejectBotPatch(svc, { taskId, botId } = {}) {
-  const store = svc.requireStore();
-  const entry = await store.getTask(taskId);
-  if (!entry) throw new FleetServiceError('TASK_NOT_FOUND', `no such taskId: ${String(taskId)}`);
-  const dir = path.dirname(await svc.taskDocPath(entry.payload, entry.payload.planPath));
-  await rm(path.join(dir, `bot-patch-${botId}.md`), { force: true });
-  return { ok: true, taskId, botId, rejected: true };
 }

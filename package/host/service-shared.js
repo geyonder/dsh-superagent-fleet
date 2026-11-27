@@ -38,6 +38,10 @@ export function isPlainRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+export function canonicalize(value) {
+  return JSON.stringify(value, null, 2);
+}
+
 export async function workspaceTitleMap(svc) {
   const map = new Map();
   try {
@@ -45,12 +49,6 @@ export async function workspaceTitleMap(svc) {
       map.set(w.id, w.title || path.basename(w.path));
     }
   } catch { /* workspaceRegistry 不可用 */ }
-  try {
-    const registry = await svc.requireStore().readRegistry();
-    for (const w of registry.workspaces ?? []) {
-      if (!map.has(w.workspaceId)) map.set(w.workspaceId, path.basename(w.path));
-    }
-  } catch { /* registry 未初始化 */ }
   return map;
 }
 

@@ -55,16 +55,6 @@ test('§2.1 getMemoryPatch 拒绝非法 patchId（路径穿越）', async (t) =>
   }
 });
 
-test('§2.3 initialize() 在隔离区有 registry 副本时拒绝重建（D-038）', async (t) => {
-  const service = await bareService(t);
-  const quarantine = path.join(service.controlRoot, '.fleet', 'quarantine');
-  await mkdir(quarantine, { recursive: true });
-  await writeFile(path.join(quarantine, 'registry-20261119.json'), '{"tasks":[]}');
-  await expectCode(() => service.initialize({}), 'REGISTRY_QUARANTINED');
-  // bootstrap 同样拒绝（原有行为，抽公共方法后回归确认）。
-  await expectCode(() => service.bootstrap(), 'REGISTRY_QUARANTINED');
-});
-
 test('§2.2 并发 addMemoryEntry 不丢条目（Bot 级锁）', async (t) => {
   const scratch = await mkdtemp(path.join(os.tmpdir(), 'fleet-review-'));
   t.after(() => rm(scratch, { recursive: true, force: true }));
@@ -216,7 +206,6 @@ async function guardSetup(t) {
     now: () => FIXED,
   });
   await service.bootstrap();
-  await service.updateSettings({ defaultDocsBase: 'workspace' }); // 本文件焦点非 docsBase 落位：显式选回业务仓库（2026-11-22 UX 模块四起默认 auto）
   await service.adoptWorkspace({ workspaceId: 'proj-a' });
   return { service, sessions, scratch, wsA, wsB };
 }
@@ -225,14 +214,14 @@ function toolMap(service) {
   return Object.fromEntries(buildToolDefinitions(service).map((d) => [d.name, d]));
 }
 
-test('守卫放宽：cwd=主目录的未登记会话可派发', async (t) => {
+test('守卫放宽：cwd=主目录的未登记会话可调用 fleet_jump', async (t) => {
   const { service, sessions, scratch } = await guardSetup(t);
   const controlRoot = path.join(scratch, 'fleet-home');
   sessions.store.set('session-manual', {
     sessionId: 'session-manual', cwd: controlRoot, running: false, agentPreset: null, events: [], title: null,
   });
   const byName = toolMap(service);
-  const ok = await byName.fleet_dispatch.execute(
+  const ok = await byName.fleet_jump.execute(
     { text: '在 proj-a 列出顶层文件' },
     { agent: { id: 'session-manual' } },
   );
@@ -257,7 +246,7 @@ test('守卫放宽：cwd 在其它工作区的会话仍拒 ROUTER_ONLY', async (
     sessionId: 'session-outside', cwd: wsA, running: false, agentPreset: null, events: [], title: null,
   });
   const byName = toolMap(service);
-  const denied = await byName.fleet_dispatch.execute(
+  const denied = await byName.fleet_jump.execute(
     { text: '在 proj-a 列出顶层文件' },
     { agent: { id: 'session-outside' } },
   );

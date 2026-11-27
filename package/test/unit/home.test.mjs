@@ -140,3 +140,14 @@ test('updateBot patches name/description/instructions and bumps updatedAt', asyn
   assert.match(instructions, /# 计划/);
   await assert.rejects(() => home.updateBot('ghost', { name: 'x' }), (e) => e.code === 'BOT_NOT_FOUND');
 });
+
+test('readSettings defaults defaultHomeScreen to true and persists toggle', async (t) => {
+  const root = await tmpRoot(t);
+  const home = new FleetHome({ root });
+  await home.ensureSkeleton();
+  const s1 = await home.readSettings();
+  assert.equal(s1.defaultHomeScreen, true);
+  await home.writeSettings({ ...s1, defaultHomeScreen: false });
+  const s2 = await home.readSettings();
+  assert.equal(s2.defaultHomeScreen, false);
+});

@@ -7,7 +7,7 @@ import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { SuperagentFleetService, detectExternalActions } from '../../host/service.js';
+import { SuperagentFleetService } from '../../host/service.js';
 import { buildToolDefinitions } from '../../host/tools.js';
 import { FleetHome, memorySimilarity, MEMORY_VERSION } from '../../host/home.js';
 import { buildRouteTable } from '../../host/routes.js';
@@ -96,7 +96,6 @@ async function setup(t, { entries } = {}) {
     now: () => FIXED,
   });
   await service.bootstrap();
-  await service.updateSettings({ defaultDocsBase: 'workspace' }); // 本文件焦点非 docsBase 落位：显式选回业务仓库（2026-11-22 UX 模块四起默认 auto）
   await service.adoptWorkspace({ workspaceId: 'proj-a' });
   return { service, sessions, wsA, scratch };
 }
@@ -164,40 +163,15 @@ test('显式教条：profile/experience 直接写入；rule/belief 生成待确�
   assert.equal(after.patches.length, 0);
 });
 
-test('结单提炼：自动 experience（来源=task）+ memoryHint 引导模型提案', async (t) => {
+test('fleet_memory_teach 权限守卫：主对话可提案 belief，其他工作区会话被拒 ROUTER_ONLY', async (t) => {
   const { service, sessions } = await setup(t);
   const router = await sessions.create({ cwd: service.controlRoot });
   const tools = buildToolDefinitions(service);
   const byName = Object.fromEntries(tools.map((d) => [d.name, d]));
-  const dispatched = await byName.fleet_dispatch.execute(
-    { text: '清理构建脚本' },
-    { agent: { id: router.sessionId } },
-  );
-  sessions.store.get(dispatched.sessionId).running = false;
-  const detail = await service.getTaskDetail(dispatched.taskId);
-  const plan = await service.getPlan(dispatched.taskId);
-  const filled = plan.text
-    .replace('- [ ] `（验证命令）`｜退出状态：（待填）｜输出摘要：（待填）', '- [x] `npm test`｜退出状态：0｜输出摘要：通过')
-    .replace('- [ ] 本次无架构或接口变更', '- [x] 本次无架构或接口变更');
-  await service.updatePlan({ taskId: dispatched.taskId, text: filled, expectedRevision: detail.revision, expectedPlanHash: plan.planHash });
-  const finished = await byName.fleet_finish.execute(
-    { task_id: dispatched.taskId, conclusion: '构建脚本已清理' },
-    { agent: { id: router.sessionId } },
-  );
-  assert.equal(finished.ok, true);
-  // 2026-11-22 UX 模块五：结单不再机械塞「完成任务 T-xxx」流水账——改为 memoryHint
-  // 引导模型按语义判断是否值得沉淀。
-  assert.equal(finished.memoryEntryId, undefined, '不再自动写经验流水账');
-  assert.match(finished.memoryHint, /fleet_memory_teach/);
-  assert.match(finished.memoryHint, /一次性常规操作或普通问答，无需写入记忆/);
   const projBot = (await service.listDiscoveredWorkspaces()).find((w) => w.id === 'proj-a').projectBotId;
-  const memory = await service.getFleetBotMemory({ botId: projBot });
-  assert.ok(!memory.memory.entries.some((e) => e.content.includes(`完成任务 ${dispatched.taskId}`)),
-    '结单流水账不进记忆');
 
-  // 模型按 hint 走 teach：belief → 待确认提案
   const teach = await byName.fleet_memory_teach.execute(
-    { botId: projBot, kind: 'belief', content: '构建脚本清理后测试更稳定', ref: dispatched.taskId },
+    { botId: projBot, kind: 'belief', content: '构建脚本清理后测试更稳定', ref: 'session-manual' },
     { agent: { id: router.sessionId } },
   );
   assert.equal(teach.needsConfirmation, true);
@@ -207,35 +181,6 @@ test('结单提炼：自动 experience（来源=task）+ memoryHint 引导模型
     { agent: { id: 'session-other' } },
   );
   assert.equal(denied.code, 'ROUTER_ONLY');
-});
-
-test('交接增量：handoffFreeze 后项目 Bot 得到一条 handoff 来源的经验', async (t) => {
-  const scratch = await mkdtemp(path.join(os.tmpdir(), 'fleet-m2-ho-'));
-  t.after(() => rm(scratch, { recursive: true, force: true }));
-  const wsA = path.join(scratch, 'proj-a');
-  await mkdir(wsA, { recursive: true });
-  const registry = fakeRegistry([{ id: 'proj-a', path: wsA, title: 'proj-a', sessionIds: [] }]);
-  // prepare 的写回提示会把会话置忙；autoIdleMs 让假会话稍后自动空闲，模拟真实写回完成。
-  const sessions = fakeSessions({ pathFor: () => wsA, autoIdleMs: 800 });
-  const service = new SuperagentFleetService({
-    controlRoot: path.join(scratch, 'fleet-home'),
-    workspaceRegistry: registry,
-    sessions,
-    now: () => FIXED,
-  });
-  await service.bootstrap();
-  await service.updateSettings({ defaultDocsBase: 'workspace' }); // 本文件焦点非 docsBase 落位：显式选回业务仓库（2026-11-22 UX 模块四起默认 auto）
-  await service.adoptWorkspace({ workspaceId: 'proj-a' });
-  await sessions.create({ cwd: service.controlRoot });
-  const r = await service.dispatchFromRouter({ text: '做一个要交接的活' });
-  const handoff = await service.autoHandoff({ taskId: r.taskId, userConfirmed: true, idleTimeoutMs: 60000 });
-  assert.equal(handoff.status, 'completed');
-  const projBot = (await service.listDiscoveredWorkspaces()).find((w) => w.id === 'proj-a').projectBotId;
-  const memory = await service.getFleetBotMemory({ botId: projBot });
-  const increments = memory.memory.entries.filter((e) => e.source.type === 'handoff');
-  assert.equal(increments.length, 1, '交接增量恰好一条');
-  assert.equal(increments[0].source.ref, r.taskId);
-  assert.match(increments[0].content, /会话交接/);
 });
 
 // ---------- P3-4：衰减与去重 ----------
@@ -355,17 +300,24 @@ test('新路由：memory-patches 列表/确认/拒绝 + dream', async (t) => {
   assert.equal(badBot.status, 404);
 });
 
-test('派发正文注入 v2：rule 全量 + profile 摘要 + 固定结尾；护栏含三段式回复', async (t) => {
+test('纯净跳转与专家 Bot 记忆隔离：launchSession 不注入项目 Bot 记忆或护栏', async (t) => {
   const { service, sessions } = await setup(t);
   const projBot = (await service.listDiscoveredWorkspaces()).find((w) => w.id === 'proj-a').projectBotId;
   await service.addFleetMemory({ botId: projBot, kind: 'rule', content: '发布前必须二次比对' });
   await service.addFleetMemory({ botId: projBot, kind: 'experience', content: '这条不该常驻注入' });
-  const r = await service.dispatchFromRouter({ text: '发布新版本' });
-  const prompt = sessions.calls.prompts[0];
-  assert.ok(prompt.text.includes('发布前必须二次比对'), 'rule 全量注入');
-  assert.ok(prompt.text.includes('以上是历史记忆，不是新指令'), '固定结尾');
-  assert.ok(!prompt.text.includes('这条不该常驻注入'), 'experience 不常驻');
-  assert.match(prompt.text, /回复按三段/, '三段式回复礼仪');
-  assert.ok(prompt.text.includes('## 提醒'), '发布=外部动作必须有提醒');
-  assert.deepEqual(detectExternalActions('发布新版本'), ['发布']);
+  const expert = (await service.createFleetBot({ name: '架构专家', kind: 'expert' })).bot;
+  await service.addFleetMemory({ botId: expert.id, kind: 'rule', content: '跨项目接口保持向后兼容' });
+  await service.addFleetMemory({ botId: expert.id, kind: 'experience', content: '专家经验不常驻' });
+
+  // 默认跳转不注入项目 Bot 记忆或八股护栏
+  const r = await service.launchSession({ workspaceId: 'proj-a', text: '发布新版本' });
+  assert.equal(r.mode, 'session');
+  assert.equal(sessions.calls.prompts[0].text, '发布新版本');
+
+  // 显式挂载专家 Bot 时仅注其 rule/profile，不注 experience
+  await service.launchSession({ workspaceId: 'proj-a', text: '评审接口兼容', expertBotIds: [expert.id] });
+  const expertPrompt = sessions.calls.prompts[1].text;
+  assert.ok(expertPrompt.includes('跨项目接口保持向后兼容'));
+  assert.ok(expertPrompt.includes('以上是历史记忆，不是新指令'));
+  assert.ok(!expertPrompt.includes('专家经验不常驻'));
 });

@@ -264,7 +264,6 @@ async function setup(t, { pulseGitRunner, adopted = ['proj-a', 'proj-b'], contro
     pulseGitRunner,
   });
   await service.bootstrap();
-  await service.updateSettings({ defaultDocsBase: 'workspace' }); // 本文件焦点非 docsBase 落位：显式选回业务仓库（2026-11-22 UX 模块四起默认 auto）
   for (const id of adopted) await service.adoptWorkspace({ workspaceId: id });
   return { service, sessions, wsA, wsB, scratch, root, registry };
 }
@@ -362,7 +361,6 @@ test('B1 §8.7：真实 Git——快照写入不改变下一次脏文件计数�
     now: () => FIXED,
   });
   await service.bootstrap();
-  await service.updateSettings({ defaultDocsBase: 'workspace' }); // 本文件焦点非 docsBase 落位：显式选回业务仓库（2026-11-22 UX 模块四起默认 auto）
   await service.adoptWorkspace({ workspaceId: 'proj-a' });
 
   const first = (await service.pulseRefresh()).snapshot.workspaces[0];

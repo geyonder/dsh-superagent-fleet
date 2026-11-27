@@ -45,9 +45,9 @@ const ctx = {
 };
 
 apply(ctx, { controlRoot: root });
-assert.equal(fetchRegistrations.length >= 40, true, `expected route registrations, got ${fetchRegistrations.length}`);
-assert.equal(commandRegistrations.length, 4, 'fleet-init/handoff/done + 2026-11-19 新增只读 fleet-status');
-assert.equal(toolRegistrations.length, 24, '旧 4 + 阶段二 6 + 阶段三 3 + remind_cancel + adopt/bot_confirm/dream/pulse + reject/patch_confirm/patch_reject + ingest_doc + memory_init/profile_refresh');
+assert.equal(fetchRegistrations.length >= 30, true, `expected route registrations, got ${fetchRegistrations.length}`);
+assert.equal(commandRegistrations.length, 2, 'fleet-init + fleet-status');
+assert.equal(toolRegistrations.length, 18, 'v0.3.0 精简工具集（jump/panorama + 工作区/记忆/Bot/脉搏）');
 
 // 零 Session、未初始化控制目录时 status 路由仍可应答（面板引导路径）。
 const status = fetchRegistrations.find((r) => r.path === '/api/superagent-fleet/status');
@@ -59,41 +59,33 @@ assert.equal(body.ok, true);
 assert.equal(body.data.initialized, false);
 
 // 命令契约：无参数命令不得声明空 input.hint（P0-BUNDLE 实测 normalizeDefinition）。
-const fleetDone = commandRegistrations.find((c) => c.name === 'fleet-done');
-assert.equal(fleetDone.input, undefined);
+const fleetStatus = commandRegistrations.find((c) => c.name === 'fleet-status');
+assert.equal(fleetStatus.input, undefined);
 const fleetInit = commandRegistrations.find((c) => c.name === 'fleet-init');
 assert.ok(fleetInit.input.hint.length > 0);
 
-// 工具契约：无确认类写操作（fleet_dispatch/fleet_finish 仅主对话，守卫在 execute 内）。
+// 工具契约：无确认类写操作（fleet_jump 仅主对话，守卫在 execute 内）。
 assert.deepEqual(toolRegistrations.map((t) => t.name), [
+  'fleet_jump',
+  'fleet_panorama',
   'fleet_workspaces',
-  'fleet_workspace_adopt', // 2026-11-22 UX 模块一：主对话直批接管（2026-11-26 改为默认零侵入）
-  'fleet_workspace_memory_init', // 2026-11-26 独立按需开启 .memory/ 记忆
-  'fleet_workspace_profile_refresh', // 2026-11-26 刷新项目路由名片
+  'fleet_workspace_adopt',
+  'fleet_workspace_memory_init',
+  'fleet_workspace_profile_refresh',
   'fleet_bots',
   'fleet_memory',
   'fleet_memory_teach',
   'fleet_memory_forget',
-  'fleet_dispatch',
   'fleet_bot_create',
-  'fleet_bot_confirm', // 2026-11-22 UX 模块一：建 Bot 提案对话内确认
-  'fleet_bot_reject', // 2026-11-25 P1
-  'fleet_memory_patch_confirm', // 2026-11-25 P1
-  'fleet_memory_patch_reject', // 2026-11-25 P1
-  'fleet_memory_dream', // 2026-11-22 UX 模块五：语义化做梦
-  'fleet_bot_ingest_doc', // 2026-11-25 晚：目录型 Bot 文档收编
-  'fleet_pulse', // 2026-11-22 UX 模块六：项目脉搏
-  'fleet_progress',
-  'fleet_finish',
-  'fleet_remind_cancel', // P0-A（2026-11-20）
-  'fleet_list',
-  'fleet_get',
-  'fleet_create_draft_task',
-  'fleet_steer',
+  'fleet_bot_confirm',
+  'fleet_bot_reject',
+  'fleet_memory_patch_confirm',
+  'fleet_memory_patch_reject',
+  'fleet_memory_dream',
+  'fleet_bot_ingest_doc',
+  'fleet_pulse',
 ]);
-assert.equal(toolRegistrations.find((t) => t.name === 'fleet_dispatch').execute.length, 2, 'dispatch 需要 exec 读 agent.id');
-const fleetHandoff = commandRegistrations.find((c) => c.name === 'fleet-handoff');
-assert.ok(fleetHandoff.input.hint.length > 0);
+assert.equal(toolRegistrations.find((t) => t.name === 'fleet_jump').execute.length, 2, 'jump 需要 exec 读 agent.id');
 
 for (const dispose of disposers) dispose();
 
