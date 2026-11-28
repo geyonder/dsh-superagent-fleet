@@ -6,7 +6,7 @@
 // - 私人笔记可落 .memory/local/（不强求入 Git）。
 // - Dreamer 整理仅操作 AGENTS.md 与 .memory/，可选单独提交 chore(memory) commit。
 
-import { copyFile, mkdir, readFile, readdir, rename, rm, writeFile, stat, open } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, readdir, realpath, rename, rm, writeFile, stat, open } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import path from 'node:path';
@@ -707,6 +707,125 @@ export async function renderDirectoryBotContext(dir, bot, { maxChars = 8 * 1024,
 
 // 兼容旧导出名
 export const renderExpertMemoryContext = renderDirectoryBotContext;
+
+const SENSITIVE_DOC_SEGMENTS = new Set(['.git', '.env', '.ssh', '.aws', '.gnupg']);
+const SENSITIVE_DOC_BASENAME_RE = /^(?:\.env(?:\..+)?|.*\.(?:pem|key|p12|pfx)|.*(?:secret|credential|password|token).*)$/i;
+
+// 渲染极轻 L0 接入指针（仅身份、目录路径、AGENTS.md 首段摘要与可按需读取的文件清单，绝不灌入正文）。
+export async function renderBotL0Pointer(dir, bot, { maxChars = 1200, isSameWorkspace = false } = {}) {
+  const root = path.resolve(dir);
+  const bytes = (s) => Buffer.byteLength(s, 'utf8');
+  const cap = Math.max(400, Number(maxChars) || 1200);
+  const mem = await readDirectoryMemory(root, { includeArchive: false });
+
+  const kindLabel = bot?.kind === 'project' ? '项目 Bot' : '专家 Bot';
+  const lines = [
+    `### @${bot?.name ?? bot?.id ?? 'Bot'}（${kindLabel} | id: \`${bot?.id ?? ''}\`）`,
+    `职责/名片：${String(bot?.description ?? '').trim() || '（未填）'}`,
+    `目录：${root}${isSameWorkspace ? '（即当前工作区）' : ''}`,
+  ];
+
+  if (mem.indexFile?.content?.trim()) {
+    if (isSameWorkspace) {
+      lines.push(`L0 索引：见当前工作区 AGENTS.md（${mem.indexFile.lines} 行，宿主已加载）`);
+    } else {
+      const compactLines = mem.indexFile.content
+        .split(/\r?\n/)
+        .map((l) => l.trimEnd())
+        .filter((l) => l.trim().length > 0)
+        .slice(0, 14)
+        .join('\n');
+      const snippet = byteSafeTruncate(compactLines, 420);
+      const truncatedMark = bytes(compactLines) > 420 || mem.indexFile.lines > 14 ? '\n…（可用 fleet_bot_read 读 AGENTS.md 全文）' : '';
+      lines.push(`L0 索引摘要（AGENTS.md，${mem.indexFile.lines} 行）：\n${snippet}${truncatedMark}`);
+    }
+  }
+
+  if (mem.docs.length > 0 || mem.archivesCount > 0) {
+    const manifest = mem.docs.slice(0, 16).map((d) =>
+      `\`${d.name}\`${d.label ? `(${d.label})` : ''}[${d.lines}行]`);
+    if (mem.docs.length > 16) manifest.push(`等共 ${mem.docs.length} 份`);
+    if (mem.archivesCount > 0) manifest.push(`归档/episodes ${mem.archivesCount} 份`);
+    lines.push(`可按需读取文档：${manifest.join('、')}`);
+  } else {
+    lines.push('可按需读取文档：暂无专题文档');
+  }
+
+  lines.push(
+    `按需提取：缺什么用 \`fleet_bot_read(botId="${bot?.id ?? ''}", doc="<文件名>")\` 精准读取，不要臆测；讨论产生新规则/经验时，可用 \`fleet_memory_teach\` 为该 Bot 提交待确认记忆提案。`,
+  );
+
+  const out = lines.join('\n');
+  return bytes(out) > cap ? byteSafeTruncate(out, cap) : out;
+}
+
+// 按需安全读取 Bot 目录内单篇文档（防路径穿越、防符号链接逃逸、拦截常见敏感文件）。
+export async function readBotDirectoryDoc(dir, docPath, { maxChars = 8192 } = {}) {
+  if (typeof docPath !== 'string' || docPath.trim() === '') {
+    const err = new Error('doc path is required');
+    err.code = 'INVALID_INPUT';
+    throw err;
+  }
+  const raw = docPath.trim();
+  if (raw.includes('\0') || path.isAbsolute(raw)) {
+    const err = new Error(`invalid doc path: ${raw}`);
+    err.code = 'INVALID_INPUT';
+    throw err;
+  }
+  const normalizedSegments = path.normalize(raw).split(/[\\/]+/).filter(Boolean);
+  if (normalizedSegments.length === 0 || normalizedSegments.some((s) => s === '..' || s === '.')) {
+    const err = new Error(`doc path escapes bot directory: ${raw}`);
+    err.code = 'INVALID_INPUT';
+    throw err;
+  }
+  const baseName = normalizedSegments[normalizedSegments.length - 1];
+  if (normalizedSegments.some((s) => SENSITIVE_DOC_SEGMENTS.has(s.toLowerCase())) || SENSITIVE_DOC_BASENAME_RE.test(baseName)) {
+    const err = new Error(`refusing to read sensitive file: ${raw}`);
+    err.code = 'INVALID_INPUT';
+    throw err;
+  }
+
+  const root = path.resolve(dir);
+  const rootReal = await realpath(root).catch(() => root);
+  const candidate = path.resolve(root, normalizedSegments.join(path.sep));
+  const relCandidate = path.relative(root, candidate);
+  if (!relCandidate || relCandidate.startsWith('..') || path.isAbsolute(relCandidate)) {
+    const err = new Error(`doc path escapes bot directory: ${raw}`);
+    err.code = 'INVALID_INPUT';
+    throw err;
+  }
+  if (!existsSync(candidate)) {
+    const err = new Error(`doc not found in bot directory: ${raw}`);
+    err.code = 'DOC_NOT_FOUND';
+    throw err;
+  }
+  const targetReal = await realpath(candidate);
+  const relReal = path.relative(rootReal, targetReal);
+  if (!relReal || relReal.startsWith('..') || path.isAbsolute(relReal)) {
+    const err = new Error(`doc symlink escapes bot directory: ${raw}`);
+    err.code = 'INVALID_INPUT';
+    throw err;
+  }
+  const st = await stat(targetReal);
+  if (!st.isFile()) {
+    const err = new Error(`doc path is not a file: ${raw}`);
+    err.code = 'INVALID_INPUT';
+    throw err;
+  }
+
+  const cap = Math.min(Math.max(Number(maxChars) || 8192, 256), 16_384);
+  const rawText = await readFile(targetReal, 'utf8');
+  const lines = countLines(rawText);
+  const truncated = Buffer.byteLength(rawText, 'utf8') > cap;
+  const content = truncated ? `${byteSafeTruncate(rawText, cap)}\n\n…（已按 ${cap} 字节截断）` : rawText;
+  return {
+    ok: true,
+    doc: normalizedSegments.join('/'),
+    lines,
+    truncated,
+    content,
+  };
+}
 
 function sanitizeTargetDocName(rawName, fallbackBase) {
   const candidate = String(rawName || fallbackBase || 'doc.md').trim();

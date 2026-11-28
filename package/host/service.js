@@ -24,6 +24,7 @@ import {
 } from './service-shared.js';
 import * as memOps from './service-memory.js';
 import * as pulseOps from './service-pulse.js';
+import { formatBotMention, SessionBotGrantStore } from './bot-mentions.js';
 import {
   scanWorkspaceMemory,
   ensureWorkspaceMemoryScaffold,
@@ -181,6 +182,7 @@ export class SuperagentFleetService {
     this.#pendingJumps = new Map();
     this.#summaryCache = new Map();
     this.#internalSessionIds = new Set();
+    this.#botGrants = new SessionBotGrantStore({ controlRoot: this.controlRoot, now: this.now });
     this.redactionCache = null;
   }
 
@@ -193,6 +195,7 @@ export class SuperagentFleetService {
   #pendingJumps;
   #summaryCache;
   #internalSessionIds;
+  #botGrants;
 
   markInternalSession(sessionId) {
     if (typeof sessionId === 'string' && sessionId) {
@@ -355,6 +358,7 @@ export class SuperagentFleetService {
       }
       this.controlRoot = root;
       this.home = new FleetHome({ root: this.controlRoot, now: this.now });
+      this.#botGrants = new SessionBotGrantStore({ controlRoot: this.controlRoot, now: this.now });
     }
     await this.home.ensureSkeleton();
     return { ok: true, controlDir: this.controlRoot };
@@ -1040,6 +1044,7 @@ export class SuperagentFleetService {
     text = '',
     workspaceId = null,
     useSandbox = false,
+    botIds = [],
     expertBotIds = [],
     draftOnly = false,
     forceSelect = false,
@@ -1055,6 +1060,9 @@ export class SuperagentFleetService {
     if (cleanText.length > MAX_LAUNCH_TEXT_CHARS) {
       throw new FleetServiceError('INVALID_INPUT', `text exceeds ${MAX_LAUNCH_TEXT_CHARS} chars`);
     }
+    if (botIds !== undefined && !Array.isArray(botIds)) {
+      throw new FleetServiceError('INVALID_INPUT', 'botIds must be an array');
+    }
     if (expertBotIds !== undefined && !Array.isArray(expertBotIds)) {
       throw new FleetServiceError('INVALID_INPUT', 'expertBotIds must be an array');
     }
@@ -1066,18 +1074,16 @@ export class SuperagentFleetService {
       explicitTier = tier;
     }
 
-    // 1. 专家 Bot 硬校验：仅允许跨项目 expert Bot，严禁混入任何其他工作区的 project Bot
-    const expertBlocks = [];
-    for (const rawBotId of expertBotIds ?? []) {
+    // 1. 显式挂载 Bot 解析（统一抽象：自动路由绝不串台，用户主动选择/传入即显式跨区授权；仅发规范标记，不灌 4KB 明文）
+    const resolvedBots = [];
+    const seenBotIds = new Set();
+    for (const rawBotId of [...(botIds ?? []), ...(expertBotIds ?? [])]) {
       const botId = String(rawBotId ?? '').trim();
-      if (!botId) continue;
+      if (!botId || seenBotIds.has(botId)) continue;
+      seenBotIds.add(botId);
       const bot = await this.home.getBot(botId);
       if (!bot) throw new FleetServiceError('BOT_NOT_FOUND', `fleet bot not found: ${botId}`);
-      if (bot.kind !== 'expert') {
-        throw new FleetServiceError('INVALID_INPUT', `只能显式挂载跨项目专家 Bot，拒绝混入项目 Bot：${bot.name} (${bot.id})`);
-      }
-      const ctx = await this.getFleetBotContext({ botId: bot.id, maxChars: 4096 });
-      expertBlocks.push(`[挂载跨项目专家 @${bot.name}]\n${ctx.context}`);
+      resolvedBots.push(bot);
     }
 
     const settings = await this.home.readSettings();
@@ -1212,8 +1218,10 @@ export class SuperagentFleetService {
     };
 
     // 3. 分支一：空白会话 / 仅预填草稿（不发废话消息；已知限制：不建会话无法提前 selectModel）
-    if (draftOnly === true || (isPureNav && expertBlocks.length === 0)) {
-      const draftPrompt = draftOnly === true ? cleanText : '';
+    const attachedBotsSummary = resolvedBots.map((b) => ({ id: b.id, name: b.name, kind: b.kind }));
+    if (draftOnly === true || (isPureNav && resolvedBots.length === 0)) {
+      const botNamesPrefix = resolvedBots.map((b) => `@${b.name}`).join(' ');
+      const draftPrompt = draftOnly === true ? [botNamesPrefix, cleanText].filter(Boolean).join(' ') : '';
       await recordRouteDecision(null);
       const payload = {
         jumpId: newRequestId(),
@@ -1225,6 +1233,7 @@ export class SuperagentFleetService {
         tier: null,
         draftPrompt,
         at: this.now().toISOString(),
+        ...(attachedBotsSummary.length > 0 ? { attachedBots: attachedBotsSummary } : {}),
         ...(routerDegraded ? { routerDegraded: true, routerError } : {}),
       };
       if (typeof originSessionId === 'string' && originSessionId) {
@@ -1274,8 +1283,12 @@ export class SuperagentFleetService {
       }
     }
 
-    const promptText = expertBlocks.length > 0
-      ? `${expertBlocks.join('\n\n---\n\n')}\n\n---\n\n${cleanText}`
+    if (resolvedBots.length > 0) {
+      await this.grantSessionBots(created.sessionId, resolvedBots.map((b) => b.id));
+    }
+    const mentionPrefix = resolvedBots.map((b) => formatBotMention(b)).join(' ');
+    const promptText = mentionPrefix
+      ? (cleanText ? `${mentionPrefix} ${cleanText}` : mentionPrefix)
       : cleanText;
 
     await sessions.prompt({
@@ -1299,6 +1312,7 @@ export class SuperagentFleetService {
       tier: effectiveTier,
       model: selectedModel,
       at: this.now().toISOString(),
+      ...(attachedBotsSummary.length > 0 ? { attachedBots: attachedBotsSummary } : {}),
       ...(modelSelectError ? { modelSelectError } : {}),
       ...(routerDegraded ? { routerDegraded: true, routerError } : {}),
     };
@@ -1465,7 +1479,7 @@ export class SuperagentFleetService {
           const bDir = await memOps.resolveBotWorkspacePath(this, b).catch(() => null);
           expItems.push(`${b.name}${b.description ? `(${b.description.slice(0, 40)})` : ''}${bDir ? `[${bDir}]` : ''}`);
         }
-        lines.push('跨项目专家（仅在需要协同背景时传 expert_bot_ids）：' + expItems.join('；'));
+        lines.push('跨项目专家（用户主动 @ 召唤或需协同时可传 bot_ids）：' + expItems.join('；'));
       }
       lines.push(`统一沙箱工作区：${sandboxPath}（无明确工作区归属时传 use_sandbox: true 落入此处）`);
       this.#routerDirectoryCache = { text: lines.join('\n'), updatedAt: Date.now() };
@@ -1491,6 +1505,11 @@ export class SuperagentFleetService {
   // ---------- Bot 与记忆操作委托 ----------
 
   listFleetBots() { return memOps.listFleetBots(this); }
+  readFleetBotDoc(opts) { return memOps.readFleetBotDoc(this, opts); }
+  renderSummonedBotsContext(opts) { return memOps.renderSummonedBotsContext(this, opts); }
+  grantSessionBots(sessionId, botIds) { return this.#botGrants.grant(sessionId, botIds); }
+  listSessionGrantedBots(sessionId) { return this.#botGrants.list(sessionId); }
+  isBotSummonedInSession(sessionId, botId) { return this.#botGrants.has(sessionId, botId); }
   getFleetBotContext(opts) { return memOps.getFleetBotContext(this, opts); }
   createFleetBot(body) { return memOps.createFleetBot(this, body); }
   updateFleetBot(opts) { return memOps.updateFleetBot(this, opts); }

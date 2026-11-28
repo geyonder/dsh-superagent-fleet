@@ -47,7 +47,7 @@ const ctx = {
 apply(ctx, { controlRoot: root });
 assert.equal(fetchRegistrations.length >= 30, true, `expected route registrations, got ${fetchRegistrations.length}`);
 assert.equal(commandRegistrations.length, 2, 'fleet-init + fleet-status');
-assert.equal(toolRegistrations.length, 18, 'v0.3.0 精简工具集（jump/panorama + 工作区/记忆/Bot/脉搏）');
+assert.equal(toolRegistrations.length, 19, 'v0.4.1 工具集（jump/panorama + 工作区/记忆/Bot 按需读取/脉搏）');
 
 // 零 Session、未初始化控制目录时 status 路由仍可应答（面板引导路径）。
 const status = fetchRegistrations.find((r) => r.path === '/api/superagent-fleet/status');
@@ -73,6 +73,7 @@ assert.deepEqual(toolRegistrations.map((t) => t.name), [
   'fleet_workspace_memory_init',
   'fleet_workspace_profile_refresh',
   'fleet_bots',
+  'fleet_bot_read',
   'fleet_memory',
   'fleet_memory_teach',
   'fleet_memory_forget',

@@ -208,3 +208,95 @@ test('client.js 工厂可执行：返回 inject/apply，词典键与 JSON 一致
     assert.deepEqual(JSON.parse(JSON.stringify(dicts[lang])), json, `${lang}.json 与内联词典译文不一致`);
   }
 });
+
+test('buildBotTriggerSource：order=-10 提权、级联分类与筛选、纯净 codec 序列化', async () => {
+  const vm = await import('node:vm');
+  const fs = await import('node:fs');
+  const src = fs.readFileSync(path.join(root, 'package/client.js'), 'utf8');
+  const bots = [
+    { id: 'exp-arch', name: '架构顾问', kind: 'expert', description: '评审系统设计' },
+    { id: 'proj-blog', name: '博客区', kind: 'project', description: '个人博客仓库' },
+  ];
+  let registeredSource = null;
+  const sandbox = {
+    window: {
+      __ModuleLoader__: {
+        load(obj) {
+          sandbox.__mod = obj.factory(() => ({
+            createElement: (...args) => ({ args }),
+            useState: (v) => [v, () => {}],
+            useCallback: (f) => f,
+            useEffect: () => {},
+            useRef: (v) => ({ current: v }),
+            useMemo: (f) => f(),
+          }));
+        },
+      },
+    },
+    fetch: async (url) => {
+      if (String(url).includes('api/superagent-fleet/fleet-bots')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, data: { ok: true, bots } }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true, data: { settings: { defaultHomeScreen: false } } }) };
+    },
+    URLSearchParams,
+    setTimeout,
+    clearTimeout,
+    AbortController,
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(src, sandbox, { timeout: 2000 });
+  const dicts = JSON.parse(await read('package/locale/zh.json'));
+  const ctx = {
+    effect: (fn) => fn(),
+    locale: { register: () => {}, bind: () => (k) => dicts[k] ?? k },
+    slots: { inject: () => () => {}, register: () => {} },
+    layout: { selectPanel: () => {} },
+    uiWorkspace: {},
+    inputTriggers: {
+      registerSource(source) {
+        registeredSource = source;
+        return () => {};
+      },
+    },
+  };
+  sandbox.__mod.apply(ctx);
+  assert.ok(registeredSource);
+  assert.equal(registeredSource.trigger, '@');
+  assert.equal(registeredSource.order, -10);
+  assert.equal(registeredSource.showGroupTitle, false);
+
+  const emptyCandidates = await registeredSource.candidates({ sessionId: 's1' }, { query: '', signal: new AbortController().signal });
+  assert.equal(emptyCandidates.length, 2);
+  assert.equal(emptyCandidates[0].drill, true);
+  assert.equal(emptyCandidates[0].name, 'bot/expert/');
+  assert.equal(emptyCandidates[1].name, 'bot/project/');
+
+  const pickCat = registeredSource.onPick({ candidate: emptyCandidates[1], action: 'pick' });
+  assert.deepEqual(JSON.parse(JSON.stringify(pickCat)), { text: '@bot/project/', continue: true });
+
+  const crumbs = registeredSource.header({ sessionId: 's1' }, { query: 'bot/project/', drilled: false });
+  assert.equal(crumbs.length, 2);
+  assert.equal(crumbs[1].current, true);
+
+  const projItems = await registeredSource.candidates({ sessionId: 's1' }, { query: 'bot/project/', signal: new AbortController().signal });
+  assert.equal(projItems.length, 1);
+  assert.equal(projItems[0].label, '博客区');
+
+  const flatItems = await registeredSource.candidates({ sessionId: 's1' }, { query: '架构', signal: new AbortController().signal });
+  assert.equal(flatItems.length, 1);
+  assert.equal(flatItems[0].label, '架构顾问');
+
+  const pickedBot = registeredSource.onPick({ candidate: projItems[0], action: 'pick' });
+  assert.equal(pickedBot.insert.ref, '@[博客区](fleet-bot:proj-blog)');
+  assert.equal(pickedBot.insert.clipboardText, '@博客区');
+
+  const serialized = await registeredSource.codec.serialize(pickedBot.insert.ref, new AbortController().signal);
+  assert.equal(serialized, '@[博客区](fleet-bot:proj-blog)');
+  assert.ok(!serialized.includes('<bot'));
+  assert.equal(registeredSource.codec.clipboardText(pickedBot.insert.ref), '@博客区');
+});

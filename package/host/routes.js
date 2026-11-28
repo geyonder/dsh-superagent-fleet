@@ -38,6 +38,18 @@ export const ROUTES = [
 
   // 目录型 Bot 与记忆管理
   { method: 'GET', path: '/api/superagent-fleet/fleet-bots', handler: (s) => s.listFleetBots() },
+  {
+    method: 'GET',
+    path: '/api/superagent-fleet/fleet-bot/read',
+    handler: (s, _b, r) => {
+      const sp = new URL(r.url).searchParams;
+      return s.readFleetBotDoc({
+        botId: sp.get('botId'),
+        doc: sp.get('doc'),
+        maxChars: sp.get('maxChars') ? Number(sp.get('maxChars')) : 8192,
+      });
+    },
+  },
   { method: 'POST', path: '/api/superagent-fleet/fleet-bots/create', handler: (s, b) => s.createFleetBot(b) },
   { method: 'POST', path: '/api/superagent-fleet/fleet-bot/update', handler: (s, b) => s.updateFleetBot(b) },
   { method: 'GET', path: '/api/superagent-fleet/fleet-bot/memory', handler: (s, _b, r) => s.getFleetBotMemory({ botId: new URL(r.url).searchParams.get('botId') }) },
@@ -154,6 +166,7 @@ export function mapError(error) {
     case 'SESSION_NOT_FOUND':
     case 'NO_WORKSPACE':
     case 'BOT_NOT_FOUND':
+    case 'DOC_NOT_FOUND':
     case 'PATCH_NOT_FOUND':
     case 'MEMORY_NOT_FOUND':
     case 'PROPOSAL_NOT_FOUND':
@@ -167,6 +180,7 @@ export function mapError(error) {
     case 'SECRET_DETECTED':
       return { status: 400, code, message };
     case 'ROUTER_ONLY':
+    case 'CONSERVATIVE_WRITE_REQUIRED':
       return { status: 403, code, message };
     case 'PATCH_NOT_PENDING':
     case 'MEMORY_FULL':

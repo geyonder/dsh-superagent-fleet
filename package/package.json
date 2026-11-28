@@ -1,6 +1,6 @@
 {
   "name": "@local/superagent-fleet",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "description": "Superagent Fleet for DSH: Fleet chat as the single entry, bots with long-term memory, one-sentence dispatch, and a legacy console in managed retirement",
   "type": "module",

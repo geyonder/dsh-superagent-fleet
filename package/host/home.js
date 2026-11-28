@@ -28,7 +28,9 @@ export const BOT_KINDS = Object.freeze(['project', 'expert']);
 // 新增 fleet_workspace_memory_init 独立开启 .memory/ 与 fleet_workspace_profile_refresh 刷新路由名片）。
 // v13 = 2026-11-27 极简重构：砍掉 Task 状态机与工单，主工作区只负责分诊跳转（fleet_jump）与全局记忆管理。
 // v14 = 2026-11-28 智能路由升级：fleet_jump 支持可选模型档位 tier 与 candidates 二次确认。
-export const AGENTS_DOC_VERSION = 14;
+// v15 = 2026-11-28（夜）Bot 统一抽象与按需召唤：fleet_jump 支持 bot_ids（项目/专家统一召唤），
+// 新增 fleet_bot_read（L0 轻指针 + 按需读取）与跨会话保守记忆提案写回。
+export const AGENTS_DOC_VERSION = 15;
 
 // ---------- 记忆模型 v2（第三阶段 P3-1 / D-031）----------
 // 四类：rule（它遵守的规则）/ profile（它对项目的了解）/ experience（它做过的事）/ belief（它的判断）。

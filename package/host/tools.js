@@ -1,4 +1,4 @@
-// 模型工具（v0.3.0）：纯净跳转、全局态势与工作区/专家记忆管理（18 个高内聚工具）。
+// 模型工具（v0.4.1）：纯净跳转、全局态势与工作区/目录型 Bot 按需召回与保守写回（19 个高内聚工具）。
 // 零依赖：不导入 @deepseek-ai/dsh-tools，直接提供 register() 要求的 JSON-schema 形状。
 
 import { FleetServiceError } from './service.js';
@@ -30,16 +30,28 @@ function guardRouterOnly(service, exec) {
   })();
 }
 
+async function resolveBotWriteAccess(service, exec, targetBotId) {
+  const routerDenied = await guardRouterOnly(service, exec);
+  if (!routerDenied) return { access: 'router', denied: null };
+  if (typeof targetBotId !== 'string' || targetBotId === '') {
+    return { access: null, denied: routerDenied };
+  }
+  const callerId = exec?.agent?.id ?? null;
+  if (!callerId) return { access: null, denied: routerDenied };
+  const self = await service.isBotSelfSession(callerId, targetBotId).catch(() => ({ ok: false }));
+  if (self.ok) return { access: 'self', denied: null };
+  const summoned = typeof service.isBotSummonedInSession === 'function'
+    ? await service.isBotSummonedInSession(callerId, targetBotId).catch(() => false)
+    : false;
+  if (summoned) return { access: 'summoned', denied: null };
+  return { access: null, denied: routerDenied };
+}
+
 function guardRouterOrSelfBot(service, exec, targetBotId) {
   return (async () => {
-    const routerDenied = await guardRouterOnly(service, exec);
-    if (!routerDenied) return null;
-    if (typeof targetBotId !== 'string' || targetBotId === '') return routerDenied;
-    const callerId = exec?.agent?.id ?? null;
-    if (!callerId) return routerDenied;
-    const self = await service.isBotSelfSession(callerId, targetBotId).catch(() => ({ ok: false }));
-    if (self.ok) return null;
-    return routerDenied;
+    const res = await resolveBotWriteAccess(service, exec, targetBotId);
+    if (res.access === 'router' || res.access === 'self') return null;
+    return res.denied ?? { ok: false, code: 'ROUTER_ONLY', message: '仅限主对话或该 Bot 专属会话操作。' };
   })();
 }
 
@@ -50,9 +62,9 @@ export function buildToolDefinitions(service) {
       name: 'fleet_jump',
       description: [
         '干净跳转到目标工作区或统一沙箱（fleet-sandbox）开启原生会话并触发前端自动切过去。只能由 Fleet 主对话调用。',
-        '绝不向目标会话灌注项目 Bot 的 .memory/ 或执行护栏，尊重目标工作区自身的 AGENTS.md。',
+        '绝不主动把无关项目 Bot 记忆灌进自动路由会话，尊重目标工作区自身的 AGENTS.md。',
         '若用户只说「去某库」（未带具体任务），省略 text 或设 draft_only:true 直接打开空白输入框；',
-        '无特定项目归属的临时提问传 use_sandbox:true；仅在需要跨项目专家协同时传 expert_bot_ids（严禁传项目 Bot）。',
+        '无特定项目归属的临时提问传 use_sandbox:true；仅当用户主动 @ 或明确要求跨项目借脑/专家协同时传 bot_ids（兼容 expert_bot_ids）。',
         '若返回 mode:candidates，先向用户简短确认，再带 workspaceId 重新调用。',
       ].join(' '),
       parameters: {
@@ -61,10 +73,15 @@ export function buildToolDefinitions(service) {
           workspaceId: { type: 'string', description: '可选：目标工作区 id 或名称（可用 fleet_workspaces 查得）' },
           text: { type: 'string', description: '可选：用户干净的原话或梳理后的开场诉求；省略则仅打开空白新会话' },
           use_sandbox: { type: 'boolean', description: '可选：无明确项目归属时传 true，跳入统一沙箱工作区 fleet-sandbox' },
+          bot_ids: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '可选：用户主动指定挂载的跨项目 Bot id 列表（专家 Bot 与项目 Bot 均可，自动路由不主动传入）',
+          },
           expert_bot_ids: {
             type: 'array',
             items: { type: 'string' },
-            description: '可选：仅限跨项目专家 Bot id 列表（kind=expert），严禁传入项目 Bot',
+            description: '可选：兼容参数，与 bot_ids 合并生效',
           },
           tier: {
             type: 'string',
@@ -83,6 +100,7 @@ export function buildToolDefinitions(service) {
           workspaceId: typeof args?.workspaceId === 'string' ? args.workspaceId : (typeof args?.workspace_id === 'string' ? args.workspace_id : null),
           text: typeof args?.text === 'string' ? args.text : '',
           useSandbox: args?.use_sandbox === true,
+          botIds: Array.isArray(args?.bot_ids) ? args.bot_ids : [],
           expertBotIds: Array.isArray(args?.expert_bot_ids) ? args.expert_bot_ids : [],
           tier: typeof args?.tier === 'string' ? args.tier : null,
           draftOnly: args?.draft_only === true,
@@ -310,6 +328,31 @@ export function buildToolDefinitions(service) {
       },
     },
     {
+      name: 'fleet_bot_read',
+      description: [
+        '按需只读查阅某个 Fleet Bot 的 L0 索引地图或目录内指定文档（支持项目 Bot 与专家 Bot）。',
+        '不传 doc 时返回 L0 轻指针与文档清单（不灌正文）；传入 doc（如 ".memory/architecture.md" 或 "style-guide.md"）时精准读取该文件正文。',
+      ].join(''),
+      parameters: {
+        type: 'object',
+        properties: {
+          botId: { type: 'string', description: 'Bot id（可通过 fleet_bots 或上下文中的 L0 指针获得）' },
+          doc: { type: 'string', description: '可选：目录内相对文件路径，省略则返回 L0 索引与文档清单' },
+          maxChars: { type: 'number', description: '可选：最大返回字节数（256–16384，默认 8192）' },
+        },
+        required: ['botId'],
+        additionalProperties: false,
+      },
+      output: { schema: objectOutput, render: renderJson },
+      async execute(args) {
+        return service.readFleetBotDoc({
+          botId: requireString(args, 'botId', 64),
+          doc: typeof args?.doc === 'string' && args.doc.trim() ? args.doc.trim() : null,
+          maxChars: typeof args?.maxChars === 'number' ? args.maxChars : 8192,
+        });
+      },
+    },
+    {
       name: 'fleet_memory',
       description: [
         '读取 Fleet Bot 的长期记忆。botId 与 workspaceId 二选一；kind 过滤（rule=规则/profile=画像/experience=经验/belief=信念）；',
@@ -338,10 +381,8 @@ export function buildToolDefinitions(service) {
     {
       name: 'fleet_memory_teach',
       description: [
-        '把一条值得长期记住的内容教给某个 Bot。主对话可调用；专家 Bot 在自己的专属会话（cwd=bot 目录）里也可以教自己的记忆。',
-        'kind 必须是 rule（它遵守的规则）/ profile（它对项目的了解）/ experience（它做过的事）/ belief（它的判断）。',
-        'profile 与 experience 立即写入并回报「已记住，可撤回」；rule 与 belief 默认生成待确认提案，用户在面板确认后才生效。',
-        '例外：仅当这条内容是用户在当前对话里亲口明确要求记住（非模型自己总结提炼）时，传 user_confirmed:true，rule/belief 直接生效。',
+        '把一条值得长期记住的内容教给某个 Bot。主对话可调用；专家 Bot 在自己的专属会话里、或任何在当前会话被用户显式 @ 召唤过的 Bot 也可调用。',
+        '跨会话被 @ 召唤的 Bot 采用保守写回：无论 kind 或 user_confirmed，一律生成待确认记忆提案，经用户确认后再调 fleet_memory_patch_confirm 生效。',
       ].join(''),
       parameters: {
         type: 'object',
@@ -352,7 +393,7 @@ export function buildToolDefinitions(service) {
           ref: { type: 'string', description: '可选：来源引用' },
           user_confirmed: {
             type: 'boolean',
-            description: '可选：仅当这条 rule/belief 是用户在当前对话里亲口明确要求记住时传 true',
+            description: '可选：仅在主对话/Bot专属会话且为用户亲口明确要求记住 rule/belief 时直接生效（跨会话被 @ 召唤时仍需走提案确认）',
           },
         },
         required: ['botId', 'kind', 'content'],
@@ -360,14 +401,16 @@ export function buildToolDefinitions(service) {
       },
       output: { schema: objectOutput, render: renderJson },
       async execute(args, exec) {
-        const denied = await guardRouterOrSelfBot(service, exec, args?.botId);
+        const botId = requireString(args, 'botId', 64);
+        const { access, denied } = await resolveBotWriteAccess(service, exec, botId);
         if (denied) return denied;
         return service.teachFleetMemory({
-          botId: requireString(args, 'botId', 64),
+          botId,
           kind: requireString(args, 'kind', 16),
           content: requireString(args, 'content', 500),
           ref: typeof args?.ref === 'string' ? args.ref : null,
           userConfirmed: args?.user_confirmed === true,
+          forceProposal: access === 'summoned',
         });
       },
     },
@@ -472,7 +515,7 @@ export function buildToolDefinitions(service) {
     },
     {
       name: 'fleet_memory_patch_confirm',
-      description: '用户确认某条待确认记忆提案后生效（botId + patch_id）。只能由 Fleet 主对话调用。',
+      description: '用户确认某条待确认记忆提案后生效（botId + patch_id）。可在主对话或已显式 @ 召唤该 Bot 的会话内经用户确认后调用。',
       parameters: {
         type: 'object',
         properties: {
@@ -484,10 +527,11 @@ export function buildToolDefinitions(service) {
       },
       output: { schema: objectOutput, render: renderJson },
       async execute(args, exec) {
-        const denied = await guardRouterOnly(service, exec);
+        const botId = requireString(args, 'botId', 64);
+        const { denied } = await resolveBotWriteAccess(service, exec, botId);
         if (denied) return denied;
         return service.applyFleetMemoryPatch({
-          botId: requireString(args, 'botId', 64),
+          botId,
           patchId: requireString(args, 'patch_id', 96),
           userConfirmed: true,
         });
@@ -495,7 +539,7 @@ export function buildToolDefinitions(service) {
     },
     {
       name: 'fleet_memory_patch_reject',
-      description: '拒绝或关闭一条待确认记忆提案（botId + patch_id）。只能由 Fleet 主对话调用。',
+      description: '拒绝或关闭一条待确认记忆提案（botId + patch_id）。可在主对话或已显式 @ 召唤该 Bot 的会话内调用。',
       parameters: {
         type: 'object',
         properties: {
@@ -507,10 +551,11 @@ export function buildToolDefinitions(service) {
       },
       output: { schema: objectOutput, render: renderJson },
       async execute(args, exec) {
-        const denied = await guardRouterOnly(service, exec);
+        const botId = requireString(args, 'botId', 64);
+        const { denied } = await resolveBotWriteAccess(service, exec, botId);
         if (denied) return denied;
         return service.rejectFleetMemoryPatch({
-          botId: requireString(args, 'botId', 64),
+          botId,
           patchId: requireString(args, 'patch_id', 96),
         });
       },
@@ -578,10 +623,10 @@ export function buildToolDefinitions(service) {
       },
       output: { schema: objectOutput, render: renderJson },
       async execute(args, exec) {
-        const denied = await guardRouterOnly(service, exec);
-        if (denied) return denied;
         const workspaceId = typeof args?.workspaceId === 'string' && args.workspaceId.trim() ? args.workspaceId.trim() : undefined;
         if (workspaceId) {
+          const denied = await guardRouterOnly(service, exec);
+          if (denied) return denied;
           return service.dreamWorkspace({
             workspaceId,
             summary: typeof args?.summary === 'string' && args.summary.trim() ? args.summary.trim() : 'consolidate session memory',
@@ -592,10 +637,20 @@ export function buildToolDefinitions(service) {
           });
         }
         const botId = requireString(args, 'botId', 64);
+        const { access, denied } = await resolveBotWriteAccess(service, exec, botId);
+        if (denied) return denied;
         const hasLayeredUpdates = (args?.upserts && typeof args.upserts === 'object' && Object.keys(args.upserts).length > 0)
           || (typeof args?.timelineNote === 'string' && args.timelineNote.trim().length > 0)
           || (args?.episode && typeof args.episode === 'object');
-        if (hasLayeredUpdates || (Array.isArray(args?.archive_docs) && args.archive_docs.length > 0)) {
+        const hasArchiveDocs = Array.isArray(args?.archive_docs) && args.archive_docs.length > 0;
+        if (access === 'summoned' && (hasLayeredUpdates || hasArchiveDocs)) {
+          return {
+            ok: false,
+            code: 'CONSERVATIVE_WRITE_REQUIRED',
+            message: '跨会话被 @ 召唤的 Bot 采用保守写回：请使用 fleet_memory_teach 或 fleet_memory_dream(proposals) 提交待确认记忆提案，用户确认后再调 fleet_memory_patch_confirm 生效。',
+          };
+        }
+        if (hasLayeredUpdates || hasArchiveDocs) {
           return service.dreamExpertBot({
             botId,
             summary: typeof args?.summary === 'string' && args.summary.trim() ? args.summary.trim() : 'consolidate expert memory',

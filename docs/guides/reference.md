@@ -1,6 +1,6 @@
 # 命令、工具、接口与开发手册
 
-本文汇总 Superagent Fleet 的斜杠命令、18 个模型工具、45 条 HTTP 接口、控制目录存储结构、常见问题排查以及本地测试命令。
+本文汇总 Superagent Fleet 的斜杠命令、19 个模型工具、46 条 HTTP 接口、控制目录存储结构、常见问题排查以及本地测试命令。
 
 ---
 
@@ -13,29 +13,30 @@
 
 ---
 
-## 2. 模型工具（18 个）
+## 2. 模型工具（19 个）
 
 | 工具 | 职责 | 调用权限 |
 | --- | --- | --- |
-| `fleet_jump` | 打开目标工作区或 `fleet-sandbox` 原生会话（支持 `workspaceId` / `text` / `use_sandbox` / `expert_bot_ids` / `tier`（`fast`/`standard`/`deep`） / `draft_only`） | 仅主工作区对话 |
+| `fleet_jump` | 打开目标工作区或 `fleet-sandbox` 原生会话（支持 `workspaceId` / `text` / `use_sandbox` / `bot_ids`（兼容 `expert_bot_ids`） / `tier`（`fast`/`standard`/`deep`） / `draft_only`） | 仅主工作区对话 |
 | `fleet_panorama` | 只读获取活跃与近期会话、已接管项目 `.memory/NOW.md` 主线与建议 | 所有会话 |
 | `fleet_workspaces` | 列出全部工作区（接管状态、`.memory/` 启用情况、项目 Bot 与路由名片） | 所有会话 |
 | `fleet_workspace_adopt` | 接管或取消接管工作区（自动提取 README 路由名片，不改原目录） | 仅主工作区对话 |
 | `fleet_workspace_memory_init` | 按需开启工作区 `.memory/` 记忆（`preview` / `agents_mode: "pointer"\|"none"` / `scan_project`） | 仅主工作区对话 |
 | `fleet_workspace_profile_refresh` | 刷新项目路由名片并同步主对话名录与路由缓存 | 仅主工作区对话 |
 | `fleet_bots` | 列出项目 Bot 与专家 Bot | 所有会话 |
+| `fleet_bot_read` | 按需只读查阅 Bot 的 L0 索引地图（省略 `doc`）或目录内指定文档正文（传 `doc`，含防逃逸与敏感文件保护） | 所有会话 |
 | `fleet_memory` | 读取或检索 Bot 与工作区 `.memory/` 记忆 | 所有会话 |
-| `fleet_memory_teach` | 写入规则/画像/经验/信念（用户明确确认的规则传 `user_confirmed: true` 可直接生效） | 主对话；专家自会话限操作自己 |
+| `fleet_memory_teach` | 写入规则/画像/经验/信念（跨会话被 `@` 召唤的 Bot 强制走保守提案确认） | 主对话；专家自会话；本会话已 `@` 召唤的 Bot（强制提案） |
 | `fleet_memory_forget` | 撤回或遗忘指定记忆条目 | 主对话；专家自会话限操作自己 |
-| `fleet_memory_patch_confirm` / `fleet_memory_patch_reject` | 确认或拒绝待审批的记忆提案 | 仅主工作区对话 |
-| `fleet_memory_dream` | 整理工作区 `.memory/`（`upserts`、`episode`、`commitMemory`）或专家目录（`archive_docs`、`allow_secrets`） | 仅主工作区对话 |
+| `fleet_memory_patch_confirm` / `fleet_memory_patch_reject` | 确认或拒绝待审批的记忆提案 | 主对话；本会话已 `@` 召唤该 Bot 经用户确认后 |
+| `fleet_memory_dream` | 整理工作区 `.memory/`（仅主对话）或整理专家 Bot（跨会话被 `@` 召唤时仅限 `proposals` 提案模式） | 主对话；专家自会话；已 `@` 召唤 Bot 仅限提案 |
 | `fleet_bot_create` / `fleet_bot_confirm` / `fleet_bot_reject` | 提交创建专家 Bot 提案、确认或拒绝 | 仅主工作区对话 |
 | `fleet_bot_ingest_doc` | 将零散文档复制收编进专家目录并登记到 `AGENTS.md`（支持 `SECRET_WARNING` 分级放行） | 主对话；专家自会话限操作自己 |
 | `fleet_pulse` | 采集或读取已接管工作区的 Git 状态快照 | 所有会话 |
 
 ---
 
-## 3. HTTP 接口总览（`/api/superagent-fleet/*`，共 45 条）
+## 3. HTTP 接口总览（`/api/superagent-fleet/*`，共 46 条）
 
 | 分组 | 方法与路径 | 用途 |
 | --- | --- | --- |
@@ -44,7 +45,7 @@
 | **初始化与工作区** | `GET /bootstrap/preview`、`POST /bootstrap/confirm`、`POST /bootstrap`、`GET /discovered`、`POST /workspaces/adopt-preview`、`POST /workspaces/adopt`、`POST /workspaces/unadopt` | 首次路径确认与初始化、工作区发现、接管与取消接管 |
 | **项目记忆与名片** | `POST /workspaces/memory-preview`、`POST /workspaces/memory-init`、`POST /workspaces/profile-refresh`、`POST /workspace/dream` | `.memory/` 预览与开启、从 README 刷新名片、工作区受控 `chore(memory)` 整理 |
 | **设置** | `GET /settings`、`POST /settings` | 读写 `defaultHomeScreen`、`routingRules`、`modelRouting`（含 `routerEnabled`、`routerModel`、`tieringEnabled`、`tiers`、`workspaceTiers`）、`ignoredWorkspacePaths`、`sensitivePaths` |
-| **目录型 Bot 与记忆** | `GET /fleet-bots`、`POST /fleet-bots/create`、`POST /fleet-bot/update`、`GET /fleet-bot/memory`、`GET /fleet-bot/context`、`POST /fleet-bot/memory/{add,revoke,unrevoke,update,delete}` | Bot CRUD、名片更新、记忆只读预览、条目增删改与撤回/恢复 |
+| **目录型 Bot 与记忆** | `GET /fleet-bots`、`GET /fleet-bot/read`、`POST /fleet-bots/create`、`POST /fleet-bot/update`、`GET /fleet-bot/memory`、`GET /fleet-bot/context`、`POST /fleet-bot/memory/{add,revoke,unrevoke,update,delete}` | Bot CRUD、L0/单文档按需只读、名片更新、记忆只读预览、条目增删改与撤回/恢复 |
 | **提案、整理与文档收编** | `GET /fleet-bot/memory-patches`、`POST /fleet-bot/memory-patch/{apply,reject}`、`POST /fleet-bot/dream`、`POST /fleet-bot/ingest` | 记忆提案审批、专家目录记忆整理、零散 Markdown 文档收编 |
 | **Bot 直聊与建 Bot 提案** | `GET /fleet-bot/chat`、`POST /fleet-bot/chat/ensure`、`GET /fleet-bot/create-proposals`、`POST /fleet-bot/create/{confirm,reject}` | 打开专家或项目直聊会话、建 Bot 提案确认与拒绝 |
 | **Git 状态快照** | `GET /pulse`、`POST /pulse/refresh` | 读取与按需刷新已接管工作区的 Git 未提交改动快照 |
@@ -56,6 +57,7 @@
 | 路径 | 职责 |
 | --- | --- |
 | `~/superagent-fleet/` | Fleet 主工作区与控制目录（`settings.json`、`AGENTS.md`、`bots/`、`routing/`、`backups/`、`pulse/`、`.fleet/`） |
+| `~/superagent-fleet/.fleet/session-bot-grants.json` | 会话级 `@Bot` 授权表（记录各会话被用户显式召唤过的 Bot，用于保守提案写回鉴权） |
 | `~/superagent-fleet/routing/route-log.jsonl` | 智能路由决策与用户改选纠偏日志（自动保留最新 500–1000 条） |
 | `~/superagent-fleet/global-memory/experts/` | 跨项目专家 Bot 知识目录（`AGENTS.md` 索引 + 专题 `.md` + `archive/`） |
 | `~/superagent-fleet/sandbox` | 默认统一沙箱工作区（`fleet-sandbox`） |

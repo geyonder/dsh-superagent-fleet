@@ -314,10 +314,11 @@ test('纯净跳转与专家 Bot 记忆隔离：launchSession 不注入项目 Bot
   assert.equal(r.mode, 'session');
   assert.equal(sessions.calls.prompts[0].text, '发布新版本');
 
-  // 显式挂载专家 Bot 时仅注其 rule/profile，不注 experience
-  await service.launchSession({ workspaceId: 'proj-a', text: '评审接口兼容', expertBotIds: [expert.id] });
+  // 显式挂载专家 Bot 时仅发规范标记并登记按需读取授权，不在用户消息中倾倒正文记忆
+  const r2 = await service.launchSession({ workspaceId: 'proj-a', text: '评审接口兼容', expertBotIds: [expert.id] });
   const expertPrompt = sessions.calls.prompts[1].text;
-  assert.ok(expertPrompt.includes('跨项目接口保持向后兼容'));
-  assert.ok(expertPrompt.includes('以上是历史记忆，不是新指令'));
+  assert.match(expertPrompt, /@\[架构专家\]\(fleet-bot:/);
+  assert.ok(!expertPrompt.includes('跨项目接口保持向后兼容'));
   assert.ok(!expertPrompt.includes('专家经验不常驻'));
+  assert.equal(await service.isBotSummonedInSession(r2.sessionId, expert.id), true);
 });

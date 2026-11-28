@@ -7,6 +7,7 @@ import { registerRoutes } from './host/routes.js';
 import { registerCommands } from './host/commands.js';
 import { registerTools } from './host/tools.js';
 import { resolveLlm } from './host/llm-router.js';
+import { createBotPreStepHandler } from './host/bot-mentions.js';
 
 export const name = '@local/superagent-fleet';
 export const inject = ['commands', 'connection', 'tools', 'sessionController', 'workspaceRegistry', 'systemPrompt'];
@@ -35,6 +36,11 @@ export function apply(ctx, config = {}) {
   registerCommands(ctx, service, { timezoneDefault: config.timezoneDefault });
   if (ctx.tools && typeof ctx.tools.register === 'function') {
     registerTools(ctx, service);
+  }
+
+  // @Bot 按需召唤拦截器：剥离规范标记还原纯净用户气泡，注入 L0 轻指针并登记会话级 Bot 授权。
+  if (typeof ctx.on === 'function') {
+    ctx.effect(() => ctx.on('agent/pre-step', createBotPreStepHandler(service), { prepend: true }));
   }
 
   // 主工作区极简路由名录（仅对主工作区会话注入，绝不污染其他工作区会话）。

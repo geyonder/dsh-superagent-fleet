@@ -1,10 +1,10 @@
 # Superagent Fleet
 
-**为 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）增加多工作区统一主控台、一句话智能路由与跨工具项目记忆。**
+**为 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）增加多工作区统一主控台、一句话智能路由、无处不在的 `@Bot` 知识代理与跨工具项目记忆。**
 
-> **统一启动主控台 · 一句话直达工作区 · 按需分档选模型 · 跨工具 `.memory/` 记忆层**
+> **统一启动主控台 · 一句话直达工作区 · `@Bot` 按需召回与会诊 · 跨工具 `.memory/` 记忆层**
 
-[![Version](https://img.shields.io/badge/version-v0.4.0-blue)](#)
+[![Version](https://img.shields.io/badge/version-v0.4.1-blue)](#)
 [![DSH](https://img.shields.io/badge/DSH-%3E%3D0.2.2--rc.5-informational)](#快速开始)
 [![Runtime Dependencies](https://img.shields.io/badge/dependencies-zero-brightgreen)](#安全与边界)
 [![Cross-Agent Memory](https://img.shields.io/badge/.memory%2F-DSH%20%7C%20Claude%20Code%20%7C%20Codex%20%7C%20Cursor%20%7C%20Antigravity-purple)](docs/guides/memory-system.md)
@@ -27,16 +27,18 @@
 它不另起炉灶做工单系统，也不改变 DSH 原生对话体验，只在 DSH 之上做好三件事：
 - **看清全局**：打开 DSH 默认进入统一主控台，集中查看跨项目会话状态、`.memory/NOW.md` 主线与 Git 未提交改动；
 - **一句话直达**：说一句话，停手 450ms 内自动判断去哪个工作区（可按需按任务难度切换当前会话模型），直接带着原话进入原生会话；
-- **可带走的记忆**：用纯 Markdown + Git 管理的 `.memory/` 保存项目长期记忆，并把跨项目经验放进独立的专家 Bot 目录。
+- **可带走的记忆与 `@Bot` 知识代理**：用纯 Markdown + Git 管理的 `.memory/` 保存项目长期记忆；把跨项目方法和各工作区知识封装成可在任意对话中随手 `@` 召唤的 Bot（按需拉取 L0 轻指针与文档，不污染气泡、不自动串台）。
 
 ```mermaid
 flowchart LR
   U["你的一句话 / 点击项目胶囊"] --> L["Omni-Launcher 主控台\n0ms 名称直达 · 450ms 快速模型语义路由"]
   L -->|"识别目标工作区\n(支持偏好规则 + route-log.jsonl 纠偏)"| D{"打开方式"}
-  D -->|"明确工作区 + 任务"| S1["目标工作区原生会话\n可选按难度选 fast / standard / deep\n只传原话，不掺杂其他项目上下文"]
+  D -->|"明确工作区 + 任务"| S1["目标工作区原生会话\n可选按难度选 fast / standard / deep\n自动路由绝不串台"]
   D -->|"纯导航 / 点待办"| S2["目标空白会话 / 预填草稿\n只进输入框，绝不代发"]
   D -->|"无明确归属"| S3["fleet-sandbox 统一沙箱\n不弄乱业务工作区"]
-  E["+ @专家 Bot（可选）\n跨项目独立知识目录"] -. 按需挂载 .-> S1
+  B["@专家 Bot / @项目 Bot\n（@ 菜单级联置顶 · 或发射台挂载）"] -. "主动 @ 显式授权\n仅注入 L0 轻指针" .-> S1
+  S1 -->|"缺什么查什么：fleet_bot_read\n按需读取 L0→L1→L2"| B
+  S1 -. "多专家讨论结束\n生成待确认记忆提案" .-> P["保守写回确认后各自落盘"]
   S1 <-->|"按需读写 L0→L1→L2"| M[".memory/ 项目记忆\nNOW / decisions / pitfalls / timeline / episodes"]
   M -->|"零 Token 聚合 + 按需 AI 梳理"| L
 ```
@@ -47,7 +49,7 @@ flowchart LR
 
 ### 1. 统一主控台与「只填草稿，不代发」
 打开 DSH 默认进入 Fleet 主控台（可在设置页切回原生首屏），页面分为三块：
-- **Omni-Launcher 发射台**：输入想法时实时预览命中的工作区；点击快捷胶囊直接进入；支持「带草稿进输入框 ↗」「🧪 临时沙箱」以及按需勾选「`+ @专家`」（例如 `@文风与汇报顾问`）。
+- **Omni-Launcher 发射台**：输入想法时实时预览命中的工作区；点击快捷胶囊直接进入；支持「带草稿进输入框 ↗」「🧪 临时沙箱」以及按需挂载「`+ @Bot`」（支持专家 Bot 与其他项目 Bot）。
 - **会话与任务动态**：按需要你关注的优先级置顶 **`等你拍板`**（等待审批或回答）→ **`刚跑完未读`** → **`后台运行中`**，下方保留 **近期已完成（含沙箱会话与最后回复摘要）**。
 - **项目记忆全貌 + 按需 `✨ AI 梳理全貌`**：零 Token 汇总各已接管工作区的 `.memory/NOW.md` 主线、待办清单与 Git 未提交改动。点击任意 `□ 待办`、`N 未提交改动` 或 AI 梳理建议项，**只会把草稿填进目标工作区输入框**，确认后再由你手动发送。
 
@@ -88,9 +90,19 @@ Fleet 把「接管工作区」和「启用项目记忆」拆成两件独立的�
 
 ![Bot 中心查看项目 .memory/ 分层记忆与讨论归档](docs/assets/memory-workflow.png)
 
-### 5. 跨项目专家 Bot
-- 项目 Bot 与跨项目专家 Bot 共用统一的目录模型（`bot.json` 注册卡 + 独立目录：`AGENTS.md` 索引 + 专题 `.md` + `archive/`）。
-- 适合沉淀 `@文风与汇报顾问`、`@产品评审官`、`@架构顾问` 等跨项目经验；支持复制收编零散 Markdown 笔记、定期整理记忆、重要度衰减与撤回，并可直接复用 DSH 原生右侧边栏查看和编辑文档。
+### 5. 无处不在的 `@Bot` 知识代理：按需召回、跨项目借脑与多专家会诊
+
+在 Fleet 里，**Bot 不是套壳聊天联系人，而是「可随时在任意会话中 `@` 召唤的目录接口人 / 知识代理」**：
+
+- **两类 Bot、一套模型，平权召唤**：
+  - **项目 Bot**（对应具体工作区）：在自己主场维护 `.memory/` 与路由名片；在别的项目被你主动 `@` 时，充当**跨项目接口人**（比如在调研工作区写完文章，顺手 `@博客区` 对齐博客目录位置与 frontmatter 规范）。
+  - **专家 Bot**（独立知识目录 `AGENTS.md` + 专题 `.md` + `archive/`）：沉淀 `@架构顾问`、`@安全顾问`、`@文风与汇报顾问` 等跨项目方法论，支持同会话同时 `@` 多位专家联合会诊。
+- **自动路由严禁串台，主动 `@` 即显式授权**：系统自动路由绝对不会把 A 项目的记忆塞进 B 项目；只有当你在对话或发射台主动 `@` 某个 Bot 时，才会显式授予当前会话查阅权。
+- **菜单置顶、级联即搜**：在任意对话输入框敲 `@`，Fleet Bot 分组置顶排在文件与历史会话之上——空输入时给出 `专家 Bot ›` / `项目 Bot ›` 级联入口不刷屏，直接打字（如 `@博客`）立即扁平筛选命中。
+- **气泡保持纯净，L0 轻指针 + 按需提取**：发送后你的消息气泡里只保留干净的 `@博客区`，不再炸出一大段明文记忆墙；底层仅在折叠上下文注入极轻的 **L0 索引地图与文件清单**，模型缺哪篇再用 `fleet_bot_read` 精准读取哪篇。
+- **保守写回与多专家各自沉淀**：`@Bot` 默认只开只读查阅，绝不顺手改乱其他项目的业务文件；而在同一会话拉 `@架构顾问 @安全顾问` 讨论结束后，模型可以直接分别为它们生成待确认记忆提案，由你确认后各自落盘。
+
+> 了解更多 Bot 机制与工作流，见 **[智能路由、模型分档与 `@Bot` 知识代理](docs/guides/routing-and-bots.md)**。
 
 ### 6. 清晰的边界与降级策略
 - 找不到明确归属时进入 **`fleet-sandbox`**；置信度低于 `0.5` 时返回多个候选让你自己选；路由模型不可用时自动退回名称匹配或手动点选，绝不瞎猜。
@@ -104,7 +116,7 @@ Superagent Fleet 借鉴了 **DeepSeek 官方原型**、**Anthropic** 的上下�
 | 对照对象 | 它的定位与长处 | Superagent Fleet 借鉴了什么 | 关键区别 |
 | --- | --- | --- | --- |
 | **[`dsh-superagent-prototype`](https://github.com/deepseek-ai/dsh-superagent-prototype)**<br>*(DeepSeek 官方研究原型)* | 面向**单个 GitHub 仓库**的事件驱动后台 Agent（监听 Issue/PR/CI） | 尽量少打扰人、只把需要确认的事推到前面 | Fleet 面向**个人 3–20 个本地工作区（代码、周报、调研等）的日常高频切换**，提供统一主控台、一句话路由、按难度选模型与跨项目全貌 |
-| **[OpenMausBot](https://github.com/milind-soni/OpenMausBot) / [DS-Bot](https://github.com/Fei2411/DS-Bot) / [deepseek-bot](https://github.com/rlaope/deepseek-bot)**<br>*(多 Bot 联系人 / 群聊派)* | 每个 Bot 像聊天联系人一样拥有常驻会话，可拉群协作 | Bot 目录化封装、Markdown 可读记忆、找不到就明说 | Fleet **不把项目做成常驻聊天群**，而是以「工作区目录」为中心、每次带着纯净上下文开原生会话，避免多 Bot 串台 |
+| **[OpenMausBot](https://github.com/milind-soni/OpenMausBot) / [DS-Bot](https://github.com/Fei2411/DS-Bot) / [deepseek-bot](https://github.com/rlaope/deepseek-bot)**<br>*(多 Bot 联系人 / 群聊派)* | 每个 Bot 像聊天联系人一样拥有常驻会话，可拉群协作 | Bot 目录化封装、Markdown 可读记忆、找不到就明说 | Fleet **不把项目做成常驻聊天群**，而是以「工作区目录」为中心；同时支持在任意原生会话中通过 `@Bot` 注入 L0 轻指针按需跨区借脑与多专家同台会诊，兼顾干净与协作 |
 | **Claude Code `CLAUDE.md` / 原生 IDE 多窗口**<br>*(单仓规范派)* | 通过根目录规则文件约束单个仓库的 Agent 行为 | 文档即记忆、完全尊重仓库自带 `AGENTS.md` | 单仓规则缺少**跨项目全局视图**、语义路由与分层归档；Fleet 在保留纯文件兼容性的同时补齐多项目调度与跨 5+ 工具的记忆协议 |
 | **[Mem0](https://github.com/mem0ai/mem0) / [Letta](https://github.com/letta-ai/letta) / [Zep](https://github.com/getzep/graphiti) / [Hindsight](https://github.com/vectorize-io/hindsight) / [Mnemon](https://github.com/mnemon-dev/mnemon)**<br>*(独立记忆服务 / 向量图谱派)* | 自动从对话抽取记忆，依赖向量库、知识图谱或独立二进制服务 | 区分客观事实与主观推断、来源可撤回、重要度衰减 | 向量库和独立服务对个人工作区来说运维偏重、黑盒难审。Fleet 采用 **零依赖纯 Markdown + 独立 `chore(memory)` Git 提交**，随时可读可改 |
 | **LiteLLM / OpenRouter / 通用 LLM Router**<br>*(API 网关路由派)* | 请求级模型路由、限流与成本优化 | 按任务难度选模型、降本提速 | 通用网关不了解本地工作区、README 摘要和个人路由习惯；Fleet 把**工作区定位 + 可选分档 + 纠偏记录**合为一次轻量判断 |
@@ -138,6 +150,8 @@ dsh web
 | 「帮我汇总本周渠道数据，起草周五的团队周报」 | 450ms 判断命中「团队周报与运营排期」，带着原话打开新原生会话并跳转 |
 | 「帮我重构官网移动端导航并补响应式测试」 | 命中「官网前端改版」（若开启了按难度切模型，则只为该会话选深度模型） |
 | 「帮我把这 3 段会议记录整理成表格要点」 | 无特定工作区归属，自动转入 **`🧪 fleet-sandbox`**，不弄脏业务项目 |
+| 在调研区输入「`@博客区` 这篇调研改成博客草稿该放哪、怎么配头信息？」 | 只保留干净 `@博客区` 气泡，后台注入 L0 索引地图，模型按需读取博客规范并给出准确落盘方案 |
+| 在项目对话输入「`@架构顾问` `@安全顾问` 评审并分别更新各自记忆」 | 同台按需读取双专家规范展开评审，结束后分别为两位专家生成待确认记忆提案，确认后各自落盘 |
 | 在项目全貌点某条 `□ 待办` 或 `2 未提交改动` | **只把草稿填进目标输入框**，由你核对后再发送 |
 | 聊到一半想回全局看其他项目 | 点会话顶栏 **`[🏠 Fleet]`**（有待确认或未读会话时会亮数字角标） |
 
@@ -155,8 +169,8 @@ node skills/workspace-memory/install.mjs             # 一键软链安装并打�
 ## 安全与边界
 
 - **零运行时依赖**：`package/` 仅使用 Node.js 标准库；前端 `client.js` 单文件自包含，复用 DSH 原生亮/暗主题样式并支持中英双语。
-- **严格的权限隔离**：`fleet_jump`、工作区接管、记忆开启等写操作仅允许在主工作区会话调用；专家 Bot 会话仅限操作自己的知识目录。
-- **不串台、不篡改全局**：硬禁止把项目 Bot 当成跨项目专家注入其他会话；不修改你的 DSH 全局默认模型；所有待办和 AI 建议一律只填草稿、不自动发送。
+- **严格的权限隔离**：`fleet_jump`、工作区接管、记忆开启等写操作仅允许在主工作区会话调用；专家 Bot 会话仅限操作自己的知识目录；跨会话 `@Bot` 召唤采用保守权限（按需只读 + 记忆更新强制走提案确认，不自动放开跨项目文件写入）。
+- **不串台、不篡改全局**：自动路由绝不混入无关项目记忆，仅在你主动 `@` 召唤或手动挂载时才跨区注入 L0 轻指针；不修改你的 DSH 全局默认模型；所有待办和 AI 建议一律只填草稿、不自动发送。
 - **敏感信息拦截**：路由名片、`AGENTS.md` 与 Git 工程 `.memory/` 会拦截 API Key、私钥、Bearer Token、带凭据 URL 等 8 类常见密钥；专家知识目录遇疑似凭据会触发警告，需手动确认才会保留。
 
 ---
@@ -167,16 +181,16 @@ node skills/workspace-memory/install.mjs             # 一键软链安装并打�
 | --- | --- |
 | **[设计理念与同类项目对比](docs/guides/landscape-and-philosophy.md)** | 五条核心设计原则、同类项目逐一对比、产品边界与后续规划 |
 | **[上手指南与日常工作流](docs/guides/getting-started.md)** | 安装、首次目录确认、接管工作区、模型设置与四种日常用法 |
-| **[智能路由、模型分档与专家 Bot](docs/guides/routing-and-bots.md)** | 0ms 直配 + 450ms 语义路由原理、纠偏学习、三档局部选模型、项目名片与专家 Bot |
+| **[智能路由、模型分档与 `@Bot` 知识代理](docs/guides/routing-and-bots.md)** | 0ms 直配 + 450ms 语义路由、三档局部选模型、`@Bot` 级联按需召回、跨项目借脑与多专家保守写回 |
 | **[工作区记忆（`.memory/`）与跨工具同步](docs/guides/memory-system.md)** | 按需开启、无痕接入、分层结构与行数控制、跨工具 Skill 与 Hook 安装 |
-| **[命令、工具、接口与开发手册](docs/guides/reference.md)** | 2 条命令、18 个模型工具、45 条 HTTP 接口、目录结构、常见问题与测试命令 |
+| **[命令、工具、接口与开发手册](docs/guides/reference.md)** | 2 条命令、19 个模型工具、46 条 HTTP 接口、目录结构、常见问题与测试命令 |
 | **[产品规格说明](docs/产品说明.md)** · **[插件包架构](package/README.md)** | 系统对象模型、交互边界与插件代码模块说明 |
 
 ---
 
 ## 后续计划
 
-- **当前已提供（v0.4.0）**：统一主控台与「只填草稿」交互、0ms 直配 + 450ms 快速模型语义路由、`route-log.jsonl` 纠偏、可选三档局部选模型、跨工具 `.memory/` 记忆协议与目录型专家 Bot。
+- **当前已提供（v0.4.1）**：统一主控台与「只填草稿」交互、0ms 直配 + 450ms 快速模型语义路由、`route-log.jsonl` 纠偏、可选三档局部选模型、跨工具 `.memory/` 记忆协议，以及统一 `@Bot` 级联按需召回、跨项目借脑与多专家保守写回。
 - **近期规划**：独立零依赖 **Memory MCP Server**（`mcp/memory-server.mjs`），让 Claude Code / Cursor / Antigravity 在读写 `.memory/` 时同样获得代码级密钥拦截、行数预算检查与独立 `chore(memory)` 提交能力。
 - **长期探索**：路由纠偏记录可视化管理、跨设备专家知识库同步方案、适配更多 DSH 新版本能力。
 

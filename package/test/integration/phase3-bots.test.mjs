@@ -208,32 +208,36 @@ test('Bot 直接对话：cwd=bot 目录创建固定会话并改名；重复 ensu
   assert.ok(unsupported === null || unsupported !== undefined);
 });
 
-// ---------- P3-9：跨项目专家 Bot 协同 ----------
+// ---------- P3-9：统一 @Bot 召唤与按需授权 ----------
 
-test('跳转挂载 Bot 边界：允许多个跨项目 expert Bot；严禁传入项目 Bot', async (t) => {
+test('跳转挂载 Bot 边界：支持多个专家/项目 Bot 显式召唤（仅发规范标记不倾倒明文），未知 Bot 报 BOT_NOT_FOUND', async (t) => {
   const { service, sessions } = await setup(t);
   const projBot = (await service.listDiscoveredWorkspaces()).find((w) => w.id === 'proj-a').projectBotId;
   const expertA = (await service.createFleetBot({ name: '专家甲', kind: 'expert' })).bot;
   const expertB = (await service.createFleetBot({ name: '专家乙', kind: 'expert' })).bot;
 
-  // 允许多个 expert Bot 同时挂载
+  // 允许多个 expert Bot 同时挂载（发规范标记，不灌 4KB 明文墙）
   const r1 = await service.launchSession({
     workspaceId: 'proj-a',
     text: '协作任务',
     expertBotIds: [expertA.id, expertB.id],
   });
   assert.equal(r1.mode, 'session');
-  assert.match(sessions.calls.prompts[0].text, /专家甲/);
-  assert.match(sessions.calls.prompts[0].text, /专家乙/);
+  assert.match(sessions.calls.prompts[0].text, /@\[专家甲\]\(fleet-bot:/);
+  assert.match(sessions.calls.prompts[0].text, /@\[专家乙\]\(fleet-bot:/);
+  assert.ok(!sessions.calls.prompts[0].text.includes('<bot '));
+  assert.equal(await service.isBotSummonedInSession(r1.sessionId, expertA.id), true);
+  assert.equal(await service.isBotSummonedInSession(r1.sessionId, expertB.id), true);
 
-  // 严禁把任何项目 Bot 塞入 expertBotIds（零污染铁律）
-  await expectCode(
-    () => service.launchSession({ workspaceId: 'proj-a', text: '协作', expertBotIds: [projBot] }),
-    'INVALID_INPUT',
-  );
+  // 显式主动召唤项目 Bot 时允许跨区借脑（自动路由绝不主动带入，主动传入才授权）
+  const r2 = await service.launchSession({ workspaceId: 'proj-a', text: '协作', botIds: [projBot] });
+  assert.equal(r2.mode, 'session');
+  assert.match(sessions.calls.prompts[1].text, new RegExp(`fleet-bot:${projBot}`));
+  assert.equal(await service.isBotSummonedInSession(r2.sessionId, projBot), true);
+
   // 不存在的 Bot id → BOT_NOT_FOUND
   await expectCode(
-    () => service.launchSession({ workspaceId: 'proj-a', text: 'x', expertBotIds: ['ghost'] }),
+    () => service.launchSession({ workspaceId: 'proj-a', text: 'x', botIds: ['ghost'] }),
     'BOT_NOT_FOUND',
   );
 });

@@ -250,14 +250,14 @@ test('专家 Bot 校验、未知意图沙箱兜底、歧义返回 candidates', a
   const projBot = (await service.listDiscoveredWorkspaces()).find((w) => w.id === 'ws-dsh').projectBotId;
   const expert = (await service.createFleetBot({ name: '架构专家', kind: 'expert' })).bot;
 
-  // 严禁传项目 Bot 到 expertBotIds
-  await assert.rejects(
-    () => service.launchSession({ workspaceId: 'ws-dsh', text: 'hello', expertBotIds: [projBot] }),
-    (e) => e.code === 'INVALID_INPUT',
-  );
-  // 允许传 expert Bot
+  // 显式指定项目 Bot（跨项目借脑）与 expert Bot 均放行，并登记会话授权
+  const okProj = await service.launchSession({ workspaceId: 'ws-dsh', text: '对齐博客规范', botIds: [projBot] });
+  assert.equal(okProj.mode, 'session');
+  assert.equal(await service.isBotSummonedInSession(okProj.sessionId, projBot), true);
+
   const okExpert = await service.launchSession({ workspaceId: 'ws-dsh', text: '做个架构评审', expertBotIds: [expert.id] });
   assert.equal(okExpert.mode, 'session');
+  assert.equal(await service.isBotSummonedInSession(okExpert.sessionId, expert.id), true);
 
   // 明显无归属提问自动进 fleet-sandbox
   const sb = await service.launchSession({ text: '帮我查一下明年端午节是星期几' });

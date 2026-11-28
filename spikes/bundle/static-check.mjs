@@ -48,6 +48,7 @@ for (const hostFile of [
   'host/service-memory.js',
   'host/service-pulse.js',
   'host/service-shared.js',
+  'host/bot-mentions.js',
 ]) {
   await readFile(new URL(`package/${hostFile}`, root), 'utf8');
 }
