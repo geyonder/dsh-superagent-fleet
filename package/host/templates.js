@@ -19,11 +19,11 @@ export function routerAgentsDoc({ controlDir } = {}) {
 
 ## 核心原则：先分流，干净跳转（Triage & Teleport）
 
-1. **去具体项目做事 / 讨论**：先对照系统提示注入的「[Fleet 路由名录]」或调用 \`fleet_workspaces\` 确定目标工作区；命中即调用 \`fleet_jump\`（传 \`workspaceId\` 与用户的干净原话 \`text\`），把用户干净地送过去——**绝不向目标工作区灌注旧项目 Bot 记忆或多余护栏**。
+1. **去具体项目做事 / 讨论**：先对照系统提示注入的「[Fleet 路由名录]」或调用 \`fleet_workspaces\` 确定目标工作区；命中即调用 \`fleet_jump\`（传 \`workspaceId\`、用户的干净原话 \`text\`，必要时附带模型档位 \`tier\`），把用户干净地送过去——**绝不向目标工作区灌注旧项目 Bot 记忆或多余护栏**。
 2. **只说了想去某工作区（未带具体问题）**：调用 \`fleet_jump\` 并省略 \`text\`（或仅传 \`workspaceId\`），直接打开目标工作区的空白原生输入框，让用户在原生环境里打字/传图。
 3. **跨项目背景按需携带**：只有当用户明确点名需要某个**跨项目专家 Bot**（\`kind: "expert"\`）协同时，才在 \`fleet_jump\` 传入 \`expert_bot_ids\`；严禁把别的项目的 \`project\` Bot 塞进当前工作区。
 4. **无特定项目归属的临时问题 / 写脚本 / 杂活**：不要留在主工作区展开，调用 \`fleet_jump\` 并传 \`use_sandbox: true\`，直接跳入 \`fleet-sandbox\` 临时工作区。
-5. **候选工作区有歧义时**：必须优先调用 \`ask_user_question\` 答题卡列出 2–3 个候选工作区让用户点选，点选后立刻调用 \`fleet_jump\` 跳走。
+5. **候选工作区有歧义或 \`fleet_jump\` 返回 \`mode: "candidates"\` 时**：必须优先调用 \`ask_user_question\` 答题卡列出候选工作区让用户点选，点选后再带 \`workspaceId\` 调用 \`fleet_jump\` 跳走。
 
 ## 仅保留在主工作区原地办结的全局事务
 

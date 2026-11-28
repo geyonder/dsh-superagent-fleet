@@ -6,7 +6,13 @@ import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { FleetHome, AGENTS_DOC_VERSION, detectSecret, memorySimilarity } from './home.js';
+import {
+  FleetHome,
+  AGENTS_DOC_VERSION,
+  detectSecret,
+  normalizeRoutingRules,
+  normalizeModelRouting,
+} from './home.js';
 import { RedactionRules } from './redaction.js';
 import { routerAgentsDoc } from './templates.js';
 import {
@@ -22,8 +28,15 @@ import {
   scanWorkspaceMemory,
   ensureWorkspaceMemoryScaffold,
   extractWorkspaceRoutingProfile,
-  readWorkspaceNowDigest,
 } from './workspace-memory.js';
+import {
+  TIERS,
+  RouteCache,
+  RouteLog,
+  buildRouterSystemPrompt,
+  callRouterModel,
+  parseRouterOutput,
+} from './llm-router.js';
 
 const MAX_LAUNCH_TEXT_CHARS = 8000;
 const JUMP_TTL_MS = 60_000;
@@ -79,9 +92,9 @@ function baseNameOfPath(p) {
 }
 
 /**
- * Pure deterministic smart-routing engine shared by backend launchSession() and frontend live preview.
+ * Pure deterministic name-matching router shared by backend launchSession() and frontend live preview.
  */
-export function resolveSmartRoute({ text, workspaces = [], nowDigestsById = null, forceSelect = false } = {}) {
+export function resolveSmartRoute({ text, workspaces = [], forceSelect = false } = {}) {
   const cleanText = String(text ?? '').trim();
   if (!cleanText) {
     return { kind: 'sandbox', isPureNav: true, matchReason: 'sandbox' };
@@ -129,60 +142,7 @@ export function resolveSmartRoute({ text, workspaces = [], nowDigestsById = null
       matchReason: 'name',
     };
   }
-
-  const scored = [];
-  const inputWords = cleanText.toLowerCase().split(/[\s,，。；;、/]+/).filter((x) => x.length >= 2);
-  for (const w of workspaces) {
-    const digest = w.nowDigest ?? (nowDigestsById instanceof Map ? nowDigestsById.get(w.id) : nowDigestsById?.[w.id]) ?? null;
-    const corpus = [
-      w.title ?? '',
-      baseNameOfPath(w.path),
-      w.routingProfile ?? '',
-      ...(digest?.summaryItems ?? []),
-      ...(digest?.todoItems ?? []),
-    ].join(' ').toLowerCase();
-    if (!corpus.trim()) continue;
-    let score = 0;
-    const nt = normSlug(w.title);
-    for (const word of inputWords) {
-      const nw = normSlug(word);
-      if (nw.length >= 4 && nt.includes(nw)) score += 3;
-      if (corpus.includes(word)) score += 1.5;
-    }
-    const sim = memorySimilarity(cleanText, `${w.title ?? ''} ${w.routingProfile ?? ''}`);
-    if (sim >= 0.15) score += sim * 5;
-    if (score >= 1.5) scored.push({ ws: w, score });
-  }
-  scored.sort((a, b) => b.score - a.score);
-  if (scored.length === 1 || (scored.length >= 2 && scored[0].score >= scored[1].score * 1.6)) {
-    const hit = scored[0].ws;
-    return {
-      kind: 'workspace',
-      workspace: hit,
-      isPureNav: false,
-      matchReason: 'profile',
-    };
-  }
-  if (scored.length >= 2 && !forceSelect) {
-    return {
-      kind: 'candidates',
-      candidates: [
-        ...scored.slice(0, 3).map(({ ws: w }) => ({
-          workspaceId: w.id,
-          workspaceName: w.title || baseNameOfPath(w.path),
-          routingProfile: w.routingProfile ?? '',
-          isSandbox: false,
-        })),
-        {
-          workspaceId: 'sandbox',
-          workspaceName: '临时沙箱 (fleet-sandbox)',
-          routingProfile: '无特定项目归属的临时对话与脚本',
-          isSandbox: true,
-        },
-      ],
-    };
-  }
-  return { kind: 'sandbox', isPureNav: false, matchReason: 'sandbox' };
+  return { kind: 'none', isPureNav: false, matchReason: null };
 }
 
 function extractAssistantText(data) {
@@ -198,7 +158,7 @@ function extractAssistantText(data) {
 }
 
 export class SuperagentFleetService {
-  constructor({ controlRoot, sessions, now, workspaceRegistry, getSchedule, pulseGitRunner } = {}) {
+  constructor({ controlRoot, sessions, now, workspaceRegistry, getSchedule, getLlm, pulseGitRunner } = {}) {
     if (controlRoot !== undefined && (typeof controlRoot !== 'string' || !path.isAbsolute(controlRoot))) {
       throw new FleetServiceError('INVALID_INPUT', 'controlRoot must be an absolute path when provided');
     }
@@ -206,9 +166,14 @@ export class SuperagentFleetService {
     this.home = new FleetHome({ root: this.controlRoot, now });
     this.workspaceRegistry = workspaceRegistry ?? null;
     this.getSchedule = typeof getSchedule === 'function' ? getSchedule : null;
+    this.getLlm = typeof getLlm === 'function' ? getLlm : null;
     this.sessions = sessions ?? null;
     this.now = now ?? (() => new Date());
     this.#routerDirectoryCache = { text: '', updatedAt: 0 };
+    this.#routerDirectoryEntries = [];
+    this.#routerDirectoryKey = '';
+    this.#routeCache = new RouteCache({ now: () => this.now().getTime() });
+    this.#routeLog = new RouteLog({ controlRoot: this.controlRoot, now: this.now });
     this.#pulseState = {
       refreshing: false,
       git: typeof pulseGitRunner === 'function' ? pulseGitRunner : pulseOps.realPulseGit,
@@ -220,6 +185,10 @@ export class SuperagentFleetService {
   }
 
   #routerDirectoryCache;
+  #routerDirectoryEntries;
+  #routerDirectoryKey;
+  #routeCache;
+  #routeLog;
   #pulseState;
   #pendingJumps;
   #summaryCache;
@@ -717,7 +686,7 @@ export class SuperagentFleetService {
     return { ok: true, settings: await this.home.readSettings(), controlRoot: this.controlRoot };
   }
 
-  async updateSettings({ defaultHomeScreen, adoptedWorkspaces, ignoredWorkspacePaths, sensitivePaths } = {}) {
+  async updateSettings({ defaultHomeScreen, adoptedWorkspaces, ignoredWorkspacePaths, sensitivePaths, routingRules, modelRouting } = {}) {
     const current = await this.home.readSettings();
     const next = { ...current };
     if (defaultHomeScreen !== undefined) {
@@ -741,7 +710,26 @@ export class SuperagentFleetService {
       }
       next.sensitivePaths = sensitivePaths.map(String);
     }
-    return { ok: true, settings: await this.home.writeSettings(next) };
+    let routingChanged = false;
+    if (routingRules !== undefined) {
+      if (!Array.isArray(routingRules)) {
+        throw new FleetServiceError('INVALID_INPUT', 'routingRules must be an array');
+      }
+      next.routingRules = normalizeRoutingRules(routingRules);
+      routingChanged = true;
+    }
+    if (modelRouting !== undefined) {
+      if (typeof modelRouting !== 'object' || modelRouting === null || Array.isArray(modelRouting)) {
+        throw new FleetServiceError('INVALID_INPUT', 'modelRouting must be an object');
+      }
+      next.modelRouting = normalizeModelRouting(modelRouting);
+      routingChanged = true;
+    }
+    const saved = await this.home.writeSettings(next);
+    if (routingChanged) {
+      this.#routeCache.clear();
+    }
+    return { ok: true, settings: saved };
   }
 
   // ---------- 核心能力：纯净跳转引擎（Omni-Launcher + fleet_jump 共用） ----------
@@ -784,6 +772,266 @@ export class SuperagentFleetService {
     throw new FleetServiceError('SANDBOX_UNAVAILABLE', '当前环境不支持注册统一沙箱工作区');
   }
 
+  #toRouterDirectoryEntries(userWorkspaces) {
+    return (userWorkspaces ?? []).map((w) => ({
+      id: w.id,
+      title: w.title || path.basename(w.path || ''),
+      dirName: baseNameOfPath(w.path),
+      routingProfile: String(w.routingProfile ?? '').replace(/\s+/g, ' ').trim().slice(0, 80),
+    }));
+  }
+
+  #buildCandidateList(workspaces, ids) {
+    const byId = new Map((workspaces ?? []).map((w) => [w.id, w]));
+    const list = [];
+    const seen = new Set();
+    for (const id of ids) {
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      if (id === 'sandbox') {
+        list.push({
+          workspaceId: 'sandbox',
+          workspaceName: '临时沙箱 (fleet-sandbox)',
+          routingProfile: '无特定项目归属的临时对话与脚本',
+          isSandbox: true,
+        });
+      } else {
+        const w = byId.get(id);
+        if (!w) continue;
+        list.push({
+          workspaceId: w.id,
+          workspaceName: w.title || baseNameOfPath(w.path),
+          routingProfile: w.routingProfile ?? '',
+          isSandbox: false,
+        });
+      }
+    }
+    if (!seen.has('sandbox')) {
+      list.push({
+        workspaceId: 'sandbox',
+        workspaceName: '临时沙箱 (fleet-sandbox)',
+        routingProfile: '无特定项目归属的临时对话与脚本',
+        isSandbox: true,
+      });
+    }
+    return list;
+  }
+
+  async routeIntent({ text = '', timeoutMs = 5000, signal, skipCache = false } = {}) {
+    const cleanText = String(text ?? '').trim();
+    if (!cleanText) {
+      return {
+        kind: 'sandbox',
+        workspaceId: 'sandbox',
+        workspaceName: 'fleet-sandbox',
+        isPureNav: true,
+        tier: null,
+        confidence: 1,
+        reason: '',
+        source: 'name',
+        matchReason: 'sandbox',
+      };
+    }
+
+    const settings = await this.home.readSettings();
+    const userWorkspaces = await this.#listUserWorkspaces(settings);
+    const entries = this.#toRouterDirectoryEntries(userWorkspaces);
+    const entriesKey = JSON.stringify(entries);
+    if (entriesKey !== this.#routerDirectoryKey) {
+      this.#routerDirectoryEntries = entries;
+      this.#routerDirectoryKey = entriesKey;
+      this.#routeCache.clear();
+    }
+
+    const direct = resolveSmartRoute({
+      text: cleanText,
+      workspaces: userWorkspaces,
+      forceSelect: false,
+    });
+
+    // 1. 瞬时直达：仅命中唯一名称且纯导航时 0ms 直接返回，不调模型
+    if (direct.kind === 'workspace' && direct.isPureNav === true) {
+      const hit = direct.workspace;
+      return {
+        kind: 'workspace',
+        workspace: hit,
+        workspaceId: hit.id,
+        workspaceName: hit.title || baseNameOfPath(hit.path),
+        isPureNav: true,
+        tier: null,
+        confidence: 1,
+        reason: '命中工作区名称',
+        source: 'name',
+        matchReason: 'name',
+      };
+    }
+
+    // 2. 快速模型路由（带缓存 + single-flight）
+    const routerEnabled = settings.modelRouting?.routerEnabled !== false;
+    const llm = this.getLlm ? this.getLlm() : null;
+    let routerErrMsg = null;
+
+    if (routerEnabled && llm && typeof llm.prepareCall === 'function') {
+      const fastSlot = settings.modelRouting?.tiers?.fast;
+      let routeModel = fastSlot?.provider && fastSlot?.model ? fastSlot : null;
+      if (!routeModel && this.sessions && typeof this.sessions.modelCatalog === 'function') {
+        const cat = await this.sessions.modelCatalog().catch(() => null);
+        if (cat?.default?.provider && cat?.default?.model) {
+          routeModel = cat.default;
+        }
+      }
+
+      if (routeModel) {
+        try {
+          const validIds = new Set(userWorkspaces.map((w) => w.id));
+          const byId = new Map(userWorkspaces.map((w) => [w.id, w]));
+          const cacheKey = `${routeModel.provider}/${routeModel.model}:${cleanText}`;
+          const llmRes = await this.#routeCache.getOrRun(
+            cacheKey,
+            async () => {
+              const examples = await this.#routeLog.recentCorrections(10).catch(() => []);
+              const system = buildRouterSystemPrompt({
+                directory: this.#routerDirectoryEntries,
+                rules: settings.routingRules ?? [],
+                examples,
+              });
+              const res = await callRouterModel(llm, {
+                provider: routeModel.provider,
+                model: routeModel.model,
+                system,
+                input: cleanText,
+                maxTokens: 1024,
+                timeoutMs,
+                signal,
+              });
+              const parsed = parseRouterOutput(res.text, validIds);
+              if (!parsed) {
+                throw new Error('ROUTER_PARSE_FAILED: model output is not valid router JSON');
+              }
+              return { ...parsed, latencyMs: res.latencyMs };
+            },
+            { skipCache },
+          );
+
+          if (llmRes.confidence < 0.5) {
+            const candidateIds = [llmRes.workspaceId, ...(llmRes.alternatives ?? [])].slice(0, 3);
+            return {
+              kind: 'candidates',
+              candidates: this.#buildCandidateList(userWorkspaces, candidateIds),
+              tier: llmRes.tier,
+              confidence: llmRes.confidence,
+              reason: llmRes.reason,
+              source: 'llm',
+              latencyMs: llmRes.latencyMs,
+              cached: Boolean(llmRes.cached),
+            };
+          }
+
+          if (llmRes.workspaceId === 'sandbox') {
+            return {
+              kind: 'sandbox',
+              workspaceId: 'sandbox',
+              workspaceName: 'fleet-sandbox',
+              isPureNav: false,
+              tier: llmRes.tier,
+              confidence: llmRes.confidence,
+              reason: llmRes.reason,
+              source: 'llm',
+              matchReason: 'sandbox',
+              latencyMs: llmRes.latencyMs,
+              cached: Boolean(llmRes.cached),
+            };
+          }
+
+          const hit = byId.get(llmRes.workspaceId);
+          if (hit) {
+            return {
+              kind: 'workspace',
+              workspace: hit,
+              workspaceId: hit.id,
+              workspaceName: hit.title || baseNameOfPath(hit.path),
+              isPureNav: llmRes.isPureNav,
+              tier: llmRes.tier,
+              confidence: llmRes.confidence,
+              reason: llmRes.reason,
+              source: 'llm',
+              matchReason: 'llm',
+              latencyMs: llmRes.latencyMs,
+              cached: Boolean(llmRes.cached),
+            };
+          }
+        } catch (err) {
+          if (signal?.aborted) throw err;
+          routerErrMsg = String(err?.message ?? err);
+        }
+      } else {
+        routerErrMsg = 'no_router_model_configured';
+      }
+    } else {
+      routerErrMsg = !routerEnabled ? 'router_disabled' : 'llm_unavailable';
+    }
+
+    // 3. 模型不可用或失败时：退回名称直配；无名称命中则返回 unavailable（不再猜）
+    if (direct.kind === 'workspace') {
+      const hit = direct.workspace;
+      return {
+        kind: 'workspace',
+        workspace: hit,
+        workspaceId: hit.id,
+        workspaceName: hit.title || baseNameOfPath(hit.path),
+        isPureNav: direct.isPureNav,
+        tier: null,
+        confidence: 0.8,
+        reason: '名称匹配（降级）',
+        source: 'fallback',
+        matchReason: 'fallback',
+        routerError: routerErrMsg,
+      };
+    }
+    if (direct.kind === 'candidates') {
+      return {
+        kind: 'candidates',
+        candidates: direct.candidates,
+        source: 'fallback',
+        routerError: routerErrMsg,
+      };
+    }
+    return {
+      kind: 'unavailable',
+      error: routerErrMsg ?? 'router_unavailable',
+    };
+  }
+
+  async getModelRoutingStatus() {
+    const llm = this.getLlm ? this.getLlm() : null;
+    const llmAvailable = Boolean(llm && typeof llm.prepareCall === 'function');
+    const selectModelAvailable = Boolean(this.sessions && typeof this.sessions.selectModel === 'function');
+    const catalog = (this.sessions && typeof this.sessions.modelCatalog === 'function')
+      ? await this.sessions.modelCatalog().catch(() => null)
+      : null;
+    const settings = await this.home.readSettings();
+    return {
+      ok: true,
+      llmAvailable,
+      selectModelAvailable,
+      catalog,
+      modelRouting: settings.modelRouting,
+      routingRules: settings.routingRules,
+    };
+  }
+
+  async testModelRouting() {
+    const res = await this.routeIntent({
+      text: '帮我查一下当前项目里的未提交改动并修一个小样式',
+      timeoutMs: 10000,
+      skipCache: true,
+    });
+    return {
+      ok: res.kind !== 'unavailable',
+      result: res,
+    };
+  }
+
   async launchSession({
     text = '',
     workspaceId = null,
@@ -792,6 +1040,9 @@ export class SuperagentFleetService {
     draftOnly = false,
     forceSelect = false,
     originSessionId = null,
+    tier = null,
+    routeSuggestion = null,
+    preRouted = null,
   } = {}) {
     if (text !== undefined && text !== null && typeof text !== 'string') {
       throw new FleetServiceError('INVALID_INPUT', 'text must be a string');
@@ -802,6 +1053,13 @@ export class SuperagentFleetService {
     }
     if (expertBotIds !== undefined && !Array.isArray(expertBotIds)) {
       throw new FleetServiceError('INVALID_INPUT', 'expertBotIds must be an array');
+    }
+    let explicitTier = null;
+    if (tier !== undefined && tier !== null && tier !== '') {
+      if (!TIERS.includes(tier)) {
+        throw new FleetServiceError('INVALID_INPUT', `tier must be one of ${TIERS.join('|')}`);
+      }
+      explicitTier = tier;
     }
 
     // 1. 专家 Bot 硬校验：仅允许跨项目 expert Bot，严禁混入任何其他工作区的 project Bot
@@ -825,11 +1083,14 @@ export class SuperagentFleetService {
     let target = null;
     let isPureNav = false;
     let matchReason = 'explicit';
+    let routedTier = null;
+    let routerDegraded = false;
+    let routerError = null;
 
     if (useSandbox === true || workspaceId === 'sandbox') {
       target = await this.#ensureSandboxWorkspace(settings);
-      isPureNav = cleanText.length === 0;
-      matchReason = 'sandbox';
+      isPureNav = preRouted?.isPureNav !== undefined ? Boolean(preRouted.isPureNav) : cleanText.length === 0;
+      matchReason = typeof preRouted?.matchReason === 'string' ? preRouted.matchReason : 'sandbox';
     } else if (typeof workspaceId === 'string' && workspaceId.trim()) {
       const q = workspaceId.trim();
       const qNorm = normSlug(q);
@@ -840,47 +1101,113 @@ export class SuperagentFleetService {
         throw new FleetServiceError('WORKSPACE_NOT_FOUND', `workspace not found: ${q}`);
       }
       target = { id: hit.id, path: hit.path, title: hit.title || path.basename(hit.path), isSandbox: false };
-      isPureNav = cleanText.length === 0 || detectPureNavigationIntent(cleanText, [hit.title, path.basename(hit.path)]);
-      matchReason = 'explicit';
+      isPureNav = preRouted?.isPureNav !== undefined
+        ? Boolean(preRouted.isPureNav)
+        : (cleanText.length === 0 || detectPureNavigationIntent(cleanText, [hit.title, path.basename(hit.path)]));
+      matchReason = typeof preRouted?.matchReason === 'string' ? preRouted.matchReason : 'explicit';
     } else if (!cleanText) {
       target = await this.#ensureSandboxWorkspace(settings);
       isPureNav = true;
       matchReason = 'sandbox';
     } else {
-      const nowDigestsById = new Map();
-      await Promise.all(userWorkspaces.map(async (w) => {
-        const digest = await readWorkspaceNowDigest(w.path).catch(() => null);
-        if (digest) nowDigestsById.set(w.id, digest);
-      }));
-      const routed = resolveSmartRoute({
-        text: cleanText,
-        workspaces: userWorkspaces,
-        nowDigestsById,
-        forceSelect,
-      });
+      const routed = await this.routeIntent({ text: cleanText });
       if (routed.kind === 'candidates') {
-        return {
-          ok: true,
-          mode: 'candidates',
-          cleanText,
-          candidates: routed.candidates,
-        };
-      }
-      if (routed.kind === 'workspace') {
+        if (!forceSelect) {
+          return {
+            ok: true,
+            mode: 'candidates',
+            cleanText,
+            candidates: routed.candidates,
+            ...(routed.routerError ? { routerError: routed.routerError } : {}),
+          };
+        }
+        const first = routed.candidates[0];
+        if (!first || first.isSandbox || first.workspaceId === 'sandbox') {
+          target = await this.#ensureSandboxWorkspace(settings);
+          matchReason = 'sandbox';
+        } else {
+          const hit = userWorkspaces.find((w) => w.id === first.workspaceId);
+          if (hit) {
+            target = { id: hit.id, path: hit.path, title: hit.title || path.basename(hit.path), isSandbox: false };
+            matchReason = routed.source === 'llm' ? 'llm' : 'name';
+          } else {
+            target = await this.#ensureSandboxWorkspace(settings);
+            matchReason = 'sandbox';
+          }
+        }
+        routedTier = routed.tier ?? null;
+      } else if (routed.kind === 'unavailable') {
+        if (!forceSelect) {
+          const adoptedFirst = userWorkspaces.filter((w) => w.adopted).concat(userWorkspaces.filter((w) => !w.adopted));
+          const candidates = [
+            ...adoptedFirst.slice(0, 4).map((w) => ({
+              workspaceId: w.id,
+              workspaceName: w.title || baseNameOfPath(w.path),
+              routingProfile: w.routingProfile ?? '',
+              isSandbox: false,
+            })),
+            {
+              workspaceId: 'sandbox',
+              workspaceName: '临时沙箱 (fleet-sandbox)',
+              routingProfile: '无特定项目归属的临时对话与脚本',
+              isSandbox: true,
+            },
+          ];
+          return {
+            ok: true,
+            mode: 'candidates',
+            cleanText,
+            candidates,
+            routerError: routed.error,
+          };
+        }
+        target = await this.#ensureSandboxWorkspace(settings);
+        isPureNav = false;
+        matchReason = 'fallback';
+        routerDegraded = true;
+        routerError = routed.error;
+      } else if (routed.kind === 'workspace') {
         const hit = routed.workspace;
         target = { id: hit.id, path: hit.path, title: hit.title || path.basename(hit.path), isSandbox: false };
         isPureNav = routed.isPureNav;
         matchReason = routed.matchReason;
+        routedTier = routed.tier ?? null;
+        if (routed.source === 'fallback') {
+          routerDegraded = true;
+          routerError = routed.routerError ?? null;
+        }
       } else {
         target = await this.#ensureSandboxWorkspace(settings);
         isPureNav = routed.isPureNav;
         matchReason = routed.matchReason;
+        routedTier = routed.tier ?? null;
       }
     }
 
-    // 3. 分支一：空白会话 / 仅预填草稿（不发废话消息）
+    const effectiveTier = explicitTier
+      ?? settings.modelRouting?.workspaceTiers?.[target.id]
+      ?? routedTier
+      ?? null;
+
+    const recordRouteDecision = async (finalTier) => {
+      if (!routeSuggestion || typeof routeSuggestion !== 'object' || !cleanText) return;
+      const finalWsId = target.isSandbox ? 'sandbox' : target.id;
+      const sugWsId = typeof routeSuggestion.workspaceId === 'string' ? routeSuggestion.workspaceId : null;
+      const sugTier = typeof routeSuggestion.tier === 'string' ? routeSuggestion.tier : null;
+      const corrected = (sugWsId && sugWsId !== finalWsId)
+        || (sugTier && finalTier && sugTier !== finalTier);
+      await this.#routeLog.append({
+        text: cleanText,
+        suggested: { workspaceId: sugWsId, tier: sugTier },
+        final: { workspaceId: finalWsId, tier: finalTier },
+        corrected,
+      }).catch(() => {});
+    };
+
+    // 3. 分支一：空白会话 / 仅预填草稿（不发废话消息；已知限制：不建会话无法提前 selectModel）
     if (draftOnly === true || (isPureNav && expertBlocks.length === 0)) {
       const draftPrompt = draftOnly === true ? cleanText : '';
+      await recordRouteDecision(null);
       const payload = {
         jumpId: newRequestId(),
         mode: 'blank',
@@ -888,8 +1215,10 @@ export class SuperagentFleetService {
         workspaceName: target.title,
         isSandbox: Boolean(target.isSandbox),
         matchReason,
+        tier: null,
         draftPrompt,
         at: this.now().toISOString(),
+        ...(routerDegraded ? { routerDegraded: true, routerError } : {}),
       };
       if (typeof originSessionId === 'string' && originSessionId) {
         this.#recordPendingJump(originSessionId, payload);
@@ -897,11 +1226,46 @@ export class SuperagentFleetService {
       return { ok: true, ...payload };
     }
 
-    // 4. 分支二：创建干净原生会话并只发送纯净用户消息（绝不灌注项目 Bot 记忆或八股护栏）
+    // 4. 分支二：创建干净原生会话 -> 按档位选模型 -> 发送纯净用户消息
     const sessions = this.requireSessions();
     const created = await sessions.create({ workspaceId: target.id });
     const sessionTitle = (cleanText.split('\n')[0] || target.title).slice(0, 50);
     await sessions.rename({ sessionId: created.sessionId, title: sessionTitle }).catch(() => {});
+
+    let selectedModel = null;
+    let modelSelectError = null;
+    const tierSlot = effectiveTier ? settings.modelRouting?.tiers?.[effectiveTier] : null;
+    if (tierSlot && tierSlot.provider && tierSlot.model && typeof sessions.selectModel === 'function') {
+      const cat = typeof sessions.modelCatalog === 'function'
+        ? await sessions.modelCatalog().catch(() => null)
+        : null;
+      const def = cat?.default;
+      const sameAsDefault = Boolean(
+        def
+        && def.provider === tierSlot.provider
+        && def.model === tierSlot.model
+        && (def.reasoningEffort ?? undefined) === (tierSlot.reasoningEffort ?? undefined),
+      );
+      if (!sameAsDefault) {
+        try {
+          const selRes = await sessions.selectModel({
+            sessionId: created.sessionId,
+            provider: tierSlot.provider,
+            model: tierSlot.model,
+            ...(tierSlot.reasoningEffort ? { reasoningEffort: tierSlot.reasoningEffort } : {}),
+          });
+          selectedModel = selRes?.selected ?? {
+            provider: tierSlot.provider,
+            model: tierSlot.model,
+            ...(tierSlot.reasoningEffort ? { reasoningEffort: tierSlot.reasoningEffort } : {}),
+          };
+        } catch (err) {
+          modelSelectError = String(err?.message ?? err);
+        }
+      } else {
+        selectedModel = def;
+      }
+    }
 
     const promptText = expertBlocks.length > 0
       ? `${expertBlocks.join('\n\n---\n\n')}\n\n---\n\n${cleanText}`
@@ -914,6 +1278,8 @@ export class SuperagentFleetService {
       text: promptText,
     });
 
+    await recordRouteDecision(effectiveTier);
+
     const payload = {
       jumpId: newRequestId(),
       mode: 'session',
@@ -923,7 +1289,11 @@ export class SuperagentFleetService {
       title: sessionTitle,
       isSandbox: Boolean(target.isSandbox),
       matchReason,
+      tier: effectiveTier,
+      model: selectedModel,
       at: this.now().toISOString(),
+      ...(modelSelectError ? { modelSelectError } : {}),
+      ...(routerDegraded ? { routerDegraded: true, routerError } : {}),
     };
     if (typeof originSessionId === 'string' && originSessionId) {
       this.#recordPendingJump(originSessionId, payload);
@@ -1092,6 +1462,13 @@ export class SuperagentFleetService {
       }
       lines.push(`统一沙箱工作区：${sandboxPath}（无明确工作区归属时传 use_sandbox: true 落入此处）`);
       this.#routerDirectoryCache = { text: lines.join('\n'), updatedAt: Date.now() };
+      const entries = this.#toRouterDirectoryEntries(userWorkspaces);
+      const entriesKey = JSON.stringify(entries);
+      if (entriesKey !== this.#routerDirectoryKey) {
+        this.#routerDirectoryEntries = entries;
+        this.#routerDirectoryKey = entriesKey;
+        this.#routeCache.clear();
+      }
     } catch { /* 静默 */ }
   }
 

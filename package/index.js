@@ -6,6 +6,7 @@ import { SessionAdapter } from './host/sessions.js';
 import { registerRoutes } from './host/routes.js';
 import { registerCommands } from './host/commands.js';
 import { registerTools } from './host/tools.js';
+import { resolveLlm } from './host/llm-router.js';
 
 export const name = '@local/superagent-fleet';
 export const inject = ['commands', 'connection', 'tools', 'sessionController', 'workspaceRegistry', 'systemPrompt'];
@@ -27,6 +28,7 @@ export function apply(ctx, config = {}) {
     workspaceRegistry: ctx.workspaceRegistry ?? null,
     sessions: new SessionAdapter(ctx),
     getSchedule: () => resolveScheduleService(ctx),
+    getLlm: () => resolveLlm(ctx),
   });
 
   registerRoutes(ctx, service);

@@ -53,6 +53,7 @@ export function buildToolDefinitions(service) {
         '绝不向目标会话灌注项目 Bot 的 .memory/ 或执行护栏，尊重目标工作区自身的 AGENTS.md。',
         '若用户只说「去某库」（未带具体任务），省略 text 或设 draft_only:true 直接打开空白输入框；',
         '无特定项目归属的临时提问传 use_sandbox:true；仅在需要跨项目专家协同时传 expert_bot_ids（严禁传项目 Bot）。',
+        '若返回 mode:candidates，先向用户简短确认，再带 workspaceId 重新调用。',
       ].join(' '),
       parameters: {
         type: 'object',
@@ -64,6 +65,11 @@ export function buildToolDefinitions(service) {
             type: 'array',
             items: { type: 'string' },
             description: '可选：仅限跨项目专家 Bot id 列表（kind=expert），严禁传入项目 Bot',
+          },
+          tier: {
+            type: 'string',
+            enum: ['fast', 'standard', 'deep'],
+            description: '可选：模型档位（fast=快问/小改，standard=常规编码，deep=架构设计/调研推演/重构）',
           },
           draft_only: { type: 'boolean', description: '可选：true=仅带草稿跳到目标工作区输入框不立即发送' },
         },
@@ -78,8 +84,9 @@ export function buildToolDefinitions(service) {
           text: typeof args?.text === 'string' ? args.text : '',
           useSandbox: args?.use_sandbox === true,
           expertBotIds: Array.isArray(args?.expert_bot_ids) ? args.expert_bot_ids : [],
+          tier: typeof args?.tier === 'string' ? args.tier : null,
           draftOnly: args?.draft_only === true,
-          forceSelect: true,
+          forceSelect: false,
           originSessionId: exec?.agent?.id ?? null,
         });
       },

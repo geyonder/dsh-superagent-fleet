@@ -27,7 +27,8 @@ export const BOT_KINDS = Object.freeze(['project', 'expert']);
 // v12 = 2026-11-26 接管与记忆彻底解耦（adopt 默认零侵入 + 自动提取路由名片；
 // 新增 fleet_workspace_memory_init 独立开启 .memory/ 与 fleet_workspace_profile_refresh 刷新路由名片）。
 // v13 = 2026-11-27 极简重构：砍掉 Task 状态机与工单，主工作区只负责分诊跳转（fleet_jump）与全局记忆管理。
-export const AGENTS_DOC_VERSION = 13;
+// v14 = 2026-11-28 智能路由升级：fleet_jump 支持可选模型档位 tier 与 candidates 二次确认。
+export const AGENTS_DOC_VERSION = 14;
 
 // ---------- 记忆模型 v2（第三阶段 P3-1 / D-031）----------
 // 四类：rule（它遵守的规则）/ profile（它对项目的了解）/ experience（它做过的事）/ belief（它的判断）。
@@ -114,6 +115,49 @@ export function memorySimilarity(a, b) {
 
 function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+const VALID_TIERS = new Set(['fast', 'standard', 'deep']);
+
+export function normalizeRoutingRules(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item) => String(item ?? '').trim().slice(0, 120))
+    .filter((item) => item.length > 0)
+    .slice(0, 20);
+}
+
+function normalizeModelSlot(raw) {
+  if (!isRecord(raw)) return null;
+  const provider = typeof raw.provider === 'string' ? raw.provider.trim() : '';
+  const model = typeof raw.model === 'string' ? raw.model.trim() : '';
+  if (!provider || !model) return null;
+  const reasoningEffort = typeof raw.reasoningEffort === 'string' && raw.reasoningEffort.trim()
+    ? raw.reasoningEffort.trim()
+    : undefined;
+  return reasoningEffort ? { provider, model, reasoningEffort } : { provider, model };
+}
+
+export function normalizeModelRouting(raw) {
+  const obj = isRecord(raw) ? raw : {};
+  const tiersRaw = isRecord(obj.tiers) ? obj.tiers : {};
+  const wsTiersRaw = isRecord(obj.workspaceTiers) ? obj.workspaceTiers : {};
+  const workspaceTiers = {};
+  for (const [wsId, tier] of Object.entries(wsTiersRaw)) {
+    const cleanId = String(wsId ?? '').trim();
+    if (cleanId && VALID_TIERS.has(tier)) {
+      workspaceTiers[cleanId] = tier;
+    }
+  }
+  return {
+    routerEnabled: obj.routerEnabled !== false,
+    tiers: {
+      fast: normalizeModelSlot(tiersRaw.fast),
+      standard: normalizeModelSlot(tiersRaw.standard),
+      deep: normalizeModelSlot(tiersRaw.deep),
+    },
+    workspaceTiers,
+  };
 }
 
 function expandTilde(p) {
@@ -266,6 +310,8 @@ export class FleetHome {
         ignoredWorkspacePaths: [],
         agentsVersion: null,
         sensitivePaths: ['~/.ssh', '.credentials.yaml', '.env'],
+        routingRules: [],
+        modelRouting: normalizeModelRouting(null),
       };
     }
     return {
@@ -286,6 +332,8 @@ export class FleetHome {
       sensitivePaths: Array.isArray(value.sensitivePaths) && value.sensitivePaths.length > 0
         ? value.sensitivePaths.map(String)
         : ['~/.ssh', '.credentials.yaml', '.env'],
+      routingRules: normalizeRoutingRules(value.routingRules),
+      modelRouting: normalizeModelRouting(value.modelRouting),
     };
   }
 

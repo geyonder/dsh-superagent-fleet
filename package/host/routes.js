@@ -8,6 +8,9 @@ export const ROUTES = [
   { method: 'POST', path: '/api/superagent-fleet/init', handler: (s, b) => s.initialize(b) },
   { method: 'GET', path: '/api/superagent-fleet/home', handler: (s) => s.panelHome() },
   { method: 'POST', path: '/api/superagent-fleet/launch', handler: (s, b) => s.launchSession(b) },
+  { method: 'POST', path: '/api/superagent-fleet/route-preview', handler: (s, b) => s.routeIntent({ text: typeof b?.text === 'string' ? b.text : '', timeoutMs: typeof b?.timeoutMs === 'number' ? b.timeoutMs : 5000 }) },
+  { method: 'GET', path: '/api/superagent-fleet/model-routing/status', handler: (s) => s.getModelRoutingStatus() },
+  { method: 'POST', path: '/api/superagent-fleet/model-routing/test', handler: (s) => s.testModelRouting() },
   {
     method: 'GET',
     path: '/api/superagent-fleet/jump-poll',

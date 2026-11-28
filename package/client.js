@@ -727,28 +727,6 @@ window.__ModuleLoader__.load({
       return rest.length === 0;
     }
 
-    function normalizeForCompareClient(text) {
-      return String(text ?? '').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
-    }
-
-    function memorySimilarityClient(a, b) {
-      const x = normalizeForCompareClient(a);
-      const y = normalizeForCompareClient(b);
-      if (!x || !y) return 0;
-      if (x === y) return 1;
-      const grams = (s) => {
-        const set = new Set();
-        for (let i = 0; i < s.length - 1; i += 1) set.add(s.slice(i, i + 2));
-        return set;
-      };
-      const gx = grams(x);
-      const gy = grams(y);
-      if (gx.size === 0 || gy.size === 0) return 0;
-      let inter = 0;
-      for (const g of gx) if (gy.has(g)) inter += 1;
-      return inter / (gx.size + gy.size - inter);
-    }
-
     function previewSmartRoute(text, projects) {
       const cleanText = String(text ?? '').trim();
       if (!cleanText) return { kind: 'sandbox', isPureNav: true, matchReason: 'sandbox' };
@@ -787,59 +765,7 @@ window.__ModuleLoader__.load({
           ],
         };
       }
-
-      const scored = [];
-      const inputWords = cleanText.toLowerCase().split(/[\s,，。；;、/]+/).filter((x) => x.length >= 2);
-      for (const w of workspaces) {
-        const digest = w.nowDigest ?? null;
-        const corpus = [
-          w.title ?? '',
-          baseNameOfPathClient(w.path),
-          w.routingProfile ?? '',
-          ...(digest?.summaryItems ?? []),
-          ...(digest?.todoItems ?? []),
-        ].join(' ').toLowerCase();
-        if (!corpus.trim()) continue;
-        let score = 0;
-        const nt = normSlugClient(w.title);
-        for (const word of inputWords) {
-          const nw = normSlugClient(word);
-          if (nw.length >= 4 && nt.includes(nw)) score += 3;
-          if (corpus.includes(word)) score += 1.5;
-        }
-        const sim = memorySimilarityClient(cleanText, `${w.title ?? ''} ${w.routingProfile ?? ''}`);
-        if (sim >= 0.15) score += sim * 5;
-        if (score >= 1.5) scored.push({ ws: w, score });
-      }
-      scored.sort((a, b) => b.score - a.score);
-      if (scored.length === 1 || (scored.length >= 2 && scored[0].score >= scored[1].score * 1.6)) {
-        return {
-          kind: 'workspace',
-          workspace: scored[0].ws,
-          isPureNav: false,
-          matchReason: 'profile',
-        };
-      }
-      if (scored.length >= 2) {
-        return {
-          kind: 'candidates',
-          candidates: [
-            ...scored.slice(0, 3).map(({ ws: w }) => ({
-              workspaceId: w.id,
-              workspaceName: w.title || baseNameOfPathClient(w.path),
-              routingProfile: w.routingProfile ?? '',
-              isSandbox: false,
-            })),
-            {
-              workspaceId: 'sandbox',
-              workspaceName: 'fleet-sandbox',
-              routingProfile: '',
-              isSandbox: true,
-            },
-          ],
-        };
-      }
-      return { kind: 'sandbox', isPureNav: false, matchReason: 'sandbox' };
+      return { kind: 'none', isPureNav: false, matchReason: null };
     }
 
     // ---- HTTP JSON API & 宿主导航 ----
@@ -850,8 +776,12 @@ window.__ModuleLoader__.load({
           method: init.method ?? 'GET',
           headers: init.body !== undefined ? { 'content-type': 'application/json' } : undefined,
           body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+          signal: init.signal,
         });
-      } catch {
+      } catch (err) {
+        if (err?.name === 'AbortError' || init.signal?.aborted) {
+          throw codeError('ABORTED', 'request aborted');
+        }
         throw codeError('DISCONNECTED', 'network request failed');
       }
       let payload;
@@ -2029,19 +1959,81 @@ window.__ModuleLoader__.load({
     }
 
     // ---- 设置页 ----
+    function encodeModelSlot(slot) {
+      if (!slot || !slot.provider || !slot.model) return '';
+      return JSON.stringify({
+        provider: slot.provider,
+        model: slot.model,
+        ...(slot.reasoningEffort ? { reasoningEffort: slot.reasoningEffort } : {}),
+      });
+    }
+
+    function decodeModelSlot(raw) {
+      if (!raw) return null;
+      try {
+        const obj = JSON.parse(raw);
+        if (obj && obj.provider && obj.model) {
+          return obj.reasoningEffort
+            ? { provider: obj.provider, model: obj.model, reasoningEffort: obj.reasoningEffort }
+            : { provider: obj.provider, model: obj.model };
+        }
+      } catch { /* ignore */ }
+      return null;
+    }
+
+    function buildModelSlotOptions(catalog, currentSlot, defaultLabel) {
+      const opts = [{ value: '', label: defaultLabel }];
+      const seen = new Set(['']);
+      const groups = Array.isArray(catalog?.groups) ? catalog.groups : [];
+      for (const g of groups) {
+        for (const m of g.models ?? []) {
+          const baseVal = encodeModelSlot({ provider: g.provider, model: m.model });
+          if (baseVal && !seen.has(baseVal)) {
+            seen.add(baseVal);
+            opts.push({ value: baseVal, label: `${g.provider} / ${m.name || m.model}` });
+          }
+          for (const eff of m.efforts ?? []) {
+            const effVal = encodeModelSlot({ provider: g.provider, model: m.model, reasoningEffort: eff });
+            if (effVal && !seen.has(effVal)) {
+              seen.add(effVal);
+              opts.push({ value: effVal, label: `${g.provider} / ${m.name || m.model} (${eff})` });
+            }
+          }
+        }
+      }
+      const curVal = encodeModelSlot(currentSlot);
+      if (curVal && !seen.has(curVal)) {
+        opts.push({
+          value: curVal,
+          label: `${currentSlot.provider} / ${currentSlot.model}${currentSlot.reasoningEffort ? ` (${currentSlot.reasoningEffort})` : ''}`,
+        });
+      }
+      return opts;
+    }
+
     function SettingsCard({ t, home, wsCounts, onNavigate, onChanged, showMessage }) {
       const [settings, setSettings] = React.useState(null);
       const [router, setRouter] = React.useState(null);
+      const [routingStatus, setRoutingStatus] = React.useState(null);
       const [pending, setPending] = React.useState(false);
+      const [testingRoute, setTestingRoute] = React.useState(false);
+      const [testResult, setTestResult] = React.useState(null);
       const [editPathsOpen, setEditPathsOpen] = React.useState(false);
       const [sensitiveDraft, setSensitiveDraft] = React.useState('');
       const [ignoredDraft, setIgnoredDraft] = React.useState('');
+      const [rulesDraft, setRulesDraft] = React.useState('');
+      const [mrDraft, setMrDraft] = React.useState({ routerEnabled: true, tiers: { fast: null, standard: null, deep: null }, workspaceTiers: {} });
 
       const load = React.useCallback(async () => {
         try {
-          const [s, r] = await Promise.all([api('settings'), api('router')]);
+          const [s, r, ms] = await Promise.all([
+            api('settings'),
+            api('router'),
+            api('model-routing/status').catch(() => null),
+          ]);
           setSettings(s ?? null);
           setRouter(r ?? null);
+          setRoutingStatus(ms ?? null);
         } catch (e) {
           showMessage(`${e.code ?? 'LOAD_FAILED'}: ${e.message}`, 'error');
         }
@@ -2051,12 +2043,20 @@ window.__ModuleLoader__.load({
 
       const savedSensitive = (settings?.settings?.sensitivePaths ?? []).join(', ');
       const savedIgnored = (settings?.settings?.ignoredWorkspacePaths ?? []).join(', ');
+      const savedRules = (settings?.settings?.routingRules ?? []).join('\n');
+      const savedMr = settings?.settings?.modelRouting ?? { routerEnabled: true, tiers: { fast: null, standard: null, deep: null }, workspaceTiers: {} };
+      const savedMrKey = JSON.stringify(savedMr);
       React.useEffect(() => {
         setSensitiveDraft(savedSensitive);
         setIgnoredDraft(savedIgnored);
       }, [savedSensitive, savedIgnored]);
+      React.useEffect(() => {
+        setRulesDraft(savedRules);
+        setMrDraft(JSON.parse(savedMrKey));
+      }, [savedRules, savedMrKey]);
 
       const listsDirty = sensitiveDraft !== savedSensitive || ignoredDraft !== savedIgnored;
+      const routingDirty = rulesDraft !== savedRules || JSON.stringify(mrDraft) !== savedMrKey;
 
       async function run(fn, okText) {
         setPending(true);
@@ -2074,10 +2074,34 @@ window.__ModuleLoader__.load({
 
       const setFlag = (body, okText) => run(() => api('settings', { method: 'POST', body }), okText);
       const splitList = (text) => String(text).split(/[\n,，]+/).map((x) => x.trim()).filter(Boolean);
+      const splitLines = (text) => String(text).split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
       const saveLists = () => run(
         () => api('settings', { method: 'POST', body: { sensitivePaths: splitList(sensitiveDraft), ignoredWorkspacePaths: splitList(ignoredDraft) } }),
         t('settingSaved'),
       );
+      const saveRouting = () => run(
+        () => api('settings', { method: 'POST', body: { routingRules: splitLines(rulesDraft), modelRouting: mrDraft } }),
+        t('settingSaved'),
+      );
+
+      async function runTestRouter() {
+        setTestingRoute(true);
+        setTestResult(null);
+        try {
+          const res = await api('model-routing/test', { method: 'POST', body: {} });
+          setTestResult(res);
+        } catch (e) {
+          setTestResult({ ok: false, result: { kind: 'unavailable', error: e.message } });
+        } finally {
+          setTestingRoute(false);
+        }
+      }
+
+      const adoptedProjects = (home?.projects ?? []).filter((p) => p.adopted);
+      const catalog = routingStatus?.catalog ?? null;
+      const defaultModelLabel = catalog?.default
+        ? `${t('routingTierUseDefault')} (${catalog.default.provider}/${catalog.default.model})`
+        : t('routingTierUseDefault');
 
       const agentsStateText = router == null
         ? '—'
@@ -2111,6 +2135,123 @@ window.__ModuleLoader__.load({
               testid: 'fleet-setting-default-home',
               onChange: (checked) => setFlag({ defaultHomeScreen: checked }, t('settingSaved')),
             }),
+          ]),
+        ]),
+
+        h('div', { key: 'h-mr', className: 'fleet-between', style: { margin: '20px 0 10px' } }, [
+          h('h2', { key: 't', className: 'fleet-h2', style: { margin: 0 } }, t('settingsRoutingSection')),
+          h(Button, {
+            key: 'test', small: true, pending: testingRoute,
+            disabled: routingStatus?.llmAvailable === false,
+            testid: 'fleet-routing-test-btn',
+            onClick: runTestRouter,
+          }, testingRoute ? t('routingTesting') : t('routingTestBtn')),
+        ]),
+        h('div', { key: 'mr-card', className: 'fleet-card', 'data-testid': 'fleet-routing-settings' }, [
+          h('div', { key: 'en-row', className: 'fleet-setting-row', style: { marginBottom: 12 } }, [
+            h('div', { key: 'l' }, [
+              h('div', { key: 't', style: { fontSize: 13.5, fontWeight: 500 } }, t('routingEnabledLabel')),
+              h('div', { key: 'h', className: 'fleet-muted' },
+                routingStatus?.llmAvailable === false ? t('routingLlmUnavailableHint') : t('routingEnabledHint')),
+            ]),
+            h(Switch, {
+              key: 'sw',
+              checked: mrDraft.routerEnabled !== false,
+              disabled: pending,
+              testid: 'fleet-setting-router-enabled',
+              onChange: (checked) => setMrDraft((prev) => ({ ...prev, routerEnabled: checked })),
+            }),
+          ]),
+
+          h('div', { key: 'tiers', style: { display: 'grid', gap: 10, marginBottom: 12 } }, [
+            ['fast', t('routingTierFastLabel'), t('routingTierFastHint')],
+            ['standard', t('routingTierStandardLabel'), t('routingTierStandardHint')],
+            ['deep', t('routingTierDeepLabel'), t('routingTierDeepHint')],
+          ].map(([tierKey, label, hint]) => {
+            const slot = mrDraft.tiers?.[tierKey] ?? null;
+            const opts = buildModelSlotOptions(catalog, slot, defaultModelLabel);
+            return h('div', { key: tierKey }, [
+              h('div', { key: 'l', style: { fontSize: 13, fontWeight: 500, marginBottom: 2 } }, label),
+              h('div', { key: 'h', className: 'fleet-muted', style: { marginBottom: 4 } }, hint),
+              h('select', {
+                key: 'sel',
+                className: 'fleet-select',
+                'data-testid': `fleet-setting-tier-${tierKey}`,
+                value: encodeModelSlot(slot),
+                onChange: (e) => {
+                  const decoded = decodeModelSlot(e.target.value);
+                  setMrDraft((prev) => ({
+                    ...prev,
+                    tiers: { ...(prev.tiers ?? {}), [tierKey]: decoded },
+                  }));
+                },
+              }, opts.map((o) => h('option', { key: o.value || '__def', value: o.value }, o.label))),
+            ]);
+          })),
+
+          h('div', { key: 'rules-wrap', style: { marginBottom: 12 } }, [
+            h('label', { key: 'rl', style: { display: 'block', fontSize: 13, fontWeight: 500, marginBottom: 2 } }, t('routingRulesLabel')),
+            h('div', { key: 'rh', className: 'fleet-muted', style: { marginBottom: 4 } }, t('routingRulesHint')),
+            h('textarea', {
+              key: 'rt',
+              className: 'fleet-textarea',
+              style: { minHeight: 72 },
+              'data-testid': 'fleet-setting-routing-rules',
+              placeholder: t('routingRulesPlaceholder'),
+              value: rulesDraft,
+              onChange: (e) => setRulesDraft(e.target.value),
+            }),
+          ]),
+
+          adoptedProjects.length > 0 ? h('div', { key: 'ws-tiers', style: { marginBottom: 12 } }, [
+            h('div', { key: 'wl', style: { fontSize: 13, fontWeight: 500, marginBottom: 2 } }, t('routingWorkspaceTiersLabel')),
+            h('div', { key: 'wh', className: 'fleet-muted', style: { marginBottom: 6 } }, t('routingWorkspaceTiersHint')),
+            h('div', { key: 'wlist', style: { display: 'grid', gap: 6 } }, adoptedProjects.map((p) => {
+              const cur = mrDraft.workspaceTiers?.[p.id] ?? '';
+              return h('div', { key: p.id, className: 'fleet-between', style: { gap: 8 } }, [
+                h('span', { key: 'n', style: { fontSize: 12.5 } }, p.title || p.id),
+                h('select', {
+                  key: 's',
+                  className: 'fleet-select',
+                  style: { width: 'auto', minHeight: 28, fontSize: 12, padding: '2px 8px' },
+                  value: cur,
+                  onChange: (e) => {
+                    const val = e.target.value;
+                    setMrDraft((prev) => {
+                      const nextMap = { ...(prev.workspaceTiers ?? {}) };
+                      if (val) nextMap[p.id] = val;
+                      else delete nextMap[p.id];
+                      return { ...prev, workspaceTiers: nextMap };
+                    });
+                  },
+                }, [
+                  h('option', { key: 'auto', value: '' }, t('tierAutoFollow')),
+                  h('option', { key: 'fast', value: 'fast' }, t('tierFast')),
+                  h('option', { key: 'standard', value: 'standard' }, t('tierStandard')),
+                  h('option', { key: 'deep', value: 'deep' }, t('tierDeep')),
+                ]),
+              ]);
+            })),
+          ]) : null,
+
+          testResult ? h('div', {
+            key: 'tres',
+            'data-testid': 'fleet-routing-test-result',
+            className: 'fleet-muted',
+            style: { marginBottom: 10, padding: '6px 10px', borderRadius: 6, background: T.bgPlatform, border: `1px solid ${T.border1}` },
+          }, testResult.ok
+            ? t('routingTestOk')
+              .replace('{ms}', String(testResult.result?.latencyMs ?? '—'))
+              .replace('{target}', testResult.result?.workspaceName ?? testResult.result?.workspaceId ?? 'sandbox')
+              .replace('{tier}', testResult.result?.tier ?? 'standard')
+            : t('routingTestFail').replace('{err}', String(testResult.result?.error ?? 'unavailable'))) : null,
+
+          h('div', { key: 'mr-save', className: 'fleet-row', style: { justifyContent: 'flex-end' } }, [
+            h(Button, {
+              key: 'sv', primary: true, pending, disabled: !routingDirty,
+              testid: 'fleet-routing-save',
+              onClick: saveRouting,
+            }, t('settingSaveButton')),
           ]),
         ]),
 
@@ -2174,37 +2315,137 @@ window.__ModuleLoader__.load({
       ]);
     }
 
-    // ---- 1. 顶部万向发射台（OmniLauncher，含打字实时路由预览）----
+    // ---- 1. 顶部万向发射台（OmniLauncher，含打字实时路由预览 + 模型档位切换）----
     function OmniLauncher({ t, projects, experts, showMessage, onLaunched }) {
       const [selectedTarget, setSelectedTarget] = React.useState('smart'); // 'smart' | 'sandbox' | workspaceId
       const [expertId, setExpertId] = React.useState('');
       const [text, setText] = React.useState('');
       const [pending, setPending] = React.useState(false);
       const [candidates, setCandidates] = React.useState(null);
+      const [llmPreview, setLlmPreview] = React.useState(null); // { text, data }
+      const [previewLoading, setPreviewLoading] = React.useState(false);
+      const [tierOverride, setTierOverride] = React.useState(null); // null | 'fast' | 'standard' | 'deep' | 'default'
+
+      const latestTextRef = React.useRef('');
+      latestTextRef.current = text.trim();
+      const previewPromiseRef = React.useRef(null); // { text, promise }
+      const lastLlmSuggestionRef = React.useRef(null); // { text, workspaceId, tier }
 
       const quickWorkspaces = (projects ?? []).slice(0, 10);
-      const routePreview = React.useMemo(
+      const namePreview = React.useMemo(
         () => (selectedTarget === 'smart' ? previewSmartRoute(text, projects) : null),
         [selectedTarget, text, projects],
       );
+
+      const cleanText = text.trim();
+      const isPureNameShortcut = Boolean(
+        selectedTarget === 'smart' && namePreview?.kind === 'workspace' && namePreview?.isPureNav,
+      );
+
+      React.useEffect(() => {
+        if (selectedTarget !== 'smart' || !cleanText || isPureNameShortcut) {
+          setPreviewLoading(false);
+          if (!cleanText) {
+            setLlmPreview(null);
+            lastLlmSuggestionRef.current = null;
+            previewPromiseRef.current = null;
+          }
+          return undefined;
+        }
+        const ac = new AbortController();
+        const timer = setTimeout(() => {
+          setPreviewLoading(true);
+          const p = api('route-preview', {
+            method: 'POST',
+            body: { text: cleanText },
+            signal: ac.signal,
+          }).then((data) => {
+            if (latestTextRef.current === cleanText) {
+              setLlmPreview({ text: cleanText, data });
+              if (data?.source === 'llm') {
+                lastLlmSuggestionRef.current = {
+                  text: cleanText,
+                  workspaceId: data.workspaceId ?? 'sandbox',
+                  tier: data.tier ?? 'standard',
+                };
+              }
+              setPreviewLoading(false);
+            }
+            return data;
+          }).catch((e) => {
+            if (!ac.signal.aborted && latestTextRef.current === cleanText) {
+              setLlmPreview({ text: cleanText, data: { kind: 'unavailable', error: e.message } });
+              setPreviewLoading(false);
+            }
+            return null;
+          });
+          previewPromiseRef.current = { text: cleanText, promise: p };
+        }, 450);
+        return () => {
+          clearTimeout(timer);
+          ac.abort();
+        };
+      }, [selectedTarget, cleanText, isPureNameShortcut]);
+
+      const activeLlm = selectedTarget === 'smart' && llmPreview && llmPreview.text === cleanText
+        ? llmPreview.data
+        : null;
+
+      const effectiveRoute = React.useMemo(() => {
+        if (selectedTarget !== 'smart') return null;
+        if (isPureNameShortcut) return namePreview;
+        if (activeLlm && activeLlm.kind !== 'unavailable') return activeLlm;
+        if (namePreview && namePreview.kind !== 'none') return namePreview;
+        if (activeLlm) return activeLlm;
+        return null;
+      }, [selectedTarget, isPureNameShortcut, activeLlm, namePreview]);
 
       const lockedWorkspace = selectedTarget !== 'smart' && selectedTarget !== 'sandbox'
         ? (projects ?? []).find((p) => p.id === selectedTarget) ?? null
         : null;
 
+      const displayedTier = tierOverride === 'default'
+        ? null
+        : (tierOverride ?? (activeLlm?.tier ?? null));
+
+      function cycleTier() {
+        const cur = displayedTier ?? 'default';
+        const order = ['fast', 'standard', 'deep', 'default'];
+        const idx = order.indexOf(cur);
+        setTierOverride(order[(idx + 1) % order.length]);
+      }
+
+      function renderTierChip() {
+        const label = displayedTier === 'fast'
+          ? t('tierFast')
+          : displayedTier === 'standard'
+            ? t('tierStandard')
+            : displayedTier === 'deep'
+              ? t('tierDeep')
+              : t('tierDefault');
+        return h('button', {
+          key: 'tier-chip',
+          type: 'button',
+          className: 'fleet-route-chip-btn',
+          'data-testid': 'fleet-route-tier-chip',
+          onClick: cycleTier,
+        }, label);
+      }
+
       let submitLabel = t('launcherSubmit');
       if (pending) {
         submitLabel = t('launcherLaunching');
       } else if (selectedTarget === 'sandbox') {
-        submitLabel = text.trim() ? t('launcherSubmitSandbox') : t('launcherOpenSandbox');
+        submitLabel = cleanText ? t('launcherSubmitSandbox') : t('launcherOpenSandbox');
       } else if (lockedWorkspace) {
         const name = lockedWorkspace.title || baseNameOfPathClient(lockedWorkspace.path) || lockedWorkspace.id;
-        submitLabel = (text.trim() ? t('launcherSubmitTarget') : t('launcherOpenTarget')).replace('{name}', name);
-      } else if (text.trim() && routePreview) {
-        if (routePreview.kind === 'workspace') {
-          const name = routePreview.workspace.title || baseNameOfPathClient(routePreview.workspace.path);
-          submitLabel = (routePreview.isPureNav ? t('launcherOpenTarget') : t('launcherSubmitTarget')).replace('{name}', name);
-        } else if (routePreview.kind === 'sandbox') {
+        submitLabel = (cleanText ? t('launcherSubmitTarget') : t('launcherOpenTarget')).replace('{name}', name);
+      } else if (cleanText && effectiveRoute) {
+        if (effectiveRoute.kind === 'workspace') {
+          const wsObj = effectiveRoute.workspace ?? (projects ?? []).find((p) => p.id === effectiveRoute.workspaceId);
+          const name = effectiveRoute.workspaceName || wsObj?.title || baseNameOfPathClient(wsObj?.path) || effectiveRoute.workspaceId;
+          submitLabel = (effectiveRoute.isPureNav ? t('launcherOpenTarget') : t('launcherSubmitTarget')).replace('{name}', name);
+        } else if (effectiveRoute.kind === 'sandbox') {
           submitLabel = t('launcherSubmitSandbox');
         }
       }
@@ -2222,11 +2463,52 @@ window.__ModuleLoader__.load({
         setPending(true);
         setCandidates(null);
         try {
+          let resolvedLlm = activeLlm;
+          if (target === 'smart' && clean && !resolvedLlm && !isPureNameShortcut) {
+            const inflight = previewPromiseRef.current;
+            if (inflight && inflight.text === clean) {
+              const awaited = await Promise.race([
+                inflight.promise.catch(() => null),
+                new Promise((r) => setTimeout(() => r(null), 2500)),
+              ]);
+              if (awaited && latestTextRef.current === clean) {
+                resolvedLlm = awaited;
+              }
+            }
+          }
+
+          const lastSug = lastLlmSuggestionRef.current;
+          const routeSuggestion = (lastSug && lastSug.text === clean)
+            ? { workspaceId: lastSug.workspaceId, tier: lastSug.tier }
+            : (resolvedLlm && resolvedLlm.source === 'llm'
+              ? { workspaceId: resolvedLlm.workspaceId ?? 'sandbox', tier: resolvedLlm.tier ?? 'standard' }
+              : null);
+
+          const chosenTier = tierOverride === 'default'
+            ? null
+            : (tierOverride ?? resolvedLlm?.tier ?? null);
+
+          let finalWorkspaceId = target !== 'smart' && target !== 'sandbox' ? target : null;
+          let finalUseSandbox = target === 'sandbox';
+          let preRouted = null;
+
+          if (target === 'smart' && resolvedLlm && (resolvedLlm.kind === 'workspace' || resolvedLlm.kind === 'sandbox')) {
+            finalUseSandbox = resolvedLlm.kind === 'sandbox' || resolvedLlm.workspaceId === 'sandbox';
+            finalWorkspaceId = finalUseSandbox ? null : resolvedLlm.workspaceId;
+            preRouted = {
+              matchReason: resolvedLlm.matchReason ?? (finalUseSandbox ? 'sandbox' : 'llm'),
+              isPureNav: Boolean(resolvedLlm.isPureNav),
+            };
+          }
+
           const body = {
             text: clean,
-            workspaceId: target !== 'smart' && target !== 'sandbox' ? target : null,
-            useSandbox: target === 'sandbox',
+            workspaceId: finalWorkspaceId,
+            useSandbox: finalUseSandbox,
             expertBotIds: expertId ? [expertId] : [],
+            tier: chosenTier,
+            routeSuggestion,
+            preRouted,
             draftOnly,
             forceSelect,
           };
@@ -2237,6 +2519,9 @@ window.__ModuleLoader__.load({
           }
           setText('');
           setCandidates(null);
+          setLlmPreview(null);
+          setTierOverride(null);
+          lastLlmSuggestionRef.current = null;
           if (target === 'smart' || res?.isSandbox) {
             recordRoutedJump({
               sessionId: res?.sessionId ?? null,
@@ -2264,7 +2549,7 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const showPreviewBar = text.trim().length > 0 || selectedTarget !== 'smart';
+      const showPreviewBar = cleanText.length > 0 || selectedTarget !== 'smart';
 
       return h('div', { className: 'fleet-launcher', 'data-testid': 'fleet-omni-launcher' }, [
         h('div', { key: 'hd', className: 'fleet-between', style: { marginBottom: 8 } }, [
@@ -2313,6 +2598,7 @@ window.__ModuleLoader__.load({
           if (selectedTarget === 'sandbox') {
             return [
               h('span', { key: 'msg' }, t('routeLockedSandbox')),
+              renderTierChip(),
               h(Button, { key: 'rst', small: true, ghost: true, onClick: () => setSelectedTarget('smart') }, t('routeUnlockBtn')),
             ];
           }
@@ -2320,33 +2606,79 @@ window.__ModuleLoader__.load({
             const wsName = lockedWorkspace.title || baseNameOfPathClient(lockedWorkspace.path) || lockedWorkspace.id;
             return [
               h('span', { key: 'msg' }, t('routeLockedWorkspace').replace('{name}', wsName)),
+              renderTierChip(),
               h(Button, { key: 'rst', small: true, ghost: true, onClick: () => setSelectedTarget('smart') }, t('routeUnlockBtn')),
             ];
           }
-          if (routePreview?.kind === 'workspace') {
-            const wsName = routePreview.workspace.title || baseNameOfPathClient(routePreview.workspace.path);
-            const msg = routePreview.isPureNav
-              ? t('routePreviewPureNav').replace('{name}', wsName)
-              : (routePreview.matchReason === 'name' ? t('routePreviewByName') : t('routePreviewByProfile')).replace('{name}', wsName);
+          if (isPureNameShortcut && namePreview?.workspace) {
+            const wsName = namePreview.workspace.title || baseNameOfPathClient(namePreview.workspace.path);
             return [
-              h('span', { key: 'msg' }, msg),
+              h('span', { key: 'msg' }, t('routePreviewPureNav').replace('{name}', wsName)),
               h('span', { key: 'hint', className: 'fleet-muted' }, t('routePreviewOverrideHint')),
             ];
           }
-          if (routePreview?.kind === 'candidates') {
+          if (activeLlm?.kind === 'workspace') {
+            const wsName = activeLlm.workspaceName || activeLlm.workspace?.title || activeLlm.workspaceId;
+            const msg = activeLlm.isPureNav
+              ? t('routePreviewPureNav').replace('{name}', wsName)
+              : (activeLlm.source === 'fallback'
+                ? t('routePreviewByName').replace('{name}', wsName)
+                : t('routePreviewByLlm').replace('{name}', wsName).replace('{reason}', activeLlm.reason || 'AI'));
+            return [
+              h('span', { key: 'msg' }, msg),
+              renderTierChip(),
+              h('span', { key: 'hint', className: 'fleet-muted' }, t('routePreviewOverrideHint')),
+            ];
+          }
+          if (activeLlm?.kind === 'sandbox') {
+            return [
+              h('span', { key: 'msg' }, t('routePreviewSandbox') + (activeLlm.reason ? `（${activeLlm.reason}）` : '')),
+              renderTierChip(),
+              h('span', { key: 'hint', className: 'fleet-muted' }, t('routePreviewOverrideHint')),
+            ];
+          }
+          if (activeLlm?.kind === 'candidates') {
             return [
               h('span', { key: 'lbl' }, t('routePreviewCandidates')),
-              h('div', { key: 'chips', className: 'fleet-row', style: { gap: 5 } }, routePreview.candidates.map((c) => h('button', {
+              h('div', { key: 'chips', className: 'fleet-row', style: { gap: 5 } }, activeLlm.candidates.map((c) => h('button', {
                 key: c.workspaceId,
                 type: 'button',
                 className: 'fleet-route-chip-btn',
                 onClick: () => { setSelectedTarget(c.workspaceId === 'sandbox' ? 'sandbox' : c.workspaceId); setCandidates(null); },
               }, c.isSandbox ? t('launcherSandbox') : c.workspaceName))),
+              renderTierChip(),
+            ];
+          }
+          if (namePreview?.kind === 'workspace') {
+            const wsName = namePreview.workspace.title || baseNameOfPathClient(namePreview.workspace.path);
+            return [
+              h('span', { key: 'msg' }, t('routePreviewByName').replace('{name}', wsName)),
+              previewLoading ? h('span', { key: 'th', className: 'fleet-muted' }, t('routePreviewThinking')) : null,
+              renderTierChip(),
+              h('span', { key: 'hint', className: 'fleet-muted' }, t('routePreviewOverrideHint')),
+            ];
+          }
+          if (namePreview?.kind === 'candidates') {
+            return [
+              h('span', { key: 'lbl' }, t('routePreviewCandidates')),
+              h('div', { key: 'chips', className: 'fleet-row', style: { gap: 5 } }, namePreview.candidates.map((c) => h('button', {
+                key: c.workspaceId,
+                type: 'button',
+                className: 'fleet-route-chip-btn',
+                onClick: () => { setSelectedTarget(c.workspaceId === 'sandbox' ? 'sandbox' : c.workspaceId); setCandidates(null); },
+              }, c.isSandbox ? t('launcherSandbox') : c.workspaceName))),
+              renderTierChip(),
+            ];
+          }
+          if (activeLlm?.kind === 'unavailable') {
+            return [
+              h('span', { key: 'msg' }, t('routePreviewUnavailable')),
+              renderTierChip(),
             ];
           }
           return [
-            h('span', { key: 'msg' }, t('routePreviewSandbox')),
-            h('span', { key: 'hint', className: 'fleet-muted' }, t('routePreviewOverrideHint')),
+            h('span', { key: 'msg' }, t('routePreviewThinking')),
+            renderTierChip(),
           ];
         })()) : null,
 
@@ -3143,7 +3475,34 @@ window.__ModuleLoader__.load({
         routeUnlockBtn: 'Reset',
         routePreviewPureNav: '⚡ Will open blank chat in: {name}',
         routePreviewByName: '⚡ Will send to: {name} (matched workspace name)',
-        routePreviewByProfile: '⚡ Will send to: {name} (matched profile / NOW.md)',
+        routePreviewThinking: '🤔 Routing…',
+        routePreviewByLlm: '⚡ Will send to: {name} ({reason})',
+        routePreviewUnavailable: '⚠️ Router model unavailable — pick a workspace pill above',
+        tierFast: '⚡ Fast',
+        tierStandard: '● Standard',
+        tierDeep: '🧠 Deep',
+        tierDefault: '○ Default',
+        tierAutoFollow: 'Follow router',
+        settingsRoutingSection: 'Smart Routing & Model Tiers',
+        routingEnabledLabel: 'Enable LLM smart router',
+        routingEnabledHint: 'Uses a fast model to infer target workspace and task tier (~1s after typing stops).',
+        routingLlmUnavailableHint: 'Host LLM service is unavailable; falls back to workspace name matching.',
+        routingTierUseDefault: 'Use DSH default model',
+        routingTierFastLabel: '⚡ Fast tier (also used as router model)',
+        routingTierFastHint: 'For quick Q&A, status checks, small edits, and smart-routing.',
+        routingTierStandardLabel: '● Standard tier',
+        routingTierStandardHint: 'For regular coding and bug fixes.',
+        routingTierDeepLabel: '🧠 Deep tier',
+        routingTierDeepHint: 'For architecture design, deep research, and multi-file refactors.',
+        routingRulesLabel: 'Routing preference rules (one per line)',
+        routingRulesHint: 'Included in the router prompt (up to 20 rules).',
+        routingRulesPlaceholder: 'e.g. Ideas / research / brainstorming → my-deep-research',
+        routingWorkspaceTiersLabel: 'Pinned workspace tiers',
+        routingWorkspaceTiersHint: 'Overrides the router-suggested tier when launching into a specific workspace.',
+        routingTestBtn: 'Test router model',
+        routingTesting: 'Testing…',
+        routingTestOk: 'Router OK ({ms}ms) → {target} · {tier}',
+        routingTestFail: 'Router failed: {err}',
         routePreviewOverrideHint: 'Pick a pill above to override',
         routePreviewCandidates: '⚡ Multiple matches — pick one:',
         routePreviewSandbox: '🧪 No project matched — will send to: Shared Sandbox',
@@ -3428,7 +3787,34 @@ window.__ModuleLoader__.load({
         routeUnlockBtn: '恢复智能路由',
         routePreviewPureNav: '⚡ 将打开空白对话：{name}',
         routePreviewByName: '⚡ 将发往：{name}（命中项目名称）',
-        routePreviewByProfile: '⚡ 将发往：{name}（命中路由名片 / NOW.md）',
+        routePreviewThinking: '🤔 智能路由判断中…',
+        routePreviewByLlm: '⚡ 将发往：{name}（{reason}）',
+        routePreviewUnavailable: '⚠️ 路由模型不可用，请点击上方胶囊选择工作区',
+        tierFast: '⚡ 快速',
+        tierStandard: '● 标准',
+        tierDeep: '🧠 深度',
+        tierDefault: '○ 默认',
+        tierAutoFollow: '跟随路由建议',
+        settingsRoutingSection: '智能路由与模型档位',
+        routingEnabledLabel: '启用快速模型智能路由',
+        routingEnabledHint: '停止输入 450ms 后由快速模型判断目标工作区与任务档位。',
+        routingLlmUnavailableHint: '当前宿主未暴露 LLM 服务，将降级为工作区名称直配。',
+        routingTierUseDefault: '使用 DSH 默认模型',
+        routingTierFastLabel: '⚡ 快速档（兼作路由判断模型）',
+        routingTierFastHint: '用于快问快答、查询、小改动以及智能路由判断。',
+        routingTierStandardLabel: '● 标准档',
+        routingTierStandardHint: '用于常规开发、写测试与修 Bug。',
+        routingTierDeepLabel: '🧠 深度档',
+        routingTierDeepHint: '用于架构设计、调研推演、多文件重构与写方案。',
+        routingRulesLabel: '偏好路由规则（每行一条）',
+        routingRulesHint: '稳定注入路由器系统提示词，最多 20 条。',
+        routingRulesPlaceholder: '例如：灵感、想法、推演类话题 → my-deep-research',
+        routingWorkspaceTiersLabel: '工作区固定档位',
+        routingWorkspaceTiersHint: '命中对应工作区时优先使用该固定档位（可覆盖路由建议）。',
+        routingTestBtn: '测试路由模型',
+        routingTesting: '测试中…',
+        routingTestOk: '路由正常（{ms}ms）→ {target} · {tier}',
+        routingTestFail: '路由测试失败：{err}',
         routePreviewOverrideHint: '点上方胶囊可改选',
         routePreviewCandidates: '⚡ 命中多个工作区：',
         routePreviewSandbox: '🧪 未命中具体项目，将前往：临时沙箱',

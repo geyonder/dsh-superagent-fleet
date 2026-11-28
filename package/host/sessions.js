@@ -4,6 +4,8 @@
 // 运行状态优先读原生 sessionController.list()/state()；不使用内存 sessions.create
 // 冒充持久 Agent。本适配器只做形状收敛与有界输出，业务校验在 service.js。
 
+import { normalizeModelCatalog } from './llm-router.js';
+
 const RUNTIME_VALUES = ['idle', 'running', 'waiting-user', 'disconnected', 'stale', 'unknown'];
 const PROMPT_MODES = ['queue', 'steer'];
 const MAX_PROMPT_CHARS = 64 * 1024;
@@ -175,6 +177,74 @@ export class SessionAdapter {
   async rename({ sessionId, title }) {
     const result = await this.controller.rename({ sessionId, title });
     return { title: result?.title ?? title, seq: result?.seq ?? null };
+  }
+
+  async modelCatalog() {
+    if (typeof this.controller.modelCatalog !== 'function') {
+      return null;
+    }
+    const raw = await this.controller.modelCatalog();
+    return normalizeModelCatalog(raw);
+  }
+
+  async selectModel({ sessionId, provider, model, reasoningEffort }) {
+    if (!sessionId || !provider || !model) {
+      throw new FleetSessionError('INVALID_INPUT', 'selectModel requires sessionId, provider, and model');
+    }
+    const selected = {
+      provider,
+      model,
+      ...(typeof reasoningEffort === 'string' && reasoningEffort ? { reasoningEffort } : {}),
+    };
+
+    // 1. 首选会话局部路径：经 ctx.agents.get(sessionId).model.select(selected) 仅写该会话事件，零全局副作用
+    let agents = null;
+    try {
+      agents = typeof this.ctx?.reflect?.get === 'function' ? this.ctx.reflect.get('agents') : null;
+    } catch {
+      agents = null;
+    }
+    const agent = agents && typeof agents.get === 'function' ? agents.get(sessionId) : null;
+    if (agent?.model && typeof agent.model.select === 'function') {
+      let llm = null;
+      try {
+        llm = typeof this.ctx?.reflect?.get === 'function' ? this.ctx.reflect.get('llm') : null;
+      } catch {
+        llm = null;
+      }
+      if (llm && typeof llm.resolveCallConfig === 'function') {
+        await llm.resolveCallConfig(selected);
+      }
+      agent.model.select(selected);
+      return { selected, scope: 'session' };
+    }
+
+    // 2. 兜底路径（如单测 mock 或无 agents 服务）：调用 controller.selectModel 并尽力恢复全局默认
+    if (typeof this.controller.selectModel !== 'function') {
+      throw new FleetSessionError('MODEL_SELECT_UNAVAILABLE', 'sessionController.selectModel is not available');
+    }
+    let defaultSvc = null;
+    let origDefault = null;
+    try {
+      defaultSvc = typeof this.ctx?.reflect?.get === 'function' ? this.ctx.reflect.get('agentDefaultModel') : null;
+      origDefault = typeof defaultSvc?.currentSelection === 'function' ? defaultSvc.currentSelection() : null;
+    } catch {
+      defaultSvc = null;
+      origDefault = null;
+    }
+
+    const res = await this.controller.selectModel({ sessionId, ...selected });
+    if (
+      defaultSvc
+      && typeof defaultSvc.saveSelection === 'function'
+      && origDefault
+      && (origDefault.provider !== selected.provider
+        || origDefault.model !== selected.model
+        || origDefault.reasoningEffort !== selected.reasoningEffort)
+    ) {
+      await defaultSvc.saveSelection(origDefault).catch(() => {});
+    }
+    return { selected: res?.selected ?? selected, scope: 'controller' };
   }
 
   //受理 ≠ 完成（蓝图 7.1）：accepted 只代表进入队列/当前步。

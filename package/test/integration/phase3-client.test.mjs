@@ -141,7 +141,6 @@ test('client.js previewSmartRoute 与后端 resolveSmartRoute 判定完全一致
   const cases = [
     '我想去 dsh 改一下',
     '去 my deepresearch 讨论记忆架构',
-    '帮我推进 arXiv API 重试退避',
     '帮我查一下明年端午节是星期几',
   ];
   for (const text of cases) {
@@ -154,14 +153,15 @@ test('client.js previewSmartRoute 与后端 resolveSmartRoute 判定完全一致
       assert.equal(clientRes.matchReason, hostRes.matchReason, `matchReason mismatch for: ${text}`);
     }
   }
+  assert.equal(fn('帮我查一下明年端午节是星期几', projects).kind, 'none');
 
-  // 歧义候选校验
+  // 歧义候选校验（纯名称直配同时命中两个工作区）
   const ambigProjects = [
     ...projects,
-    { id: 'ws-research-v2', title: 'my-deep-research-v2', path: '/tmp/my-deep-research-v2', routingProfile: '', nowDigest: null },
+    { id: 'ws-research-sub', title: 'deep-research', path: '/tmp/deep-research', routingProfile: '', nowDigest: null },
   ];
-  const ambigClient = fn('打开 research 看一下', ambigProjects);
-  const ambigHost = resolveSmartRoute({ text: '打开 research 看一下', workspaces: ambigProjects });
+  const ambigClient = fn('打开 my-deep-research 看一下', ambigProjects);
+  const ambigHost = resolveSmartRoute({ text: '打开 my-deep-research 看一下', workspaces: ambigProjects });
   assert.equal(ambigClient.kind, 'candidates');
   assert.equal(ambigHost.kind, 'candidates');
   assert.deepEqual(

@@ -33,10 +33,37 @@ function fakeRegistry(entries) {
 function fakeSessions(registry) {
   const store = new Map();
   let seq = 0;
-  const calls = { created: [], renamed: [], prompts: [] };
+  const calls = { created: [], renamed: [], prompts: [], selectModel: [], sequence: [] };
+  let catalog = {
+    default: { provider: 'ds', model: 'deepseek-chat' },
+    routableProviders: ['ds'],
+    groups: [
+      {
+        provider: 'ds',
+        name: 'DeepSeek',
+        models: [
+          { model: 'deepseek-chat', name: 'Chat', efforts: [] },
+          { model: 'deepseek-reasoner', name: 'Reasoner', efforts: ['low', 'high'] },
+        ],
+      },
+    ],
+    failures: [],
+  };
+  let selectModelImpl = null;
   return {
     calls,
     store,
+    setCatalog(next) { catalog = next; },
+    setSelectModelImpl(fn) { selectModelImpl = fn; },
+    async modelCatalog() { return catalog; },
+    async selectModel(req) {
+      calls.sequence.push('selectModel');
+      calls.selectModel.push(req);
+      if (selectModelImpl) return selectModelImpl(req);
+      const s = store.get(req.sessionId);
+      if (s) s.model = { provider: req.provider, model: req.model, ...(req.reasoningEffort ? { reasoningEffort: req.reasoningEffort } : {}) };
+      return { selected: { provider: req.provider, model: req.model, ...(req.reasoningEffort ? { reasoningEffort: req.reasoningEffort } : {}) }, scope: 'session' };
+    },
     async list() {
       return [...store.values()].map((s) => ({
         sessionId: s.sessionId,
@@ -83,6 +110,7 @@ function fakeSessions(registry) {
       if (ws && Array.isArray(ws.sessionIds) && !ws.sessionIds.includes(sessionId)) {
         ws.sessionIds.push(sessionId);
       }
+      calls.sequence.push('create');
       calls.created.push(request);
       return { sessionId, agentPreset: request.agentPreset ?? null };
     },
@@ -103,6 +131,7 @@ function fakeSessions(registry) {
           data: { source: { rpcId: requestId }, content: [{ type: 'text', text }] },
         },
       });
+      calls.sequence.push('prompt');
       calls.prompts.push({ sessionId, requestId, mode, text });
       return { accepted: true };
     },
@@ -118,7 +147,41 @@ function fakeSessions(registry) {
   };
 }
 
-async function setupEnv(t) {
+function makeFakeLlm(handler) {
+  return {
+    async prepareCall(req) {
+      return {
+        config: { provider: req.provider, model: req.model },
+        async *stream(opts) {
+          const text = opts.messages[0].content[0].text;
+          const out = typeof handler === 'function' ? handler(text, opts.system) : handler;
+          yield { type: 'text-delta', index: 0, text: typeof out === 'string' ? out : JSON.stringify(out) };
+          yield { type: 'finish', reason: { kind: 'stop' } };
+        },
+      };
+    },
+  };
+}
+
+function defaultFakeLlm() {
+  return makeFakeLlm((text) => {
+    if (/端午|日期|天气/.test(text)) {
+      return { workspace: 'sandbox', isPureNav: false, tier: 'fast', confidence: 0.95, reason: '临时查询' };
+    }
+    if (/看一下进度/.test(text)) {
+      return { workspace: 'ws-research', alternatives: ['ws-gen-2', 'ws-dsh'], isPureNav: false, tier: 'fast', confidence: 0.35, reason: '多候选待确认' };
+    }
+    if (/arXiv|播客|research|deepresearch/i.test(text)) {
+      return { workspace: 'ws-research', isPureNav: false, tier: 'standard', confidence: 0.92, reason: '研究工作区' };
+    }
+    if (/dsh/i.test(text)) {
+      return { workspace: 'ws-dsh', isPureNav: false, tier: 'standard', confidence: 0.9, reason: '框架开发' };
+    }
+    return { workspace: 'sandbox', isPureNav: false, tier: 'fast', confidence: 0.85, reason: '默认沙箱' };
+  });
+}
+
+async function setupEnv(t, { getLlm = () => defaultFakeLlm() } = {}) {
   const scratch = await mkdtemp(path.join(os.tmpdir(), 'fleet-v03-tp-'));
   t.after(() => rm(scratch, { recursive: true, force: true }));
   const wsResearch = path.join(scratch, 'my-deep-research');
@@ -145,6 +208,7 @@ async function setupEnv(t) {
     controlRoot: path.join(scratch, 'fleet-home'),
     workspaceRegistry: registry,
     sessions,
+    getLlm,
     now: () => FIXED,
   });
   await service.bootstrap();
@@ -337,16 +401,17 @@ test('panelHome 返回已完成会话与沙箱会话且 launchSession 附带 mat
   const { service, sessions, wsDsh } = await setupEnv(t);
 
   // launchSession 返回精确的 matchReason
-  const rName = await service.launchSession({ text: '去 dsh 修一下样式' });
+  const rName = await service.launchSession({ text: '去 dsh' });
+  assert.equal(rName.mode, 'blank');
   assert.equal(rName.matchReason, 'name');
-  const rProfile = await service.launchSession({ text: '推进 arXiv API 重试退避' });
-  assert.equal(rProfile.matchReason, 'profile');
+  const rLlm = await service.launchSession({ text: '推进 arXiv API 重试退避' });
+  assert.equal(rLlm.matchReason, 'llm');
   const rSandbox = await service.launchSession({ text: '帮我查一个无关的临时日期' });
   assert.equal(rSandbox.isSandbox, true);
   assert.equal(rSandbox.matchReason, 'sandbox');
 
   // 将上面跑起来的两个会话标记为已跑完（idle）并带出一条回复摘要
-  for (const sid of [rName.sessionId, rProfile.sessionId, rSandbox.sessionId]) {
+  for (const sid of [rLlm.sessionId, rSandbox.sessionId]) {
     const s = sessions.store.get(sid);
     s.running = false;
     s.events.push({
@@ -369,9 +434,86 @@ test('panelHome 返回已完成会话与沙箱会话且 launchSession 附带 mat
   assert.equal(home.activeSessions[0].sessionId, oldRun.sessionId);
   assert.equal(home.activeSessions[0].running, true);
   const completedIds = home.activeSessions.filter((s) => !s.running && !s.waitingUser).map((s) => s.sessionId);
-  assert.ok(completedIds.includes(rName.sessionId), '应保留已完成项目会话');
+  assert.ok(completedIds.includes(rLlm.sessionId), '应保留已完成项目会话');
   assert.ok(completedIds.includes(rSandbox.sessionId), '应保留已完成沙箱会话');
   const sandboxRow = home.activeSessions.find((s) => s.sessionId === rSandbox.sessionId);
   assert.equal(sandboxRow.isSandbox, true);
   assert.match(sandboxRow.lastSummary, /已完成处理/);
+});
+
+test('LLM 路由器不可用/低置信度降级与模型档位选择优先级（create -> selectModel -> prompt）', async (t) => {
+  // 1. 路由不可用时：forceSelect=false 返回候选 + routerError；名称命中退回 fallback；forceSelect=true 进沙箱并标 routerDegraded
+  const noLlmEnv = await setupEnv(t, { getLlm: () => null });
+  const candRes = await noLlmEnv.service.launchSession({ text: '做点通用分析' });
+  assert.equal(candRes.mode, 'candidates');
+  assert.equal(candRes.routerError, 'llm_unavailable');
+
+  const fbName = await noLlmEnv.service.launchSession({ text: '帮我修改 dsh 的界面样式' });
+  assert.equal(fbName.mode, 'session');
+  assert.equal(fbName.workspaceId, 'ws-dsh');
+  assert.equal(fbName.matchReason, 'fallback');
+  assert.equal(fbName.routerDegraded, true);
+
+  const fbSandbox = await noLlmEnv.service.launchSession({ text: '做点通用分析', forceSelect: true });
+  assert.equal(fbSandbox.mode, 'session');
+  assert.equal(fbSandbox.isSandbox, true);
+  assert.equal(fbSandbox.matchReason, 'fallback');
+  assert.equal(fbSandbox.routerDegraded, true);
+
+  // 2. 低置信度 (< 0.5) 返回 candidates（包括 fleet_jump forceSelect=false）
+  const lowConfEnv = await setupEnv(t, {
+    getLlm: () => makeFakeLlm({ workspace: 'ws-dsh', alternatives: ['ws-research'], tier: 'standard', confidence: 0.35, reason: '不确定' }),
+  });
+  const lowRes = await lowConfEnv.service.routeIntent({ text: '修一下那个地方' });
+  assert.equal(lowRes.kind, 'candidates');
+  assert.ok(lowRes.candidates.some((c) => c.workspaceId === 'ws-dsh'));
+  assert.ok(lowRes.candidates.some((c) => c.workspaceId === 'ws-research'));
+
+  // 3. 档位选择顺序、优先级（显式 > workspaceTiers > LLM 建议）与 selectModel 失败不阻断
+  const env = await setupEnv(t, {
+    getLlm: () => makeFakeLlm({ workspace: 'ws-research', isPureNav: false, tier: 'fast', confidence: 0.95, reason: '快问' }),
+  });
+  await env.service.updateSettings({
+    routingRules: ['灵感类话题 → my-deep-research'],
+    modelRouting: {
+      routerEnabled: true,
+      tiers: {
+        fast: { provider: 'ds', model: 'deepseek-chat' }, // 与 catalog.default 相同 → 跳过 selectModel
+        standard: { provider: 'ds', model: 'deepseek-reasoner', reasoningEffort: 'low' },
+        deep: { provider: 'ds', model: 'deepseek-reasoner', reasoningEffort: 'high' },
+      },
+      workspaceTiers: { 'ws-research': 'standard' },
+    },
+  });
+
+  // LLM 建议 fast，但 workspaceTiers 固定 standard；且显式传 deep 时应胜过 workspaceTiers
+  env.sessions.calls.sequence.length = 0;
+  const rDeep = await env.service.launchSession({
+    text: '深度重构研究流程',
+    tier: 'deep',
+    routeSuggestion: { workspaceId: 'ws-dsh', tier: 'fast' },
+  });
+  assert.equal(rDeep.tier, 'deep');
+  assert.deepEqual(rDeep.model, { provider: 'ds', model: 'deepseek-reasoner', reasoningEffort: 'high' });
+  assert.deepEqual(env.sessions.calls.sequence, ['create', 'selectModel', 'prompt']);
+  assert.equal((await env.sessions.modelCatalog()).default.model, 'deepseek-chat');
+
+  // 写入了纠正日志
+  const logRaw = await (await import('node:fs/promises')).readFile(
+    path.join(env.service.controlRoot, 'routing', 'route-log.jsonl'),
+    'utf8',
+  );
+  assert.match(logRaw, /"corrected":true/);
+
+  // 未传显式 tier → 采用 workspaceTiers['ws-research'] = standard（覆盖 LLM 建议 fast）
+  const rWsTier = await env.service.launchSession({ text: '继续研究' });
+  assert.equal(rWsTier.tier, 'standard');
+  assert.deepEqual(rWsTier.model, { provider: 'ds', model: 'deepseek-reasoner', reasoningEffort: 'low' });
+
+  // selectModel 失败不阻断 prompt
+  env.sessions.setSelectModelImpl(async () => { throw new Error('MODEL_BUSY'); });
+  const rErr = await env.service.launchSession({ workspaceId: 'ws-dsh', text: '继续重构', tier: 'deep' });
+  assert.equal(rErr.mode, 'session');
+  assert.match(rErr.modelSelectError, /MODEL_BUSY/);
+  assert.equal(env.sessions.calls.prompts.at(-1).text, '继续重构');
 });

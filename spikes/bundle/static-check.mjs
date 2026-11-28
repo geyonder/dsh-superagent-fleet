@@ -37,6 +37,7 @@ for (const file of manifest.files) {
 for (const hostFile of [
   'index.js',
   'host/service.js',
+  'host/llm-router.js',
   'host/sessions.js',
   'host/routes.js',
   'host/commands.js',
