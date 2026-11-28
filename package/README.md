@@ -2,7 +2,7 @@
 
 `@local/superagent-fleet`（`v0.4.0`）：DeepSeek Harness（DSH）的统一启动主控台、快速模型智能路由与分级选模型、零污染纯净跳转引擎与工作区 `.memory/` 记忆扩展。
 
-> 面向用户的指南见仓库根 [README](../README.md) 与 [docs/guides/](../docs/guides/getting-started.md)；本文面向插件包维护者。
+> 面向用户的完整介绍与设计对比见仓库根 [README](../README.md)、[产品设计哲学与同类对比](../docs/guides/landscape-and-philosophy.md) 与 [docs/guides/](../docs/guides/getting-started.md)；本文面向插件包维护者。
 
 ## 核心架构（v0.4.0）
 
