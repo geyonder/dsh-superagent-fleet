@@ -147,7 +147,29 @@ test('readSettings defaults defaultHomeScreen to true and persists toggle', asyn
   await home.ensureSkeleton();
   const s1 = await home.readSettings();
   assert.equal(s1.defaultHomeScreen, true);
+  assert.equal(s1.modelRouting.routerEnabled, true);
+  assert.equal(s1.modelRouting.routerModel, null);
+  assert.equal(s1.modelRouting.tieringEnabled, false);
   await home.writeSettings({ ...s1, defaultHomeScreen: false });
   const s2 = await home.readSettings();
   assert.equal(s2.defaultHomeScreen, false);
+});
+
+test('normalizeModelRouting migrates legacy tiers-only config and preserves explicit routerModel/tieringEnabled', async () => {
+  const { normalizeModelRouting } = await import('../../host/home.js');
+  const legacy = normalizeModelRouting({
+    routerEnabled: true,
+    tiers: { fast: { provider: 'ds', model: 'deepseek-chat' }, standard: null, deep: null },
+  });
+  assert.equal(legacy.tieringEnabled, true);
+  assert.deepEqual(legacy.routerModel, { provider: 'ds', model: 'deepseek-chat' });
+
+  const explicitOff = normalizeModelRouting({
+    routerEnabled: true,
+    routerModel: { provider: 'ds', model: 'deepseek-chat' },
+    tieringEnabled: false,
+    tiers: { fast: null, standard: null, deep: { provider: 'ds', model: 'deepseek-reasoner' } },
+  });
+  assert.equal(explicitOff.tieringEnabled, false);
+  assert.deepEqual(explicitOff.routerModel, { provider: 'ds', model: 'deepseek-chat' });
 });

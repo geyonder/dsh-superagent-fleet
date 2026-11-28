@@ -469,14 +469,40 @@ test('LLM 路由器不可用/低置信度降级与模型档位选择优先级（
   assert.ok(lowRes.candidates.some((c) => c.workspaceId === 'ws-dsh'));
   assert.ok(lowRes.candidates.some((c) => c.workspaceId === 'ws-research'));
 
-  // 3. 档位选择顺序、优先级（显式 > workspaceTiers > LLM 建议）与 selectModel 失败不阻断
+  // 3. tieringEnabled=false 时返回 tier:null 且不调 selectModel；routerModel 独立生效
   const env = await setupEnv(t, {
     getLlm: () => makeFakeLlm({ workspace: 'ws-research', isPureNav: false, tier: 'fast', confidence: 0.95, reason: '快问' }),
   });
   await env.service.updateSettings({
+    modelRouting: {
+      routerEnabled: true,
+      routerModel: { provider: 'ds', model: 'deepseek-chat' },
+      tieringEnabled: false,
+      tiers: {
+        fast: { provider: 'ds', model: 'deepseek-chat' },
+        standard: { provider: 'ds', model: 'deepseek-reasoner', reasoningEffort: 'low' },
+        deep: { provider: 'ds', model: 'deepseek-reasoner', reasoningEffort: 'high' },
+      },
+      workspaceTiers: { 'ws-research': 'deep' },
+    },
+  });
+  const previewNoTier = await env.service.routeIntent({ text: '继续整理研究笔记' });
+  assert.equal(previewNoTier.kind, 'workspace');
+  assert.equal(previewNoTier.tier, null, '关闭按难度切模型时不返回档位');
+  env.sessions.calls.sequence.length = 0;
+  const rNoTier = await env.service.launchSession({ text: '继续整理研究笔记', tier: 'deep' });
+  assert.equal(rNoTier.tier, null);
+  assert.equal(rNoTier.model, null);
+  assert.deepEqual(env.sessions.calls.sequence, ['create', 'prompt']);
+  assert.ok((await env.service.panelHome()).modelRouting, 'panelHome 应暴露 modelRouting 供前端控制档位展示');
+
+  // 4. 开启 tieringEnabled 后：档位选择顺序、优先级（显式 > workspaceTiers > LLM 建议）与 selectModel 失败不阻断
+  await env.service.updateSettings({
     routingRules: ['灵感类话题 → my-deep-research'],
     modelRouting: {
       routerEnabled: true,
+      routerModel: { provider: 'ds', model: 'deepseek-chat' },
+      tieringEnabled: true,
       tiers: {
         fast: { provider: 'ds', model: 'deepseek-chat' }, // 与 catalog.default 相同 → 跳过 selectModel
         standard: { provider: 'ds', model: 'deepseek-reasoner', reasoningEffort: 'low' },

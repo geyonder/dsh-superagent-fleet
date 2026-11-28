@@ -90,6 +90,7 @@ test('client.js：插槽注册、API 基路径与安全约束', async () => {
     'fleet-route-preview', 'fleet-live-sessions', 'fleet-recent-sessions',
     'fleet-advisor', 'fleet-advisor-btn', 'fleet-panorama', 'fleet-panorama-todo',
     'fleet-pulse-refresh', 'fleet-setting-default-home',
+    'fleet-setting-router-model', 'fleet-setting-tiering-enabled', 'fleet-routing-advanced-toggle',
     'fleet-ws-search', 'fleet-ws-select-all', 'fleet-ws-batch-adopt', 'fleet-ws-open-chat',
     'fleet-ws-init-memory', 'fleet-memory-init-modal', 'fleet-memory-init-confirm', 'fleet-memory-init-cancel',
     'fleet-bot-profile-refresh-', 'fleet-bot-create-open',

@@ -868,12 +868,16 @@ export class SuperagentFleetService {
 
     // 2. 快速模型路由（带缓存 + single-flight）
     const routerEnabled = settings.modelRouting?.routerEnabled !== false;
+    const tieringActive = Boolean(
+      settings.modelRouting?.tieringEnabled
+      && TIERS.some((k) => settings.modelRouting?.tiers?.[k]?.provider && settings.modelRouting?.tiers?.[k]?.model),
+    );
     const llm = this.getLlm ? this.getLlm() : null;
     let routerErrMsg = null;
 
     if (routerEnabled && llm && typeof llm.prepareCall === 'function') {
-      const fastSlot = settings.modelRouting?.tiers?.fast;
-      let routeModel = fastSlot?.provider && fastSlot?.model ? fastSlot : null;
+      const routerSlot = settings.modelRouting?.routerModel;
+      let routeModel = routerSlot?.provider && routerSlot?.model ? routerSlot : null;
       if (!routeModel && this.sessions && typeof this.sessions.modelCatalog === 'function') {
         const cat = await this.sessions.modelCatalog().catch(() => null);
         if (cat?.default?.provider && cat?.default?.model) {
@@ -918,7 +922,7 @@ export class SuperagentFleetService {
             return {
               kind: 'candidates',
               candidates: this.#buildCandidateList(userWorkspaces, candidateIds),
-              tier: llmRes.tier,
+              tier: tieringActive ? llmRes.tier : null,
               confidence: llmRes.confidence,
               reason: llmRes.reason,
               source: 'llm',
@@ -933,7 +937,7 @@ export class SuperagentFleetService {
               workspaceId: 'sandbox',
               workspaceName: 'fleet-sandbox',
               isPureNav: false,
-              tier: llmRes.tier,
+              tier: tieringActive ? llmRes.tier : null,
               confidence: llmRes.confidence,
               reason: llmRes.reason,
               source: 'llm',
@@ -951,7 +955,7 @@ export class SuperagentFleetService {
               workspaceId: hit.id,
               workspaceName: hit.title || baseNameOfPath(hit.path),
               isPureNav: llmRes.isPureNav,
-              tier: llmRes.tier,
+              tier: tieringActive ? llmRes.tier : null,
               confidence: llmRes.confidence,
               reason: llmRes.reason,
               source: 'llm',
@@ -1184,10 +1188,13 @@ export class SuperagentFleetService {
       }
     }
 
-    const effectiveTier = explicitTier
-      ?? settings.modelRouting?.workspaceTiers?.[target.id]
-      ?? routedTier
-      ?? null;
+    const tieringEnabled = settings.modelRouting?.tieringEnabled === true;
+    const effectiveTier = tieringEnabled
+      ? (explicitTier
+        ?? settings.modelRouting?.workspaceTiers?.[target.id]
+        ?? routedTier
+        ?? null)
+      : null;
 
     const recordRouteDecision = async (finalTier) => {
       if (!routeSuggestion || typeof routeSuggestion !== 'object' || !cleanText) return;

@@ -141,6 +141,16 @@ function normalizeModelSlot(raw) {
 export function normalizeModelRouting(raw) {
   const obj = isRecord(raw) ? raw : {};
   const tiersRaw = isRecord(obj.tiers) ? obj.tiers : {};
+  const fast = normalizeModelSlot(tiersRaw.fast);
+  const standard = normalizeModelSlot(tiersRaw.standard);
+  const deep = normalizeModelSlot(tiersRaw.deep);
+  const hasAnyTierSlot = Boolean(fast || standard || deep);
+  const routerModel = obj.routerModel !== undefined
+    ? normalizeModelSlot(obj.routerModel)
+    : (obj.tieringEnabled === undefined && fast ? fast : null);
+  const tieringEnabled = typeof obj.tieringEnabled === 'boolean'
+    ? obj.tieringEnabled
+    : hasAnyTierSlot;
   const wsTiersRaw = isRecord(obj.workspaceTiers) ? obj.workspaceTiers : {};
   const workspaceTiers = {};
   for (const [wsId, tier] of Object.entries(wsTiersRaw)) {
@@ -151,11 +161,9 @@ export function normalizeModelRouting(raw) {
   }
   return {
     routerEnabled: obj.routerEnabled !== false,
-    tiers: {
-      fast: normalizeModelSlot(tiersRaw.fast),
-      standard: normalizeModelSlot(tiersRaw.standard),
-      deep: normalizeModelSlot(tiersRaw.deep),
-    },
+    routerModel,
+    tieringEnabled,
+    tiers: { fast, standard, deep },
     workspaceTiers,
   };
 }

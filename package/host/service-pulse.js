@@ -288,6 +288,7 @@ export async function panelHome(svc) {
     suggestions: suggestions.slice(0, 12),
     advisor,
     pulseCapturedAt: pulseSnap?.capturedAt ?? null,
+    modelRouting: settings.modelRouting,
   };
 }
 

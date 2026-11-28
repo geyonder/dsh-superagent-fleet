@@ -2022,7 +2022,14 @@ window.__ModuleLoader__.load({
       const [sensitiveDraft, setSensitiveDraft] = React.useState('');
       const [ignoredDraft, setIgnoredDraft] = React.useState('');
       const [rulesDraft, setRulesDraft] = React.useState('');
-      const [mrDraft, setMrDraft] = React.useState({ routerEnabled: true, tiers: { fast: null, standard: null, deep: null }, workspaceTiers: {} });
+      const [advancedOpen, setAdvancedOpen] = React.useState(false);
+      const [mrDraft, setMrDraft] = React.useState({
+        routerEnabled: true,
+        routerModel: null,
+        tieringEnabled: false,
+        tiers: { fast: null, standard: null, deep: null },
+        workspaceTiers: {},
+      });
 
       const load = React.useCallback(async () => {
         try {
@@ -2044,7 +2051,13 @@ window.__ModuleLoader__.load({
       const savedSensitive = (settings?.settings?.sensitivePaths ?? []).join(', ');
       const savedIgnored = (settings?.settings?.ignoredWorkspacePaths ?? []).join(', ');
       const savedRules = (settings?.settings?.routingRules ?? []).join('\n');
-      const savedMr = settings?.settings?.modelRouting ?? { routerEnabled: true, tiers: { fast: null, standard: null, deep: null }, workspaceTiers: {} };
+      const savedMr = settings?.settings?.modelRouting ?? {
+        routerEnabled: true,
+        routerModel: null,
+        tieringEnabled: false,
+        tiers: { fast: null, standard: null, deep: null },
+        workspaceTiers: {},
+      };
       const savedMrKey = JSON.stringify(savedMr);
       React.useEffect(() => {
         setSensitiveDraft(savedSensitive);
@@ -2147,113 +2160,175 @@ window.__ModuleLoader__.load({
             onClick: runTestRouter,
           }, testingRoute ? t('routingTesting') : t('routingTestBtn')),
         ]),
-        h('div', { key: 'mr-card', className: 'fleet-card', 'data-testid': 'fleet-routing-settings' }, [
-          h('div', { key: 'en-row', className: 'fleet-setting-row', style: { marginBottom: 12 } }, [
-            h('div', { key: 'l' }, [
-              h('div', { key: 't', style: { fontSize: 13.5, fontWeight: 500 } }, t('routingEnabledLabel')),
-              h('div', { key: 'h', className: 'fleet-muted' },
-                routingStatus?.llmAvailable === false ? t('routingLlmUnavailableHint') : t('routingEnabledHint')),
-            ]),
-            h(Switch, {
-              key: 'sw',
-              checked: mrDraft.routerEnabled !== false,
-              disabled: pending,
-              testid: 'fleet-setting-router-enabled',
-              onChange: (checked) => setMrDraft((prev) => ({ ...prev, routerEnabled: checked })),
-            }),
-          ]),
+        h('div', { key: 'mr-card', className: 'fleet-card', 'data-testid': 'fleet-routing-settings' }, (() => {
+          const routerSlot = mrDraft.routerModel ?? null;
+          const routerOpts = buildModelSlotOptions(catalog, routerSlot, defaultModelLabel);
+          const tieringOn = mrDraft.tieringEnabled === true;
+          const advCount = splitLines(rulesDraft).length
+            + (tieringOn ? Object.keys(mrDraft.workspaceTiers ?? {}).length : 0);
 
-          h('div', { key: 'tiers', style: { display: 'grid', gap: 10, marginBottom: 12 } }, [
-            ['fast', t('routingTierFastLabel'), t('routingTierFastHint')],
-            ['standard', t('routingTierStandardLabel'), t('routingTierStandardHint')],
-            ['deep', t('routingTierDeepLabel'), t('routingTierDeepHint')],
-          ].map(([tierKey, label, hint]) => {
-            const slot = mrDraft.tiers?.[tierKey] ?? null;
-            const opts = buildModelSlotOptions(catalog, slot, defaultModelLabel);
-            return h('div', { key: tierKey }, [
-              h('div', { key: 'l', style: { fontSize: 13, fontWeight: 500, marginBottom: 2 } }, label),
-              h('div', { key: 'h', className: 'fleet-muted', style: { marginBottom: 4 } }, hint),
+          return [
+            h('div', { key: 'en-row', className: 'fleet-setting-row', style: { marginBottom: 12 } }, [
+              h('div', { key: 'l' }, [
+                h('div', { key: 't', style: { fontSize: 13.5, fontWeight: 500 } }, t('routingEnabledLabel')),
+                h('div', { key: 'h', className: 'fleet-muted' },
+                  routingStatus?.llmAvailable === false ? t('routingLlmUnavailableHint') : t('routingEnabledHint')),
+              ]),
+              h(Switch, {
+                key: 'sw',
+                checked: mrDraft.routerEnabled !== false,
+                disabled: pending,
+                testid: 'fleet-setting-router-enabled',
+                onChange: (checked) => setMrDraft((prev) => ({ ...prev, routerEnabled: checked })),
+              }),
+            ]),
+
+            h('div', { key: 'router-model-wrap', style: { marginBottom: 12 } }, [
+              h('div', { key: 'l', style: { fontSize: 13, fontWeight: 500, marginBottom: 2 } }, t('routingRouterModelLabel')),
+              h('div', { key: 'h', className: 'fleet-muted', style: { marginBottom: 4 } }, t('routingRouterModelHint')),
               h('select', {
                 key: 'sel',
                 className: 'fleet-select',
-                'data-testid': `fleet-setting-tier-${tierKey}`,
-                value: encodeModelSlot(slot),
+                'data-testid': 'fleet-setting-router-model',
+                value: encodeModelSlot(routerSlot),
                 onChange: (e) => {
                   const decoded = decodeModelSlot(e.target.value);
-                  setMrDraft((prev) => ({
-                    ...prev,
-                    tiers: { ...(prev.tiers ?? {}), [tierKey]: decoded },
-                  }));
+                  setMrDraft((prev) => ({ ...prev, routerModel: decoded }));
                 },
-              }, opts.map((o) => h('option', { key: o.value || '__def', value: o.value }, o.label))),
-            ]);
-          })),
+              }, routerOpts.map((o) => h('option', { key: o.value || '__def', value: o.value }, o.label))),
+            ]),
 
-          h('div', { key: 'rules-wrap', style: { marginBottom: 12 } }, [
-            h('label', { key: 'rl', style: { display: 'block', fontSize: 13, fontWeight: 500, marginBottom: 2 } }, t('routingRulesLabel')),
-            h('div', { key: 'rh', className: 'fleet-muted', style: { marginBottom: 4 } }, t('routingRulesHint')),
-            h('textarea', {
-              key: 'rt',
-              className: 'fleet-textarea',
-              style: { minHeight: 72 },
-              'data-testid': 'fleet-setting-routing-rules',
-              placeholder: t('routingRulesPlaceholder'),
-              value: rulesDraft,
-              onChange: (e) => setRulesDraft(e.target.value),
-            }),
-          ]),
+            h('div', {
+              key: 'tier-en-row',
+              className: 'fleet-setting-row',
+              style: { marginBottom: tieringOn ? 10 : 12, paddingTop: 10, borderTop: `1px solid ${T.border1}` },
+            }, [
+              h('div', { key: 'l' }, [
+                h('div', { key: 't', style: { fontSize: 13.5, fontWeight: 500 } }, t('routingTieringEnabledLabel')),
+                h('div', { key: 'h', className: 'fleet-muted' }, t('routingTieringEnabledHint')),
+              ]),
+              h(Switch, {
+                key: 'sw',
+                checked: tieringOn,
+                disabled: pending,
+                testid: 'fleet-setting-tiering-enabled',
+                onChange: (checked) => setMrDraft((prev) => ({ ...prev, tieringEnabled: checked })),
+              }),
+            ]),
 
-          adoptedProjects.length > 0 ? h('div', { key: 'ws-tiers', style: { marginBottom: 12 } }, [
-            h('div', { key: 'wl', style: { fontSize: 13, fontWeight: 500, marginBottom: 2 } }, t('routingWorkspaceTiersLabel')),
-            h('div', { key: 'wh', className: 'fleet-muted', style: { marginBottom: 6 } }, t('routingWorkspaceTiersHint')),
-            h('div', { key: 'wlist', style: { display: 'grid', gap: 6 } }, adoptedProjects.map((p) => {
-              const cur = mrDraft.workspaceTiers?.[p.id] ?? '';
-              return h('div', { key: p.id, className: 'fleet-between', style: { gap: 8 } }, [
-                h('span', { key: 'n', style: { fontSize: 12.5 } }, p.title || p.id),
+            tieringOn ? h('div', {
+              key: 'tiers',
+              'data-testid': 'fleet-setting-tiers-group',
+              style: { display: 'grid', gap: 10, marginBottom: 12, paddingLeft: 12, borderLeft: `2px solid ${T.border2}` },
+            }, [
+              ['fast', t('routingTierFastLabel'), t('routingTierFastHint')],
+              ['standard', t('routingTierStandardLabel'), t('routingTierStandardHint')],
+              ['deep', t('routingTierDeepLabel'), t('routingTierDeepHint')],
+            ].map(([tierKey, label, hint]) => {
+              const slot = mrDraft.tiers?.[tierKey] ?? null;
+              const opts = buildModelSlotOptions(catalog, slot, defaultModelLabel);
+              return h('div', { key: tierKey }, [
+                h('div', { key: 'l', style: { fontSize: 13, fontWeight: 500, marginBottom: 2 } }, label),
+                h('div', { key: 'h', className: 'fleet-muted', style: { marginBottom: 4 } }, hint),
                 h('select', {
-                  key: 's',
+                  key: 'sel',
                   className: 'fleet-select',
-                  style: { width: 'auto', minHeight: 28, fontSize: 12, padding: '2px 8px' },
-                  value: cur,
+                  'data-testid': `fleet-setting-tier-${tierKey}`,
+                  value: encodeModelSlot(slot),
                   onChange: (e) => {
-                    const val = e.target.value;
-                    setMrDraft((prev) => {
-                      const nextMap = { ...(prev.workspaceTiers ?? {}) };
-                      if (val) nextMap[p.id] = val;
-                      else delete nextMap[p.id];
-                      return { ...prev, workspaceTiers: nextMap };
-                    });
+                    const decoded = decodeModelSlot(e.target.value);
+                    setMrDraft((prev) => ({
+                      ...prev,
+                      tiers: { ...(prev.tiers ?? {}), [tierKey]: decoded },
+                    }));
                   },
-                }, [
-                  h('option', { key: 'auto', value: '' }, t('tierAutoFollow')),
-                  h('option', { key: 'fast', value: 'fast' }, t('tierFast')),
-                  h('option', { key: 'standard', value: 'standard' }, t('tierStandard')),
-                  h('option', { key: 'deep', value: 'deep' }, t('tierDeep')),
-                ]),
+                }, opts.map((o) => h('option', { key: o.value || '__def', value: o.value }, o.label))),
               ]);
-            })),
-          ]) : null,
+            })) : null,
 
-          testResult ? h('div', {
-            key: 'tres',
-            'data-testid': 'fleet-routing-test-result',
-            className: 'fleet-muted',
-            style: { marginBottom: 10, padding: '6px 10px', borderRadius: 6, background: T.bgPlatform, border: `1px solid ${T.border1}` },
-          }, testResult.ok
-            ? t('routingTestOk')
-              .replace('{ms}', String(testResult.result?.latencyMs ?? '—'))
-              .replace('{target}', testResult.result?.workspaceName ?? testResult.result?.workspaceId ?? 'sandbox')
-              .replace('{tier}', testResult.result?.tier ?? 'standard')
-            : t('routingTestFail').replace('{err}', String(testResult.result?.error ?? 'unavailable'))) : null,
+            h('div', { key: 'adv-wrap', style: { marginBottom: 12, paddingTop: 10, borderTop: `1px solid ${T.border1}` } }, [
+              h('button', {
+                key: 'adv-btn',
+                type: 'button',
+                className: 'fleet-btn fleet-btn-ghost fleet-btn-sm',
+                'data-testid': 'fleet-routing-advanced-toggle',
+                style: { paddingLeft: 2 },
+                onClick: () => setAdvancedOpen((v) => !v),
+              }, `${advancedOpen ? '▾' : '▸'} ${t('routingAdvancedToggle')}${advCount > 0 ? `（${t('routingAdvancedCount').replace('{count}', String(advCount))}）` : ''}`),
 
-          h('div', { key: 'mr-save', className: 'fleet-row', style: { justifyContent: 'flex-end' } }, [
-            h(Button, {
-              key: 'sv', primary: true, pending, disabled: !routingDirty,
-              testid: 'fleet-routing-save',
-              onClick: saveRouting,
-            }, t('settingSaveButton')),
-          ]),
-        ]),
+              advancedOpen ? h('div', { key: 'adv-body', 'data-testid': 'fleet-routing-advanced-body', style: { marginTop: 10 } }, [
+                h('div', { key: 'rules-wrap', style: { marginBottom: tieringOn && adoptedProjects.length > 0 ? 12 : 0 } }, [
+                  h('label', { key: 'rl', style: { display: 'block', fontSize: 13, fontWeight: 500, marginBottom: 2 } }, t('routingRulesLabel')),
+                  h('div', { key: 'rh', className: 'fleet-muted', style: { marginBottom: 4 } }, t('routingRulesHint')),
+                  h('textarea', {
+                    key: 'rt',
+                    className: 'fleet-textarea',
+                    style: { minHeight: 72 },
+                    'data-testid': 'fleet-setting-routing-rules',
+                    placeholder: t('routingRulesPlaceholder'),
+                    value: rulesDraft,
+                    onChange: (e) => setRulesDraft(e.target.value),
+                  }),
+                ]),
+
+                tieringOn && adoptedProjects.length > 0 ? h('div', { key: 'ws-tiers' }, [
+                  h('div', { key: 'wl', style: { fontSize: 13, fontWeight: 500, marginBottom: 2 } }, t('routingWorkspaceTiersLabel')),
+                  h('div', { key: 'wh', className: 'fleet-muted', style: { marginBottom: 6 } }, t('routingWorkspaceTiersHint')),
+                  h('div', { key: 'wlist', style: { display: 'grid', gap: 6 } }, adoptedProjects.map((p) => {
+                    const cur = mrDraft.workspaceTiers?.[p.id] ?? '';
+                    return h('div', { key: p.id, className: 'fleet-between', style: { gap: 8 } }, [
+                      h('span', { key: 'n', style: { fontSize: 12.5 } }, p.title || p.id),
+                      h('select', {
+                        key: 's',
+                        className: 'fleet-select',
+                        style: { width: 'auto', minHeight: 28, fontSize: 12, padding: '2px 8px' },
+                        value: cur,
+                        onChange: (e) => {
+                          const val = e.target.value;
+                          setMrDraft((prev) => {
+                            const nextMap = { ...(prev.workspaceTiers ?? {}) };
+                            if (val) nextMap[p.id] = val;
+                            else delete nextMap[p.id];
+                            return { ...prev, workspaceTiers: nextMap };
+                          });
+                        },
+                      }, [
+                        h('option', { key: 'auto', value: '' }, t('tierAutoFollow')),
+                        h('option', { key: 'fast', value: 'fast' }, t('tierFast')),
+                        h('option', { key: 'standard', value: 'standard' }, t('tierStandard')),
+                        h('option', { key: 'deep', value: 'deep' }, t('tierDeep')),
+                      ]),
+                    ]);
+                  })),
+                ]) : null,
+              ]) : null,
+            ]),
+
+            testResult ? h('div', {
+              key: 'tres',
+              'data-testid': 'fleet-routing-test-result',
+              className: 'fleet-muted',
+              style: { marginBottom: 10, padding: '6px 10px', borderRadius: 6, background: T.bgPlatform, border: `1px solid ${T.border1}` },
+            }, testResult.ok
+              ? (testResult.result?.tier
+                ? t('routingTestOk')
+                  .replace('{ms}', String(testResult.result?.latencyMs ?? '—'))
+                  .replace('{target}', testResult.result?.workspaceName ?? testResult.result?.workspaceId ?? 'sandbox')
+                  .replace('{tier}', testResult.result.tier)
+                : t('routingTestOkNoTier')
+                  .replace('{ms}', String(testResult.result?.latencyMs ?? '—'))
+                  .replace('{target}', testResult.result?.workspaceName ?? testResult.result?.workspaceId ?? 'sandbox'))
+              : t('routingTestFail').replace('{err}', String(testResult.result?.error ?? 'unavailable'))) : null,
+
+            h('div', { key: 'mr-save', className: 'fleet-row', style: { justifyContent: 'flex-end' } }, [
+              h(Button, {
+                key: 'sv', primary: true, pending, disabled: !routingDirty,
+                testid: 'fleet-routing-save',
+                onClick: saveRouting,
+              }, t('settingSaveButton')),
+            ]),
+          ];
+        })()),
 
         h('div', { key: 'h-paths', className: 'fleet-between', style: { margin: '20px 0 10px' } }, [
           h('h2', { key: 't', className: 'fleet-h2', style: { margin: 0 } }, t('settingsPathsSection')),
@@ -2315,8 +2390,14 @@ window.__ModuleLoader__.load({
       ]);
     }
 
-    // ---- 1. 顶部万向发射台（OmniLauncher，含打字实时路由预览 + 模型档位切换）----
-    function OmniLauncher({ t, projects, experts, showMessage, onLaunched }) {
+    // ---- 1. 顶部万向发射台（OmniLauncher，含打字实时路由预览 + 可选模型档位切换）----
+    function formatShortModelName(slot) {
+      if (!slot?.model) return '';
+      const tail = String(slot.model).split('/').pop() || String(slot.model);
+      return tail.length > 22 ? `${tail.slice(0, 20)}…` : tail;
+    }
+
+    function OmniLauncher({ t, projects, experts, modelRouting, showMessage, onLaunched }) {
       const [selectedTarget, setSelectedTarget] = React.useState('smart'); // 'smart' | 'sandbox' | workspaceId
       const [expertId, setExpertId] = React.useState('');
       const [text, setText] = React.useState('');
@@ -2404,11 +2485,19 @@ window.__ModuleLoader__.load({
         ? (projects ?? []).find((p) => p.id === selectedTarget) ?? null
         : null;
 
-      const displayedTier = tierOverride === 'default'
-        ? null
-        : (tierOverride ?? (activeLlm?.tier ?? null));
+      const tieringActive = Boolean(
+        modelRouting?.tieringEnabled
+        && ['fast', 'standard', 'deep'].some((k) => modelRouting?.tiers?.[k]?.provider && modelRouting?.tiers?.[k]?.model),
+      );
+
+      const displayedTier = tieringActive
+        ? (tierOverride === 'default'
+          ? null
+          : (tierOverride ?? (activeLlm?.tier ?? null)))
+        : null;
 
       function cycleTier() {
+        if (!tieringActive) return;
         const cur = displayedTier ?? 'default';
         const order = ['fast', 'standard', 'deep', 'default'];
         const idx = order.indexOf(cur);
@@ -2416,18 +2505,26 @@ window.__ModuleLoader__.load({
       }
 
       function renderTierChip() {
-        const label = displayedTier === 'fast'
+        if (!tieringActive) return null;
+        const baseLabel = displayedTier === 'fast'
           ? t('tierFast')
           : displayedTier === 'standard'
             ? t('tierStandard')
             : displayedTier === 'deep'
               ? t('tierDeep')
               : t('tierDefault');
+        const boundSlot = displayedTier ? modelRouting?.tiers?.[displayedTier] : null;
+        const shortModel = formatShortModelName(boundSlot);
+        const label = shortModel ? `${baseLabel} · ${shortModel}` : baseLabel;
+        const tip = boundSlot?.provider && boundSlot?.model
+          ? `${boundSlot.provider}/${boundSlot.model}${boundSlot.reasoningEffort ? ` (${boundSlot.reasoningEffort})` : ''}`
+          : t('routingTierUseDefault');
         return h('button', {
           key: 'tier-chip',
           type: 'button',
           className: 'fleet-route-chip-btn',
           'data-testid': 'fleet-route-tier-chip',
+          title: tip,
           onClick: cycleTier,
         }, label);
       }
@@ -2484,9 +2581,11 @@ window.__ModuleLoader__.load({
               ? { workspaceId: resolvedLlm.workspaceId ?? 'sandbox', tier: resolvedLlm.tier ?? 'standard' }
               : null);
 
-          const chosenTier = tierOverride === 'default'
+          const chosenTier = !tieringActive
             ? null
-            : (tierOverride ?? resolvedLlm?.tier ?? null);
+            : (tierOverride === 'default'
+              ? null
+              : (tierOverride ?? resolvedLlm?.tier ?? null));
 
           let finalWorkspaceId = target !== 'smart' && target !== 'sandbox' ? target : null;
           let finalUseSandbox = target === 'sandbox';
@@ -3156,7 +3255,7 @@ window.__ModuleLoader__.load({
             key: 'init-confirm', t, home, showMessage, onConfirmed: () => load(),
           }) : null,
           h(OmniLauncher, {
-            key: 'omni', t, projects, experts, showMessage, onLaunched: () => load(),
+            key: 'omni', t, projects, experts, modelRouting: home?.modelRouting ?? null, showMessage, onLaunched: () => load(),
           }),
           h(LiveFocusSection, {
             key: 'live',
@@ -3483,17 +3582,23 @@ window.__ModuleLoader__.load({
         tierDeep: '🧠 Deep',
         tierDefault: '○ Default',
         tierAutoFollow: 'Follow router',
-        settingsRoutingSection: 'Smart Routing & Model Tiers',
+        settingsRoutingSection: 'Smart Routing & Models',
         routingEnabledLabel: 'Enable LLM smart router',
-        routingEnabledHint: 'Uses a fast model to infer target workspace and task tier (~1s after typing stops).',
+        routingEnabledHint: 'Automatically infers which workspace your request belongs to (~450ms after typing stops).',
         routingLlmUnavailableHint: 'Host LLM service is unavailable; falls back to workspace name matching.',
         routingTierUseDefault: 'Use DSH default model',
-        routingTierFastLabel: '⚡ Fast tier (also used as router model)',
-        routingTierFastHint: 'For quick Q&A, status checks, small edits, and smart-routing.',
+        routingRouterModelLabel: 'Router model',
+        routingRouterModelHint: 'Used only to decide target workspace; leave default to reuse DSH\'s default model, or pick your fastest model.',
+        routingTieringEnabledLabel: 'Auto-select session model by task tier',
+        routingTieringEnabledHint: 'Optional: bind models to Fast / Standard / Deep tiers. Applied per new session only; never changes DSH default.',
+        routingTierFastLabel: '⚡ Fast tier',
+        routingTierFastHint: 'For quick Q&A, lookups, simple summaries, and small edits.',
         routingTierStandardLabel: '● Standard tier',
-        routingTierStandardHint: 'For regular coding and bug fixes.',
+        routingTierStandardHint: 'For daily writing, drafting, regular coding, and bug fixes (blank = DSH default).',
         routingTierDeepLabel: '🧠 Deep tier',
-        routingTierDeepHint: 'For architecture design, deep research, and multi-file refactors.',
+        routingTierDeepHint: 'For deep research, complex specs, architecture design, and refactors.',
+        routingAdvancedToggle: 'Advanced routing preferences',
+        routingAdvancedCount: '{count} configured',
         routingRulesLabel: 'Routing preference rules (one per line)',
         routingRulesHint: 'Included in the router prompt (up to 20 rules).',
         routingRulesPlaceholder: 'e.g. Ideas / research / brainstorming → my-deep-research',
@@ -3502,6 +3607,7 @@ window.__ModuleLoader__.load({
         routingTestBtn: 'Test router model',
         routingTesting: 'Testing…',
         routingTestOk: 'Router OK ({ms}ms) → {target} · {tier}',
+        routingTestOkNoTier: 'Router OK ({ms}ms) → {target}',
         routingTestFail: 'Router failed: {err}',
         routePreviewOverrideHint: 'Pick a pill above to override',
         routePreviewCandidates: '⚡ Multiple matches — pick one:',
@@ -3795,17 +3901,23 @@ window.__ModuleLoader__.load({
         tierDeep: '🧠 深度',
         tierDefault: '○ 默认',
         tierAutoFollow: '跟随路由建议',
-        settingsRoutingSection: '智能路由与模型档位',
+        settingsRoutingSection: '智能路由与模型',
         routingEnabledLabel: '启用快速模型智能路由',
-        routingEnabledHint: '停止输入 450ms 后由快速模型判断目标工作区与任务档位。',
+        routingEnabledHint: '停止输入 450ms 后自动判断你的诉求应该发往哪个工作区。',
         routingLlmUnavailableHint: '当前宿主未暴露 LLM 服务，将降级为工作区名称直配。',
         routingTierUseDefault: '使用 DSH 默认模型',
-        routingTierFastLabel: '⚡ 快速档（兼作路由判断模型）',
-        routingTierFastHint: '用于快问快答、查询、小改动以及智能路由判断。',
+        routingRouterModelLabel: '路由判断模型',
+        routingRouterModelHint: '仅用于判断该去哪个工作区；留空直接使用 DSH 默认模型，选响应最快的模型体验最佳。',
+        routingTieringEnabledLabel: '按任务难度自动切换会话模型',
+        routingTieringEnabledHint: '可选进阶功能：开启后可为快速 / 标准 / 深度三档绑定模型，仅对新建会话局部生效，不改全局默认。',
+        routingTierFastLabel: '⚡ 快速档',
+        routingTierFastHint: '用于快问快答、查询、简单整理与小改动。',
         routingTierStandardLabel: '● 标准档',
-        routingTierStandardHint: '用于常规开发、写测试与修 Bug。',
+        routingTierStandardHint: '用于日常编写、文档起草、常规开发与修 Bug（留空即用 DSH 默认）。',
         routingTierDeepLabel: '🧠 深度档',
-        routingTierDeepHint: '用于架构设计、调研推演、多文件重构与写方案。',
+        routingTierDeepHint: '用于深度调研、复杂方案、架构设计与多文件重构。',
+        routingAdvancedToggle: '高级路由偏好',
+        routingAdvancedCount: '已配 {count} 项',
         routingRulesLabel: '偏好路由规则（每行一条）',
         routingRulesHint: '稳定注入路由器系统提示词，最多 20 条。',
         routingRulesPlaceholder: '例如：灵感、想法、推演类话题 → my-deep-research',
@@ -3814,6 +3926,7 @@ window.__ModuleLoader__.load({
         routingTestBtn: '测试路由模型',
         routingTesting: '测试中…',
         routingTestOk: '路由正常（{ms}ms）→ {target} · {tier}',
+        routingTestOkNoTier: '路由正常（{ms}ms）→ {target}',
         routingTestFail: '路由测试失败：{err}',
         routePreviewOverrideHint: '点上方胶囊可改选',
         routePreviewCandidates: '⚡ 命中多个工作区：',
