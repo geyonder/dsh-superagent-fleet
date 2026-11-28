@@ -13,6 +13,7 @@
 - **环境要求**：DSH `>= 0.2.2-rc.5`、Node.js `24.x`
 
 ```bash
+git clone https://github.com/geyonder/dsh-superagent-fleet.git
 dsh plugin --profile web add '@local/superagent-fleet@link:/绝对路径/dsh-superagent-fleet/package'
 dsh web
 ```
