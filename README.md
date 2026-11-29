@@ -2,6 +2,8 @@
 
 **受 [DeepSeek 官方 Super Agent](https://github.com/deepseek-ai/dsh-superagent-prototype) 启发，把 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）变成管理你所有本地项目的个人总控台——只管说一句话和拍板，不用再切目录、翻旧会话、重讲项目背景。**
 
+**[English README](README_EN.md)**｜中文文档
+
 [![Version](https://img.shields.io/badge/version-v0.4.2-blue)](#)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![DSH](https://img.shields.io/badge/DSH-%3E%3D0.2.2--rc.5-informational)](#快速开始)
@@ -119,6 +121,10 @@ dsh web
 
 ### 3. （可选）在其他 AI 工具里共用 `.memory/`
 
+> 💡 **真实样板间**：本插件自身就是用这套 `.memory/` 协议跨工具接力开发出来的——作者的自用仓库已用该协议维护数周，真实记忆（含踩坑、决策因果与演进时间线）而非空壳演示，后续会以博客文章配截图展示。
+>
+> 🔧 **暂时不用 DSH / 未升级 Node 24？** `.memory/` 记忆协议本身与 DSH 无关，可单独在 Claude Code / Cursor / Codex / Antigravity 里先用起来（见下方脚本）。
+
 ```bash
 node skills/workspace-memory/install.mjs --dry-run   # 预览探测到的全局 Skill 目录
 node skills/workspace-memory/install.mjs             # 一键软链安装并打印 Hook 配置片段
@@ -140,7 +146,7 @@ node skills/workspace-memory/install.mjs             # 一键软链安装并打�
 | 文档 | 说明 |
 | --- | --- |
 | **[命令、工具、接口与开发手册](docs/guides/reference.md)** | 斜杠命令、19 个模型工具、46 条 HTTP 接口、目录结构与测试命令 |
-| **[内部产品规格说明](docs/产品说明.md)** · **[插件包架构](package/README.md)** | 对象模型、交互契约、权限边界与源码模块说明 |
+| **[内部产品规格说明](docs/产品说明.md)** · **[命令、工具、接口与源码架构](docs/guides/reference.md)** | 对象模型、交互契约、权限边界与源码模块说明 |
 
 ---
 

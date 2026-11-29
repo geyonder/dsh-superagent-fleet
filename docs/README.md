@@ -21,5 +21,5 @@
 | --- | --- |
 | [命令、工具、接口与开发手册](guides/reference.md) | 2 条斜杠命令、19 个模型工具、46 条 HTTP 接口、目录布局、常见排查与测试命令 |
 | [内部产品规格说明](产品说明.md) | 对象模型、交互契约、状态流转与权限守卫 |
-| [插件包架构说明](../package/README.md) | `package/` 源码模块结构与宿主集成说明 |
+| [插件包说明](../package/README.md) | `package/` 面向使用者的安装与能力速览（源码架构见 [reference.md](./guides/reference.md)） |
 | [仓库主页](../README.md) | 面向初次了解者的精简产品介绍与快速开始 |
