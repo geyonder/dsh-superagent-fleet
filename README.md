@@ -9,7 +9,7 @@
 [![Cross-Agent Memory](https://img.shields.io/badge/.memory%2F-DSH%20%7C%20Claude%20Code%20%7C%20Codex%20%7C%20Cursor%20%7C%20Antigravity-purple)](docs/guides/memory-system.md)
 [![Blog](https://img.shields.io/badge/blog-%E8%88%B8%E6%89%AC%E5%8F%B7-orange)](https://www.geyonder.com)
 
-> 📝 作者博客：**[舸扬号（www.geyonder.com）](https://www.geyonder.com)** —— 记录个人多工作区 AI 工作流、上下文工程与开源实践。
+> 📝 设计背景与开发复盘：《**[给 DeepSeek Harness 写了个多工作区主控台，顺便把项目记忆做成了跨工具的 Markdown](https://www.geyonder.com/posts/dsh-superagent-fleet-console)**》｜作者博客：**[舸扬号](https://www.geyonder.com)**
 
 ![Superagent Fleet 主控台全景](docs/assets/launchpad-overview.png)
 
@@ -84,7 +84,7 @@
 - **社区多 Bot 方案（[DS-Bot](https://github.com/Fei2411/DS-Bot) · [OpenMausBot](https://github.com/milind-soni/OpenMausBot) 等）**  
   借鉴了「用独立目录封装领域知识与 Markdown 记忆」的思路。**取舍在于**：我不想把工作区做成常驻聊天群，而是保留每个项目原生会话的干净独立，只在需要跨项目借脑或专家会诊时通过 `@Bot` 按需引入。
 
-> 更完整的设计思考与边界说明，见 **[灵感来源与设计取舍](docs/guides/landscape-and-philosophy.md)**；更多关于 AI 工作流与工程实践的复盘记录见个人博客 **[舸扬号（www.geyonder.com）](https://www.geyonder.com)**。
+> 更完整的设计思考与边界说明，见 **[灵感来源与设计取舍](docs/guides/landscape-and-philosophy.md)** 与博客长文《**[给 DeepSeek Harness 写了个多工作区主控台，顺便把项目记忆做成了跨工具的 Markdown](https://www.geyonder.com/posts/dsh-superagent-fleet-console)**》（个人博客 **[舸扬号](https://www.geyonder.com)**）。
 
 ---
 
