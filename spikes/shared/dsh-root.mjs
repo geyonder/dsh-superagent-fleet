@@ -2,7 +2,7 @@
 // 查找顺序（先找到先返回）：
 //   1. 环境变量 DSH_ROOT（显式覆盖，优先级最高）。
 //   2. 仓库及其父目录的 node_modules（本地开发安装时可用）。
-//   3. npm 全局安装目录（npm root -g，覆盖 Mac nvm 与 mypc ~/.local/node 两类装法）。
+//   3. npm 全局安装目录（npm root -g，覆盖 nvm 与用户目录 ~/.local/node 等常见装法）。
 // 三者都找不到时抛错，并提示设置 DSH_ROOT。任何机器上零配置即可跑绿。
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';

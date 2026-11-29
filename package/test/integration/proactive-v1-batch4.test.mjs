@@ -233,7 +233,7 @@ test('classifyGitFailure：分类规则覆盖', () => {
   assert.equal(classifyGitFailure({ code: 128, stderr: "fatal: your current branch 'main' does not have any commits yet" }), 'empty_repo');
   assert.equal(classifyGitFailure({ code: 128, stderr: 'Permission denied' }), 'permission_denied');
   assert.equal(classifyGitFailure({ code: 1, stderr: 'weird' }), 'degraded');
-  // 2026-11-22 mypc 实测发现：zh_CN locale 的 git 报错原文是中文，必须归对类。
+  // 2026-11-22 Linux 远端实测发现：zh_CN locale 的 git 报错原文是中文，必须归对类。
   assert.equal(classifyGitFailure({ code: 128, stderr: 'fatal: 不是 Git 仓库（或者任何父目录）：.git' }), 'not_git');
   assert.equal(classifyGitFailure({ code: 128, stderr: "fatal: 当前分支 'main' 还没有任何提交" }), 'empty_repo');
 });

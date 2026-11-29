@@ -1,4 +1,4 @@
-// Q6（mypc 联调发现的缺陷）回归测试：宿主服务的安全读取。
+// Q6（远端联调发现的缺陷）回归测试：宿主服务的安全读取。
 // 模拟 cordis 上下文代理的关键行为——未在 inject 声明的服务，经属性访问抛
 // "cannot get property ... without inject"；ctx.reflect.get 则无此要求。
 // 运行：node --test 'package/test/integration/*.test.mjs'

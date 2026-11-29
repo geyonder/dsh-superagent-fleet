@@ -29,7 +29,7 @@ export const PULSE_CONCURRENCY = 2;
 // runner 契约：runner(args, { timeoutMs, cwd, env }) => { code, stdout, stderr, killed?, spawnError? }。
 // env 固定带 GIT_OPTIONAL_LOCKS=0（§8.4：避免状态刷新获取可选锁或写索引）与
 // LC_ALL=C——git 的 stderr 消息语言必须稳定，否则中文 locale（「不是 Git 仓库」）
-// 会被误分类成 degraded（2026-11-22 mypc 实测发现）。
+// 会被误分类成 degraded（2026-11-22 Linux 远端实测发现）。
 // 返回值永不抛错；失败统一转成 { error: <PULSE_STATUSES 之一>, stdout }。
 async function gitCall(runner, args, { timeoutMs, cwd }) {
   let res;
@@ -45,7 +45,7 @@ async function gitCall(runner, args, { timeoutMs, cwd }) {
 }
 
 // git 失败分类（§8.5）。英文消息为主（LC_ALL=C 保证）；中文措辞兜底兼容
-// LC_ALL 未生效的环境（2026-11-22 mypc 实测：zh_CN locale 的 git）。
+// LC_ALL 未生效的环境（2026-11-22 Linux 远端实测：zh_CN locale 的 git）。
 export function classifyGitFailure({ code, stderr, killed, spawnError } = {}) {
   if (spawnError) return 'degraded'; // git 二进制缺失等环境问题（目录缺失/无权限由 Service 预检）
   if (killed || code === null || code === undefined) return 'timeout';

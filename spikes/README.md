@@ -1,6 +1,6 @@
 # P0 spikes
 
-这些目录是可复现的最小验证，不是完整 MVP 实现。统一状态见 `../docs/archive/p0/API验证记录.md`，详细边界见 `../docs/archive/p0/evidence/`。主线程在 DSH `0.2.2-rc.2` 联合复跑 registry/projection/Session 为 **28/28 PASS**；真实安装、浏览器、模型与持久化冷恢复不在此结果内。
+这些目录是可复现的最小验证，不是完整 MVP 实现，涵盖 Registry 原子锁、Projection 血缘恢复、Session 接纳边界与 Bundle 静态/合成冒烟。主线程在 DSH `0.2.2-rc.2` 联合复跑 registry/projection/Session 为 **28/28 PASS**；真实安装、浏览器、模型与持久化冷恢复不在此结果内。
 
 ## 联合复跑
 
@@ -37,11 +37,11 @@ node --test spikes/registry/registry.test.mjs
 
 ## Projection
 
-见 `projection/README.md` 和 `../docs/archive/p0/evidence/P0-PROJECTION.md`。真实 `SessionProjectionRegistry` 与纯函数测试分开记录，不冒充 Host/Client 挂载。
+见 `projection/README.md`。真实 `SessionProjectionRegistry` 与纯函数测试分开记录，不冒充 Host/Client 挂载。
 
 ## Session
 
-代码与结果见 `session/` 和 `../docs/archive/p0/evidence/P0-SESSION.md`。不使用真实模型凭据；`accepted` 不等于完成，Client `openSession` 未被合成测试覆盖。
+代码与断言见 `session/`。不使用真实模型凭据；`accepted` 不等于完成，Client `openSession` 未被合成测试覆盖。
 
 ## 规则
 

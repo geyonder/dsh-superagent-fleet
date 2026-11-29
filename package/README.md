@@ -5,9 +5,9 @@
 - **安装**：`dsh plugin --profile web add dsh-superagent-fleet`（DSH `>= 0.2.2-rc.5`、Node.js `24.x`）
 - **仓库与指南**：[github.com/geyonder/dsh-superagent-fleet](https://github.com/geyonder/dsh-superagent-fleet)
 - **作者博客**：[舸扬号（www.geyonder.com）](https://www.geyonder.com)
-- **协议**：[MIT](LICENSE)
+- **协议**：[MIT](https://github.com/geyonder/dsh-superagent-fleet/blob/main/package/LICENSE)
 
-> 面向用户的介绍与使用指南见仓库根 [README](../README.md)、[设计理念与同类项目对比](../docs/guides/landscape-and-philosophy.md) 与 [上手指南](../docs/guides/getting-started.md)；本文面向插件包维护者。
+> 面向用户的介绍与使用指南见仓库根 [README](https://github.com/geyonder/dsh-superagent-fleet/blob/main/README.md)、[设计理念与同类项目对比](https://github.com/geyonder/dsh-superagent-fleet/blob/main/docs/guides/landscape-and-philosophy.md) 与 [上手指南](https://github.com/geyonder/dsh-superagent-fleet/blob/main/docs/guides/getting-started.md)；本文面向插件包维护者。
 
 ## 核心架构（v0.4.1）
 
