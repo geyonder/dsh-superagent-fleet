@@ -1,6 +1,6 @@
 # Superagent Fleet
 
-**为 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）提供一个统一界面，集中管理你所有的工作区与会话。**
+**受 [DeepSeek 官方 Super Agent](https://github.com/deepseek-ai/dsh-superagent-prototype) 启发，把 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）变成管理你所有本地项目的个人总控台——只管说一句话和拍板，不用再切目录、翻旧会话、重讲项目背景。**
 
 [![Version](https://img.shields.io/badge/version-v0.4.1-blue)](#)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
@@ -17,11 +17,15 @@
 
 ## 这是什么？
 
-这个项目最初受 **DeepSeek 关于 Super Agent 的文章与官方原型**启发，面向日常同时在 **3–20 个本地目录**（代码仓库、周报、运营文档、调研笔记等）之间高频切换的个人工作流。
+受 **[DeepSeek 官方 Super Agent 文章与原型（`dsh-superagent-prototype`）](https://github.com/deepseek-ai/dsh-superagent-prototype)** 启发——官方原型让单个仓库里的后台 Agent「少打扰人、只把需要拍板的事推到前面」；而 **Superagent Fleet** 把这套理念落到了**个人多工作区日常**（代码仓库、周报、运营文档、调研笔记等）：
 
-它不重造聊天框，也不改变 DSH 的原生对话体验，只做一件核心的事：**把分散在各个目录里的工作区、会话、项目记忆和常用知识收拢到一个入口里管起来。**
+它不重造聊天框，也不改变 DSH 的原生对话体验，只在它之上加一层**全局总控台**（桌面端与**手机移动端**同样顺手）：
 
-尤其对于手机移动端操作非常友好。
+| 以前在多个本地项目间用 DSH | 装上 Superagent Fleet 之后 |
+| --- | --- |
+| 来回切目录 → 翻旧会话 → 重新解释一遍项目背景 | 打开即全局，**说一句话自动路由进对的工作区开干**，不用先翻目录 |
+| 很难一眼看清哪个项目跑完了、哪个卡住等你拍板（手机上更难切） | 跨工作区的**待确认 / 未读 / 运行中**会话一屏收拢，手机端顺手点 |
+| 项目经验散在各自聊天记录里，换 Claude Code / Cursor / Codex 就「失忆」 | 任意会话随时 **`@其他项目` 或 `@专家 Bot` 借脑**；纯 Markdown `.memory/` **换工具照样接着用** |
 
 ---
 
@@ -72,7 +76,7 @@
 这个项目站在了很多优秀文章与开源作品的肩膀上。以下列出主要借鉴的思路，以及因为我的个人场景和约束所做的**不同取舍**：
 
 - **[DeepSeek Super Agent 文章与官方原型（`dsh-superagent-prototype`）](https://github.com/deepseek-ai/dsh-superagent-prototype)** — **本项目的直接起点**  
-  整个项目最初就是受 DeepSeek 关于 Super Agent 的文章与官方原型启发而做的，尤其认同「尽量少打扰人、只把需要人拍板的事推到前面」的交互理念。**取舍在于**：官方原型更侧重面向单个 GitHub 仓库的事件驱动后台 Agent，而我日常是交互式高频切换 3–20 个本地目录，因此把它做成了面向个人多工作区的统一主控台与入口层。
+  整个项目最初就是受 DeepSeek 关于 Super Agent 的文章与官方原型启发而做的，尤其认同「尽量少打扰人、只把需要人拍板的事推到前面」的交互理念。**取舍在于**：官方原型更侧重面向单个 GitHub 仓库的事件驱动后台 Agent，而我日常是交互式高频切换多个本地目录，因此把它做成了面向个人多工作区的统一主控台与入口层。
 - **Anthropic 的上下文工程与记忆实践（[`Effective Context Engineering`](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents) · [`Components of Agent Memory`](https://www.anthropic.com/research/components-of-agent-memory)）**  
   Anthropic 的这几篇文章把上下文膨胀、按需渐进加载和文档即记忆讲得非常透彻，`.memory/` 的分层与行数预算直接借鉴了这些思路。**取舍在于**：我不想这套方法只能在 Claude Code 里生效，希望在 DSH、Codex、Cursor、Antigravity 等任何 Agent 里都能用，所以把它抽离成了工具无关的纯 Markdown 约定。
 - **专业记忆项目（[Mem0](https://github.com/mem0ai/mem0) · [Hindsight](https://github.com/vectorize-io/hindsight) · [Mnemon](https://github.com/mnemon-dev/mnemon) · [Letta](https://github.com/letta-ai/letta) 等）**  
@@ -96,6 +100,8 @@
 dsh plugin --profile web add dsh-superagent-fleet
 dsh web
 ```
+
+- **DSH Desktop 或已装 `dsh-market` 的用户**：也可直接在界面打开 **插件 → 添加插件**（或在 **Plugin Market** 中搜索 `dsh-superagent-fleet`）一键安装并启用。
 
 或者从源码克隆本地链接安装（适合参与开发与二次定制）：
 
