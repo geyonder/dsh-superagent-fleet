@@ -1,6 +1,11 @@
 # Superagent Fleet（DSH 插件包）
 
-`@local/superagent-fleet`（`v0.4.1`）：DeepSeek Harness（DSH）的多工作区统一主控台、快速模型语义路由与会话局部选模型、`@Bot` 按需召回知识代理、纯净会话跳转以及 `.memory/` 工作区记忆插件。
+`dsh-superagent-fleet`（`v0.4.1`）：DeepSeek Harness（DSH）的多工作区统一主控台、快速模型语义路由与会话局部选模型、`@Bot` 按需召回知识代理、纯净会话跳转以及 `.memory/` 工作区记忆插件。
+
+- **安装**：`dsh plugin --profile web add dsh-superagent-fleet`（DSH `>= 0.2.2-rc.5`、Node.js `24.x`）
+- **仓库与指南**：[github.com/geyonder/dsh-superagent-fleet](https://github.com/geyonder/dsh-superagent-fleet)
+- **作者博客**：[舸扬号（www.geyonder.com）](https://www.geyonder.com)
+- **协议**：[MIT](LICENSE)
 
 > 面向用户的介绍与使用指南见仓库根 [README](../README.md)、[设计理念与同类项目对比](../docs/guides/landscape-and-philosophy.md) 与 [上手指南](../docs/guides/getting-started.md)；本文面向插件包维护者。
 

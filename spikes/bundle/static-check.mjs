@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-// 静态包契约检查（随 D-009 原地升级为正式包 @local/superagent-fleet）。
+// 静态包契约检查（随 D-009 原地升级为正式包 dsh-superagent-fleet）。
 // 历史版本（spike 包 @local/dsh-superagent-fleet-spike）的通过记录见
 // docs/archive/p0/evidence/P0-BUNDLE.md；本文件检查当前正式包契约。
 // 这不是安装、Host 激活或浏览器结果。
@@ -10,7 +10,7 @@ const root = new URL('../..', import.meta.url);
 const readJson = async (path) => JSON.parse(await readFile(new URL(path, root), 'utf8'));
 const manifest = await readJson('package/package.json');
 
-assert.equal(manifest.name, '@local/superagent-fleet');
+assert.equal(manifest.name, 'dsh-superagent-fleet');
 assert.equal(manifest.type, 'module');
 assert.equal(manifest.dsh.bundle.patch, 'cordis.patch.yml');
 assert.equal(manifest.dsh.client.platform, 'web');
@@ -95,7 +95,7 @@ assert.match(tools, /fleet_workspaces/);
 assert.match(tools, /fleet_pulse/);
 assert.doesNotMatch(tools, /\.routeCommit\(/, 'model tools must not call confirmation-gated writes');
 
-assert.match(client, /id: '@local\/superagent-fleet'/);
+assert.match(client, /id: 'dsh-superagent-fleet'/);
 // 第二阶段（P2-6/P2-7）：注入 uiWorkspace（打开主对话）与 inputTriggers（@ Bot 源）。
 assert.match(client, /inject: \['slots', 'locale', 'layout', 'uiWorkspace', 'inputTriggers'\]/);
 assert.match(client, /ctx\.slots\.inject\('sidebar\.panellist'/);
@@ -143,5 +143,5 @@ for (const match of client.matchAll(/--dsw-[a-z0-9-]+/g)) {
 assert.match(patch, /id: superagent-fleet/);
 assert.ok(!patch.includes('conversation'));
 
-console.log('Bundle static contract: PASS (@local/superagent-fleet)');
+console.log('Bundle static contract: PASS (dsh-superagent-fleet)');
 console.log('This is not an installation, Host activation, or browser result.');

@@ -1,4 +1,4 @@
 - insert:
     - id: superagent-fleet
-      name: '@local/superagent-fleet'
+      name: 'dsh-superagent-fleet'
       config: {}

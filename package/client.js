@@ -3,7 +3,7 @@
 // 只使用已核验的主题 token（见 static-check.mjs 白名单）；不替换 app root。
 
 window.__ModuleLoader__.load({
-  id: '@local/superagent-fleet',
+  id: 'dsh-superagent-fleet',
   factory(require) {
     const React = require('react');
     const h = React.createElement;

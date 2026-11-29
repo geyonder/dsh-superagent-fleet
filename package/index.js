@@ -9,7 +9,7 @@ import { registerTools } from './host/tools.js';
 import { resolveLlm } from './host/llm-router.js';
 import { createBotPreStepHandler } from './host/bot-mentions.js';
 
-export const name = '@local/superagent-fleet';
+export const name = 'dsh-superagent-fleet';
 export const inject = ['commands', 'connection', 'tools', 'sessionController', 'workspaceRegistry', 'systemPrompt'];
 
 // 宿主可选服务惰性读取（必须通过 ctx.reflect.get，不得硬加进 inject 或直接读 ctx.<name>）。

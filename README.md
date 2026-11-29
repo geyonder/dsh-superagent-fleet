@@ -3,9 +3,13 @@
 **为 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）提供一个统一界面，集中管理你所有的工作区与会话。**
 
 [![Version](https://img.shields.io/badge/version-v0.4.1-blue)](#)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![DSH](https://img.shields.io/badge/DSH-%3E%3D0.2.2--rc.5-informational)](#快速开始)
 [![Runtime Dependencies](https://img.shields.io/badge/dependencies-zero-brightgreen)](#文档导航)
 [![Cross-Agent Memory](https://img.shields.io/badge/.memory%2F-DSH%20%7C%20Claude%20Code%20%7C%20Codex%20%7C%20Cursor%20%7C%20Antigravity-purple)](docs/guides/memory-system.md)
+[![Blog](https://img.shields.io/badge/blog-%E8%88%B8%E6%89%AC%E5%8F%B7-orange)](https://www.geyonder.com)
+
+> 📝 作者博客：**[舸扬号（www.geyonder.com）](https://www.geyonder.com)** —— 记录个人多工作区 AI 工作流、上下文工程与开源实践。
 
 ![Superagent Fleet 主控台全景](docs/assets/launchpad-overview.png)
 
@@ -76,7 +80,7 @@
 - **社区多 Bot 方案（[DS-Bot](https://github.com/Fei2411/DS-Bot) · [OpenMausBot](https://github.com/milind-soni/OpenMausBot) 等）**  
   借鉴了「用独立目录封装领域知识与 Markdown 记忆」的思路。**取舍在于**：我不想把工作区做成常驻聊天群，而是保留每个项目原生会话的干净独立，只在需要跨项目借脑或专家会诊时通过 `@Bot` 按需引入。
 
-> 更完整的设计思考与边界说明，见 **[灵感来源与设计取舍](docs/guides/landscape-and-philosophy.md)**。
+> 更完整的设计思考与边界说明，见 **[灵感来源与设计取舍](docs/guides/landscape-and-philosophy.md)**；更多关于 AI 工作流与工程实践的复盘记录见个人博客 **[舸扬号（www.geyonder.com）](https://www.geyonder.com)**。
 
 ---
 
@@ -86,9 +90,18 @@
 
 - **环境要求**：DSH `>= 0.2.2-rc.5`、Node.js `24.x`
 
+从 npm 一行安装（推荐）：
+
+```bash
+dsh plugin --profile web add dsh-superagent-fleet
+dsh web
+```
+
+或者从源码克隆本地链接安装（适合参与开发与二次定制）：
+
 ```bash
 git clone https://github.com/geyonder/dsh-superagent-fleet.git
-dsh plugin --profile web add '@local/superagent-fleet@link:/绝对路径/dsh-superagent-fleet/package'
+dsh plugin --profile web add 'dsh-superagent-fleet@link:/绝对路径/dsh-superagent-fleet/package'
 dsh web
 ```
 
@@ -122,3 +135,12 @@ node skills/workspace-memory/install.mjs             # 一键软链安装并打�
 | --- | --- |
 | **[命令、工具、接口与开发手册](docs/guides/reference.md)** | 斜杠命令、19 个模型工具、46 条 HTTP 接口、目录结构与测试命令 |
 | **[内部产品规格说明](docs/产品说明.md)** · **[插件包架构](package/README.md)** | 对象模型、交互契约、权限边界与源码模块说明 |
+
+---
+
+## 作者与协议
+
+- **作者博客**：**[舸扬号（www.geyonder.com）](https://www.geyonder.com)**
+- **开源协议**：**[MIT License](LICENSE)**
+
+如果你也经常同时在多个本地目录间切换，欢迎点个 **Star** 关注后续迭代，或在 [Issues](https://github.com/geyonder/dsh-superagent-fleet/issues) 分享你的工作流与建议。

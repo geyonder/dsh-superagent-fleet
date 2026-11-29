@@ -7,7 +7,7 @@ import { FleetServiceError } from './service.js';
 export function buildCommandDefinitions(service) {
   return [
     {
-      definitionId: '@local/superagent-fleet',
+      definitionId: 'dsh-superagent-fleet',
       name: 'fleet-init',
       description: '初始化 Fleet 主目录（用户显式操作；--confirm 执行）',
       input: { hint: '[--confirm]' },
@@ -31,7 +31,7 @@ export function buildCommandDefinitions(service) {
       },
     },
     {
-      definitionId: '@local/superagent-fleet',
+      definitionId: 'dsh-superagent-fleet',
       name: 'fleet-status',
       description: '查看 Fleet 全局工作概况（只读）：活跃会话与各项目 .memory/NOW.md 摘要',
       recordInput: false,

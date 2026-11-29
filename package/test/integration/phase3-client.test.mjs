@@ -32,7 +32,7 @@ test('语言包：en/zh 键位完全对齐且 meta 齐全', async () => {
 
 test('client.js：插槽注册、API 基路径与安全约束', async () => {
   const client = await read('package/client.js');
-  assert.match(client, /id: '@local\/superagent-fleet'/);
+  assert.match(client, /id: 'dsh-superagent-fleet'/);
   // 第二阶段（P2-6/P2-7）：注入 uiWorkspace（打开主对话）与 inputTriggers（@ 源）。
   assert.match(client, /inject: \['slots', 'locale', 'layout', 'uiWorkspace', 'inputTriggers'\]/);
   assert.match(client, /ctx\.slots\.inject\('sidebar\.panellist'/);
