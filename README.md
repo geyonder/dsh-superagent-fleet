@@ -2,7 +2,7 @@
 
 **受 [DeepSeek 官方 Super Agent](https://github.com/deepseek-ai/dsh-superagent-prototype) 启发，把 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）变成管理你所有本地项目的个人总控台——只管说一句话和拍板，不用再切目录、翻旧会话、重讲项目背景。**
 
-[![Version](https://img.shields.io/badge/version-v0.4.1-blue)](#)
+[![Version](https://img.shields.io/badge/version-v0.4.2-blue)](#)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![DSH](https://img.shields.io/badge/DSH-%3E%3D0.2.2--rc.5-informational)](#快速开始)
 [![Runtime Dependencies](https://img.shields.io/badge/dependencies-zero-brightgreen)](#文档导航)

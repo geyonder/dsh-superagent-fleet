@@ -1,6 +1,6 @@
 # Superagent Fleet（DSH 插件包）
 
-`dsh-superagent-fleet`（`v0.4.1`）：受 DeepSeek 官方 Super Agent 启发，面向 DeepSeek Harness（DSH）的个人多项目总控台、快速模型语义路由与会话局部选模型、`@Bot` 按需召回知识代理、纯净会话跳转以及跨工具 `.memory/` 工作区记忆插件。
+`dsh-superagent-fleet`（`v0.4.2`）：受 DeepSeek 官方 Super Agent 启发，面向 DeepSeek Harness（DSH）的个人多项目总控台、快速模型语义路由与会话局部选模型、`@Bot` 按需召回知识代理、纯净会话跳转以及跨工具 `.memory/` 工作区记忆插件。
 
 - **安装**：`dsh plugin --profile web add dsh-superagent-fleet`（DSH `>= 0.2.2-rc.5`、Node.js `24.x`）
 - **仓库与指南**：[github.com/geyonder/dsh-superagent-fleet](https://github.com/geyonder/dsh-superagent-fleet)
@@ -9,7 +9,7 @@
 
 > 面向用户的介绍与使用指南见仓库根 [README](https://github.com/geyonder/dsh-superagent-fleet/blob/main/README.md)、[设计理念与同类项目对比](https://github.com/geyonder/dsh-superagent-fleet/blob/main/docs/guides/landscape-and-philosophy.md) 与 [上手指南](https://github.com/geyonder/dsh-superagent-fleet/blob/main/docs/guides/getting-started.md)；本文面向插件包维护者。
 
-## 核心架构（v0.4.1）
+## 核心架构（v0.4.2）
 
 - **默认首屏统一主控台**：客户端启动自动调用 `layout.selectPanel('superagent-fleet')`（设置页 `defaultHomeScreen` 可关）；顶部按 `--dsh-frame-leading-clearance` 避让桌面端窗口控件与侧栏按钮。
 - **两层路由与可选三档局部选模型（`routeIntent` / `launchSession`）**：
