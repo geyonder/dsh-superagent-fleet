@@ -2,7 +2,7 @@
 // 契约来源：docs/archive/phase3/第三阶段技术方案.md 第 7-11 节。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, readFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -306,4 +306,85 @@ test('新路由：create-proposals / create confirm-reject / chat ensure', async
   const ensured = await call('POST', 'fleet-bot/chat/ensure', { botId: bot.id });
   assert.equal(ensured.json.data.created, true);
   assert.match(ensured.json.data.title, /Bot · 路由 Bot/);
+});
+
+test('跨会话全链路放开：沙箱/项目会话可建 Bot + 收编文档（含删原文件门禁）+ 接管/初始化/刷新名片/整理工作区记忆', async (t) => {
+  const { service, sessions, wsA, scratch } = await setup(t);
+  const sandboxPath = service.home.effectiveSandboxPath();
+  const sandboxSession = await sessions.create({ cwd: sandboxPath });
+  const projSession = await sessions.create({ cwd: wsA });
+  const tools = buildToolDefinitions(service);
+  const byName = Object.fromEntries(tools.map((d) => [d.name, d]));
+
+  // 1. 沙箱会话建专家 Bot 后立即收编文档（默认保留原文件；删原文件未传 user_confirmed 必须拦截）
+  const proposed = await byName.fleet_bot_create.execute(
+    { name: '归档顾问', description: '收编专题文档' },
+    { agent: { id: sandboxSession.sessionId } },
+  );
+  const confirmed = await byName.fleet_bot_confirm.execute(
+    { proposal_id: proposed.proposalId },
+    { agent: { id: sandboxSession.sessionId } },
+  );
+  assert.equal(confirmed.ok, true);
+
+  const srcDoc = path.join(scratch, 'deploy-guide.md');
+  await writeFile(srcDoc, '# Deploy Guide\nstep 1\n', 'utf8');
+
+  const ingested = await byName.fleet_bot_ingest_doc.execute(
+    { botId: confirmed.bot.id, source_path: srcDoc },
+    { agent: { id: sandboxSession.sessionId } },
+  );
+  assert.equal(ingested.ok, true);
+  assert.equal(ingested.ingested, true);
+  assert.equal(ingested.sourceDeleted, false);
+  assert.equal(existsSync(srcDoc), true, '默认 source_action=keep 保留原文件');
+  assert.equal(existsSync(ingested.targetPath), true);
+
+  const deleteNeedConfirm = await byName.fleet_bot_ingest_doc.execute(
+    { botId: confirmed.bot.id, source_path: srcDoc, target_name: 'deploy-guide-2.md', source_action: 'delete' },
+    { agent: { id: projSession.sessionId } },
+  );
+  assert.equal(deleteNeedConfirm.ok, true);
+  assert.equal(deleteNeedConfirm.needsSourceConfirm, true);
+  assert.equal(deleteNeedConfirm.sourceDeleted, false);
+  assert.equal(existsSync(srcDoc), true, '缺少 user_confirmed:true 时绝不删除原文件');
+
+  // 2. 项目工作区会话自身可调用 adopt / memory_init / profile_refresh / dream(workspaceId)
+  const unadopted = await byName.fleet_workspace_adopt.execute(
+    { workspaceId: 'proj-a', adopt: false },
+    { agent: { id: projSession.sessionId } },
+  );
+  assert.equal(unadopted.ok, true);
+  const readopted = await byName.fleet_workspace_adopt.execute(
+    { workspaceId: 'proj-a', adopt: true },
+    { agent: { id: projSession.sessionId } },
+  );
+  assert.equal(readopted.ok, true);
+
+  const memPreview = await byName.fleet_workspace_memory_init.execute(
+    { workspaceId: 'proj-a', preview: true },
+    { agent: { id: projSession.sessionId } },
+  );
+  assert.equal(memPreview.ok, true);
+  const memInit = await byName.fleet_workspace_memory_init.execute(
+    { workspaceId: 'proj-a', agents_mode: 'none' },
+    { agent: { id: projSession.sessionId } },
+  );
+  assert.equal(memInit.ok, true);
+
+  await writeFile(path.join(wsA, 'README.md'), '# proj-a\n用于项目会话直接测试工作区工具。\n', 'utf8');
+  const refreshed = await byName.fleet_workspace_profile_refresh.execute(
+    { workspaceId: 'proj-a' },
+    { agent: { id: projSession.sessionId } },
+  );
+  assert.equal(refreshed.ok, true);
+  assert.match(refreshed.description, /项目会话直接测试/);
+
+  const dreamed = await byName.fleet_memory_dream.execute(
+    { workspaceId: 'proj-a', timelineNote: '- **2026-12-02**：项目会话内自发整理 .memory/' },
+    { agent: { id: projSession.sessionId } },
+  );
+  assert.equal(dreamed.ok, true);
+  const timelineText = await readFile(path.join(wsA, '.memory', 'timeline.md'), 'utf8');
+  assert.match(timelineText, /项目会话内自发整理/);
 });

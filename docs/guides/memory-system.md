@@ -20,7 +20,7 @@
 
 ## 2. 按需启用 `.memory/`：轻量入口与无痕模式
 
-在「工作区」页点击「**开启记忆**」或让主对话调用 `fleet_workspace_memory_init` 时，Fleet 只做最小写入：
+在「工作区」页点击「**开启记忆**」或在对话中调用 `fleet_workspace_memory_init` 时，Fleet 只做最小写入：
 
 1. **只生成 `.memory/PROTOCOL.md`**：约 35 行的独立协议文件，说明按需读取、原地更新与归档规范；**绝不预先生成空壳文件**。
 2. **两种 `AGENTS.md` 处理方式**：

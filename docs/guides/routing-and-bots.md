@@ -82,7 +82,7 @@ createSession(workspaceId) → agent.model.select(selected) → prompt(text)
 | --- | --- | --- |
 | **接管工作区时** | 自动提取 | 只读提取 `README.md` 首段有效摘要（没有则读 `package.json` 的 `description`），并做密钥过滤 |
 | **改完 `README.md` 后** | 面板一键刷新 | 在「**Bot 中心**」找到对应项目，点击「**从 README 刷新**」或「**编辑名片**」 |
-| **对话中触发** | 对话指令刷新 | 在主对话调用 `fleet_workspace_profile_refresh`，立即更新名片与路由缓存 |
+| **对话中触发** | 对话指令刷新 | 在任意对话调用 `fleet_workspace_profile_refresh`，立即更新名片与路由缓存 |
 
 ---
 

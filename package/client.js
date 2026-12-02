@@ -3430,7 +3430,6 @@ window.__ModuleLoader__.load({
       const activeId = currentSessionId ?? sessionId ?? null;
       const liveSessionsState = typeof useSessions === 'function' ? useSessions((s) => s) : null;
 
-      const [routerInfo, setRouterInfo] = React.useState(null);
       const [pendingJump, setPendingJump] = React.useState(null);
       const [routedTick, setRoutedTick] = React.useState(0);
 
@@ -3443,20 +3442,16 @@ window.__ModuleLoader__.load({
 
       React.useEffect(() => {
         api('router').then((r) => {
-          setRouterInfo(r ?? null);
           if (r) syncWorkspaceMetaCache(null, r);
         }).catch(() => {});
       }, []);
 
       const activeMeta = activeId ? liveSessionsState?.byId?.[activeId] : null;
-      const isMainWorkspaceSession = Boolean(
-        activeId && activeMeta?.cwd && routerInfo?.controlRoot
-        && normalizePath(activeMeta.cwd) === normalizePath(routerInfo.controlRoot),
-      );
 
-      // 主工作区会话调用 fleet_jump 工具时，自动跳转并保留单枚兜底按钮
+      // 任意活跃会话调用 fleet_jump 工具时，自动跳转并保留单枚兜底按钮
       React.useEffect(() => {
-        if (!isMainWorkspaceSession || !activeId) return undefined;
+        setPendingJump(null);
+        if (!activeId) return undefined;
         let disposed = false;
         async function pollJump() {
           if (disposed || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) return;
@@ -3488,7 +3483,7 @@ window.__ModuleLoader__.load({
         pollJump();
         const timer = setInterval(pollJump, 3000);
         return () => { disposed = true; clearInterval(timer); };
-      }, [isMainWorkspaceSession, activeId]);
+      }, [activeId]);
 
       const activeCwdNorm = normalizePath(activeMeta?.cwd ?? '');
       const activeWsMeta = activeCwdNorm ? workspaceMetaCache.get(activeCwdNorm) : null;
@@ -3502,7 +3497,7 @@ window.__ModuleLoader__.load({
         ),
       );
 
-      if (!showRoutedBanner && !(isMainWorkspaceSession && pendingJump)) {
+      if (!showRoutedBanner && !pendingJump) {
         return null;
       }
 

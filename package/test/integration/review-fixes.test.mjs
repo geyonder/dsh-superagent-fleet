@@ -240,19 +240,23 @@ test('守卫收紧：主会话登记废除后只认 cwd；sessions 不可用 fai
   assert.equal(noSessions.ok, false);
 });
 
-test('守卫放宽：cwd 在其它工作区的会话仍拒 ROUTER_ONLY', async (t) => {
-  const { service, sessions, wsA } = await guardSetup(t);
+test('守卫放开：任意工作区会话均可调用 fleet_jump 并生成 pendingJump', async (t) => {
+  const { service, sessions, wsA, wsB } = await guardSetup(t);
+  await service.adoptWorkspace({ workspaceId: 'proj-b' });
   sessions.store.set('session-outside', {
     sessionId: 'session-outside', cwd: wsA, running: false, agentPreset: null, events: [], title: null,
   });
   const byName = toolMap(service);
-  const denied = await byName.fleet_jump.execute(
-    { text: '在 proj-a 列出顶层文件' },
+  const jumped = await byName.fleet_jump.execute(
+    { workspaceId: 'proj-b', text: '在 proj-b 列出顶层文件' },
     { agent: { id: 'session-outside' } },
   );
-  assert.equal(denied.ok, false);
-  assert.equal(denied.code, 'ROUTER_ONLY');
-  assert.ok(denied.message.includes('主对话'), '错误信息应指向主对话');
+  assert.equal(jumped.ok, true, `非主目录会话也应可跳转，got ${JSON.stringify(jumped)}`);
+  assert.equal(jumped.workspaceId, 'proj-b');
+  const pending = await service.consumePendingJump({ sessionId: 'session-outside' });
+  assert.ok(pending?.jump, '应生成对应 originSessionId 的 pendingJump 供前端跳转');
+  assert.equal(pending.jump.workspaceId, 'proj-b');
+  assert.equal(sessions.store.get(jumped.sessionId)?.cwd, wsB);
 });
 
 test('守卫放宽：sessions 不可用或会话不存在时拒绝（fail-closed）', async (t) => {

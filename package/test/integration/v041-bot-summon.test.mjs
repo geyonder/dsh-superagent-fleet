@@ -205,13 +205,23 @@ test('多专家会诊保守写回（形态 1）：同会话 @专家甲 @专家�
   assert.match(expANotes, /接口网关层统一做限流与幂等键校验/);
   assert.match(expBNotes, /所有跨目录读工具必须校验 realpath 防逃逸/);
 
-  // 4. 未召唤这两个 Bot 的其他工作区会话仍被 ROUTER_ONLY 拦截
-  const denied = await tools.fleet_memory_teach.execute(
-    { botId: expA.id, kind: 'experience', content: '未授权写入' },
+  // 4. 未召唤这两个 Bot 的其他工作区会话也不再报 ROUTER_ONLY，而是强制走保守提案（未确认不落盘）；直接 upserts 仍被拒
+  const crossProposal = await tools.fleet_memory_teach.execute(
+    { botId: expA.id, kind: 'experience', content: '未召唤会话也走保守提案不直接落盘', user_confirmed: true },
     { agent: { id: 'sess-ungranted' } },
   );
-  assert.equal(denied.ok, false);
-  assert.equal(denied.code, 'ROUTER_ONLY');
+  assert.equal(crossProposal.ok, true);
+  assert.equal(crossProposal.needsConfirmation, true);
+  assert.ok(crossProposal.patchId);
+  const expANotesStill = await readFile(path.join(expADir, 'notes.md'), 'utf8');
+  assert.ok(!expANotesStill.includes('未召唤会话也走保守提案不直接落盘'));
+
+  const crossDreamBlocked = await tools.fleet_memory_dream.execute(
+    { botId: expA.id, upserts: { 'notes.md': '# bypassed from ungranted' } },
+    { agent: { id: 'sess-ungranted' } },
+  );
+  assert.equal(crossDreamBlocked.ok, false);
+  assert.equal(crossDreamBlocked.code, 'CONSERVATIVE_WRITE_REQUIRED');
 
   // 5. HTTP 路由 GET /api/superagent-fleet/fleet-bot/read 可用
   const readRoute = routes.find((r) => r.method === 'GET' && r.path === '/api/superagent-fleet/fleet-bot/read');

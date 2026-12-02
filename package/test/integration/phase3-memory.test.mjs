@@ -163,24 +163,71 @@ test('显式教条：profile/experience 直接写入；rule/belief 生成待确�
   assert.equal(after.patches.length, 0);
 });
 
-test('fleet_memory_teach 权限守卫：主对话可提案 belief，其他工作区会话被拒 ROUTER_ONLY', async (t) => {
-  const { service, sessions } = await setup(t);
+test('fleet_memory_teach 主场/客场权限模型：专属会话直写经验，跨会话强制保守提案并可确认/软撤回', async (t) => {
+  const { service, sessions, wsA } = await setup(t);
   const router = await sessions.create({ cwd: service.controlRoot });
   const tools = buildToolDefinitions(service);
   const byName = Object.fromEntries(tools.map((d) => [d.name, d]));
   const projBot = (await service.listDiscoveredWorkspaces()).find((w) => w.id === 'proj-a').projectBotId;
+  const expert = (await service.createFleetBot({ name: '运维专家', kind: 'expert' })).bot;
+  const expertDir = await service.resolveBotWorkspacePath(expert);
 
-  const teach = await byName.fleet_memory_teach.execute(
-    { botId: projBot, kind: 'belief', content: '构建脚本清理后测试更稳定', ref: 'session-manual' },
+  // 1. 专属会话（主场）：profile/experience 可直接写入，belief 仍需确认
+  const selfSession = await sessions.create({ cwd: expertDir });
+  const selfExp = await byName.fleet_memory_teach.execute(
+    { botId: expert.id, kind: 'experience', content: '主场会话可直接写入经验记录' },
+    { agent: { id: selfSession.sessionId } },
+  );
+  assert.equal(selfExp.ok, true);
+  assert.equal(selfExp.written, true);
+
+  const selfBelief = await byName.fleet_memory_teach.execute(
+    { botId: expert.id, kind: 'belief', content: '主场未确认 belief 需先生成提案' },
+    { agent: { id: selfSession.sessionId } },
+  );
+  assert.equal(selfBelief.ok, true);
+  assert.equal(selfBelief.needsConfirmation, true);
+
+  // 2. 客场会话（主对话 & 其他工作区会话）：即便传 profile 与 user_confirmed:true 也强制走待确认提案
+  const teachFromMain = await byName.fleet_memory_teach.execute(
+    { botId: projBot, kind: 'profile', content: '主对话教的项目画像也走保守提案', ref: 'session-manual', user_confirmed: true },
     { agent: { id: router.sessionId } },
   );
-  assert.equal(teach.needsConfirmation, true);
-  // 非主对话调 teach 被拒
-  const denied = await byName.fleet_memory_teach.execute(
-    { botId: projBot, kind: 'profile', content: 'x' },
-    { agent: { id: 'session-other' } },
+  assert.equal(teachFromMain.ok, true);
+  assert.equal(teachFromMain.needsConfirmation, true);
+  assert.ok(teachFromMain.patchId);
+
+  const otherSession = await sessions.create({ cwd: wsA });
+  const teachFromOther = await byName.fleet_memory_teach.execute(
+    { botId: expert.id, kind: 'profile', content: '跨会话教专家画像强制生成提案', user_confirmed: true },
+    { agent: { id: otherSession.sessionId } },
   );
-  assert.equal(denied.code, 'ROUTER_ONLY');
+  assert.equal(teachFromOther.ok, true);
+  assert.equal(teachFromOther.needsConfirmation, true);
+  assert.ok(teachFromOther.patchId);
+
+  // 未确认前专家目录尚未落盘跨会话内容
+  const notesBefore = await readFile(path.join(expertDir, 'notes.md'), 'utf8').catch(() => '');
+  assert.ok(!notesBefore.includes('跨会话教专家画像强制生成提案'));
+
+  // 3. 在跨会话经用户确认后可调 fleet_memory_patch_confirm 生效，且可调 fleet_memory_forget 软撤回
+  const confirmed = await byName.fleet_memory_patch_confirm.execute(
+    { botId: expert.id, patch_id: teachFromOther.patchId },
+    { agent: { id: otherSession.sessionId } },
+  );
+  assert.equal(confirmed.ok, true);
+  const notesAfter = await readFile(path.join(expertDir, 'notes.md'), 'utf8');
+  assert.match(notesAfter, /跨会话教专家画像强制生成提案/);
+
+  const mem = await service.getFleetBotMemory({ botId: expert.id });
+  const selfEntry = mem.memory.entries.find((e) => e.content.includes('主场会话可直接写入经验记录'));
+  assert.ok(selfEntry);
+  const forgot = await byName.fleet_memory_forget.execute(
+    { botId: expert.id, entryId: selfEntry.id },
+    { agent: { id: otherSession.sessionId } },
+  );
+  assert.equal(forgot.ok, true);
+  assert.ok(forgot.entry.revokedAt);
 });
 
 // ---------- P3-4：衰减与去重 ----------

@@ -17,21 +17,21 @@
 
 | 工具 | 职责 | 调用权限 |
 | --- | --- | --- |
-| `fleet_jump` | 打开目标工作区或 `fleet-sandbox` 原生会话（支持 `workspaceId` / `text` / `use_sandbox` / `bot_ids`（兼容 `expert_bot_ids`） / `tier`（`fast`/`standard`/`deep`） / `draft_only`） | 仅主工作区对话 |
+| `fleet_jump` | 打开目标工作区或 `fleet-sandbox` 原生会话（支持 `workspaceId` / `text` / `use_sandbox` / `bot_ids`（兼容 `expert_bot_ids`） / `tier`（`fast`/`standard`/`deep`） / `draft_only`） | 所有会话（仅在用户明确要求切换时调用） |
 | `fleet_panorama` | 只读获取活跃与近期会话、已接管项目 `.memory/NOW.md` 主线与建议 | 所有会话 |
 | `fleet_workspaces` | 列出全部工作区（接管状态、`.memory/` 启用情况、项目 Bot 与路由名片） | 所有会话 |
-| `fleet_workspace_adopt` | 接管或取消接管工作区（自动提取 README 路由名片，不改原目录） | 仅主工作区对话 |
-| `fleet_workspace_memory_init` | 按需开启工作区 `.memory/` 记忆（`preview` / `agents_mode: "pointer"\|"none"` / `scan_project`） | 仅主工作区对话 |
-| `fleet_workspace_profile_refresh` | 刷新项目路由名片并同步主对话名录与路由缓存 | 仅主工作区对话 |
+| `fleet_workspace_adopt` | 接管或取消接管工作区（自动提取 README 路由名片，不改原目录） | 所有会话（零侵入） |
+| `fleet_workspace_memory_init` | 按需开启工作区 `.memory/` 记忆（`preview` / `agents_mode: "pointer"\|"none"` / `scan_project`） | 所有会话（合并 `AGENTS.md` 需 `user_confirmed`） |
+| `fleet_workspace_profile_refresh` | 刷新项目路由名片并同步主对话名录与路由缓存 | 所有会话 |
 | `fleet_bots` | 列出项目 Bot 与专家 Bot | 所有会话 |
 | `fleet_bot_read` | 按需只读查阅 Bot 的 L0 索引地图（省略 `doc`）或目录内指定文档正文（传 `doc`，含防逃逸与敏感文件保护） | 所有会话 |
 | `fleet_memory` | 读取或检索 Bot 与工作区 `.memory/` 记忆 | 所有会话 |
-| `fleet_memory_teach` | 写入规则/画像/经验/信念（跨会话被 `@` 召唤的 Bot 强制走保守提案确认） | 主对话；专家自会话；本会话已 `@` 召唤的 Bot（强制提案） |
-| `fleet_memory_forget` | 撤回或遗忘指定记忆条目 | 主对话；专家自会话限操作自己 |
-| `fleet_memory_patch_confirm` / `fleet_memory_patch_reject` | 确认或拒绝待审批的记忆提案 | 主对话；本会话已 `@` 召唤该 Bot 经用户确认后 |
-| `fleet_memory_dream` | 整理工作区 `.memory/`（仅主对话）或整理专家 Bot（跨会话被 `@` 召唤时仅限 `proposals` 提案模式） | 主对话；专家自会话；已 `@` 召唤 Bot 仅限提案 |
-| `fleet_bot_create` / `fleet_bot_confirm` / `fleet_bot_reject` | 提交创建专家 Bot 提案、确认或拒绝 | 仅主工作区对话 |
-| `fleet_bot_ingest_doc` | 将零散文档复制收编进专家目录并登记到 `AGENTS.md`（支持 `SECRET_WARNING` 分级放行） | 主对话；专家自会话限操作自己 |
+| `fleet_memory_teach` | 写入规则/画像/经验/信念（主场直写经验/画像，跨会话一律强制生成待确认提案） | 所有会话（主场直写 / 客场强制提案） |
+| `fleet_memory_forget` | 软撤回或遗忘指定记忆条目（可在面板恢复） | 所有会话 |
+| `fleet_memory_patch_confirm` / `fleet_memory_patch_reject` | 确认或拒绝待审批的记忆提案 | 所有会话（`confirm` 须经用户确认后调用） |
+| `fleet_memory_dream` | 整理工作区 `.memory/` 或整理专家 Bot（跨会话限 `proposals` 提案模式，直接改目录文档仅限自会话） | 工作区：所有会话；Bot：`proposals` 所有会话 / 目录改写仅自会话 |
+| `fleet_bot_create` / `fleet_bot_confirm` / `fleet_bot_reject` | 提交创建专家 Bot 提案、确认或拒绝 | 所有会话（`confirm` 须经用户确认后调用） |
+| `fleet_bot_ingest_doc` | 将零散文档复制收编进专家目录并登记到 `AGENTS.md`（支持 `SECRET_WARNING` 分级放行） | 所有会话（默认保留原文件，删原文件需 `user_confirmed`） |
 | `fleet_pulse` | 采集或读取已接管工作区的 Git 状态快照 | 所有会话 |
 
 ---
@@ -110,7 +110,7 @@
 | 发射台提示「路由模型不可用」或一直退回手动点胶囊？ | 到「**设置 → 智能路由与模型**」确认已打开快速模型路由，并点「**测试路由模型**」检查连通性；若宿主未暴露 `llm` 服务，系统会自动退回名称匹配或手动选择。 |
 | 为什么点「带草稿进输入框 ↗」或纯导航「去 dsh」没有自动切换模型？ | 这两种操作直接打开未落盘的空白或草稿页，此时尚未创建会话 `sessionId`，无法提前写入会话局部模型设置（返回 `tier: null`），发送前可在 DSH 原生模型栏自由调整。 |
 | 在某项目对话想快速回到主控台？ | 点会话顶栏右侧的 **`[🏠 Fleet]`** 按钮（有其他待确认或未读会话时会显示数字角标）；刚通过智能路由进入的前 6 秒也可点上方提示条里的「**回主台重选**」。 |
-| 改了 `README.md` 后智能路由没识别到新描述？ | 在「**Bot 中心**」找到对应项目点「**从 README 刷新**」，或在主对话调用 `fleet_workspace_profile_refresh`。 |
+| 改了 `README.md` 后智能路由没识别到新描述？ | 在「**Bot 中心**」找到对应项目点「**从 README 刷新**」，或在对话中调用 `fleet_workspace_profile_refresh`。 |
 | 点「✨ AI 梳理全貌」显示「实时规则摘要」而非 AI 简报？ | 说明当前无可用大模型或生成超时，系统自动回退为本地规则汇总。 |
 
 ---
