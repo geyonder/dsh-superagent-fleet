@@ -438,7 +438,7 @@ export function buildToolDefinitions(service) {
     },
     {
       name: 'fleet_bot_create',
-      description: '一句话创建跨项目专家 Bot（生成确认提案后用 ask_user_question 确认，再调 fleet_bot_confirm 生效）。只能由 Fleet 主对话调用。',
+      description: '一句话创建跨项目专家 Bot（生成确认提案后用 ask_user_question 确认，再调 fleet_bot_confirm 生效）。任何会话均可调用，但必须先经用户确认后才可调用 fleet_bot_confirm 生效。',
       parameters: {
         type: 'object',
         properties: {
@@ -460,9 +460,7 @@ export function buildToolDefinitions(service) {
         additionalProperties: false,
       },
       output: { schema: objectOutput, render: renderJson },
-      async execute(args, exec) {
-        const denied = await guardRouterOnly(service, exec);
-        if (denied) return denied;
+      async execute(args) {
         return service.proposeBotCreation({
           name: requireString(args, 'name', 64),
           description: typeof args?.description === 'string' ? args.description : '',
@@ -474,7 +472,7 @@ export function buildToolDefinitions(service) {
     },
     {
       name: 'fleet_bot_confirm',
-      description: '确认生效一个建 Bot 提案（传 proposal_id）。只能由 Fleet 主对话调用。',
+      description: '确认生效一个建 Bot 提案（传 proposal_id）。任何会话均可调用，但必须在用户明确确认后才可调用。',
       parameters: {
         type: 'object',
         properties: {
@@ -484,9 +482,7 @@ export function buildToolDefinitions(service) {
         additionalProperties: false,
       },
       output: { schema: objectOutput, render: renderJson },
-      async execute(args, exec) {
-        const denied = await guardRouterOnly(service, exec);
-        if (denied) return denied;
+      async execute(args) {
         return service.confirmBotCreation({
           proposalId: requireString(args, 'proposal_id', 96),
           userConfirmed: true,
@@ -495,7 +491,7 @@ export function buildToolDefinitions(service) {
     },
     {
       name: 'fleet_bot_reject',
-      description: '拒绝或撤回一个建 Bot 提案（传 proposal_id）。只能由 Fleet 主对话调用。',
+      description: '拒绝或撤回一个建 Bot 提案（传 proposal_id）。任何会话均可调用。',
       parameters: {
         type: 'object',
         properties: {
@@ -505,9 +501,7 @@ export function buildToolDefinitions(service) {
         additionalProperties: false,
       },
       output: { schema: objectOutput, render: renderJson },
-      async execute(args, exec) {
-        const denied = await guardRouterOnly(service, exec);
-        if (denied) return denied;
+      async execute(args) {
         return service.rejectBotCreation({
           proposalId: requireString(args, 'proposal_id', 96),
         });

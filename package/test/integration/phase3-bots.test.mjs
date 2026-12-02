@@ -93,19 +93,13 @@ async function setup(t) {
 
 // ---------- P3-6：一句话建 Bot ----------
 
-test('一句话建 Bot：提案 → 面板确认 → 落盘 + 初始规则入库；拒绝不入库', async (t) => {
-  const { service, sessions } = await setup(t);
-  const router = await sessions.create({ cwd: service.controlRoot });
+test('一句话建 Bot：任意会话可提案 → 用户确认后落盘 + 初始规则入库；拒绝不入库', async (t) => {
+  const { service, sessions, wsA } = await setup(t);
+  const otherSession = await sessions.create({ cwd: wsA });
   const tools = buildToolDefinitions(service);
   const byName = Object.fromEntries(tools.map((d) => [d.name, d]));
 
-  // 仅主对话
-  const denied = await byName.fleet_bot_create.execute(
-    { name: '部署助手', description: 'd' },
-    { agent: { id: 'session-other' } },
-  );
-  assert.equal(denied.code, 'ROUTER_ONLY');
-
+  // 非主对话（如项目工作区或沙箱会话）也可发起建 Bot 提案，仍须经确认才生效
   const proposed = await byName.fleet_bot_create.execute(
     {
       name: '部署助手',
@@ -114,7 +108,7 @@ test('一句话建 Bot：提案 → 面板确认 → 落盘 + 初始规则入库
       initialRules: ['发布前必须二次比对版本号', '回滚前先备份'],
       capabilities: ['部署', '回滚'],
     },
-    { agent: { id: router.sessionId } },
+    { agent: { id: otherSession.sessionId } },
   );
   assert.equal(proposed.needsConfirmation, true);
   assert.ok(proposed.proposalId);
@@ -123,8 +117,11 @@ test('一句话建 Bot：提案 → 面板确认 → 落盘 + 初始规则入库
   const botsBefore = await service.listFleetBots();
   assert.ok(!botsBefore.bots.some((b) => b.name === '部署助手'));
 
-  // 确认 → 落盘 + 规则入库（来源 user，ref=提案 id）
-  const confirmed = await service.confirmBotCreation({ proposalId: proposed.proposalId, userConfirmed: true });
+  // 非主对话在用户确认后调用 fleet_bot_confirm → 落盘 + 规则入库（来源 user，ref=提案 id）
+  const confirmed = await byName.fleet_bot_confirm.execute(
+    { proposal_id: proposed.proposalId },
+    { agent: { id: otherSession.sessionId } },
+  );
   assert.equal(confirmed.ok, true);
   assert.equal(confirmed.bot.name, '部署助手');
   assert.deepEqual(confirmed.bot.capabilities, ['部署', '回滚']);
@@ -136,9 +133,17 @@ test('一句话建 Bot：提案 → 面板确认 → 落盘 + 初始规则入库
   // AGENTS.md 投影存在（Bot 会话上下文注入用，D-037）
   assert.ok(existsSync(path.join(service.home.botDir(confirmed.bot.id), 'AGENTS.md')));
 
-  // 拒绝路径
-  const proposed2 = await service.proposeBotCreation({ name: '访客 Bot' });
-  await service.rejectBotCreation({ proposalId: proposed2.proposalId });
+  // 拒绝路径（同样允许在非主对话调用 fleet_bot_reject）
+  const proposed2 = await byName.fleet_bot_create.execute(
+    { name: '访客 Bot' },
+    { agent: { id: otherSession.sessionId } },
+  );
+  const rejected = await byName.fleet_bot_reject.execute(
+    { proposal_id: proposed2.proposalId },
+    { agent: { id: otherSession.sessionId } },
+  );
+  assert.equal(rejected.ok, true);
+  assert.equal(rejected.rejected, true);
   await expectCode(
     () => service.confirmBotCreation({ proposalId: proposed2.proposalId, userConfirmed: true }),
     'PROPOSAL_NOT_PENDING',

@@ -344,7 +344,7 @@ export async function confirmBotCreation(svc, { proposalId, userConfirmed } = {}
     throw new FleetServiceError('PROPOSAL_NOT_PENDING', `proposal ${proposalId} is ${proposal.status}`);
   }
   if (isProposalExpired(proposal, svc.now)) {
-    throw new FleetServiceError('PROPOSAL_EXPIRED', `proposal ${proposalId} 已过期（生成超过 7 天），请让主对话重新生成`);
+    throw new FleetServiceError('PROPOSAL_EXPIRED', `proposal ${proposalId} 已过期（生成超过 7 天），请重新生成`);
   }
   let bot = await svc.home.createBot({
     name: proposal.name,

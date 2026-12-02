@@ -25,9 +25,11 @@ The official Super Agent prototype keeps a background agent for a **single repo*
 ## Core features
 
 1. **One console for all workspaces & sessions** — surfaces sessions waiting on your approval, unread completions, running jobs, and per-project todos / dirty git state; `[🏠 Fleet]` header button returns you to the launchpad anytime.
-2. **One-line semantic routing** — type a prompt, a lightweight model picks the right workspace and opens its native session with your words; stray tasks go to a unified sandbox. Optional per-session model tiers (`fast` / `standard` / `deep`) without touching your global default.
-3. **Cross-tool `.memory/` project memory** — plain-Markdown layered memory (`NOW.md`, architecture, decisions, pitfalls, append-only timeline). Ship a global Skill so **DSH, Claude Code, Codex, Cursor, Antigravity** all read/write the same memory.
-4. **On-demand `@Bot` recall** — expert Bots (style guides, security checklists…) and adopted projects themselves can be `@`-mentioned in any conversation via lightweight L0 pointers with proposal-gated write-back.
+2. **Capture stray ideas in one sentence** — drop a quick thought from your phone or desktop on the launchpad; a lightweight model (even a local `gemma4-4bit`) routes it straight into the right workspace with its latest project context. Stray tasks go to a unified sandbox. Optional per-session model tiers (`fast` / `standard` / `deep`) without touching your global default.
+3. **Cross-tool `.memory/` project memory (auto-maintained)** — plain-Markdown layered memory (`NOW.md` ≤60 lines, architecture, decisions, pitfalls, append-only timeline). Hooks check the directory and nudge recall on session start, agents refresh hot files before commit, and ask before archiving deep discussions. Writes currently ask for confirmation so you can inspect the diff, with a configurable auto-save toggle planned. Ship a global Skill so **DSH, Claude Code, Codex, Cursor, Antigravity** share the same memory. *(Dogfooding: v0.1 through v0.4.2—91 tests and 3 major refactors—were built across fresh sessions for each task, relying on this plugin's auto-managed context.)*
+4. **On-demand `@Bot` recall** — organize reusable domain experience into **expert Bots** and treat adopted projects as **project Bots**. Mention `@Bot` in any chat to inject only a ~100-word index pointer; the model reads specific docs on demand with proposal-gated write-back.
+
+> **Why build this on DSH?** Closed AI apps feel smooth out of the box, yet everything inside—what context gets injected, how tools are called, when memory triggers—is a black box. DeepSeek Harness is a completely open, inspectable harness, letting you tailor local small-model routing, on-demand `@Bot` reads, and `.memory/` workflows to your exact habits.
 
 ## Honesty note: intrusiveness
 
