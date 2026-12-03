@@ -12,6 +12,7 @@ import {
   detectSecret,
   normalizeRoutingRules,
   normalizeModelRouting,
+  normalizeTagList,
 } from './home.js';
 import { RedactionRules } from './redaction.js';
 import { routerAgentsDoc } from './templates.js';
@@ -92,6 +93,12 @@ function baseNameOfPath(p) {
   return String(p ?? '').replace(/[/\\]+$/, '').split(/[/\\]/).pop() || '';
 }
 
+function workspaceCandidateNames(w) {
+  const aliases = Array.isArray(w?.routingAliases) ? w.routingAliases : [];
+  return [w?.title, baseNameOfPath(w?.path), ...aliases]
+    .filter((n) => typeof n === 'string' && n.trim().length > 0);
+}
+
 /**
  * Pure deterministic name-matching router shared by backend launchSession() and frontend live preview.
  */
@@ -101,17 +108,16 @@ export function resolveSmartRoute({ text, workspaces = [], forceSelect = false }
     return { kind: 'sandbox', isPureNav: true, matchReason: 'sandbox' };
   }
   const normInput = normSlug(cleanText);
-  const directHits = workspaces.filter((w) => {
-    const nt = normSlug(w.title);
-    const nb = normSlug(baseNameOfPath(w.path));
-    return (nt.length >= 2 && normInput.includes(nt)) || (nb.length >= 2 && normInput.includes(nb));
-  });
+  const directHits = workspaces.filter((w) => workspaceCandidateNames(w).some((name) => {
+    const ns = normSlug(name);
+    return ns.length >= 2 && normInput.includes(ns);
+  }));
   if (directHits.length === 1) {
     const hit = directHits[0];
     return {
       kind: 'workspace',
       workspace: hit,
-      isPureNav: detectPureNavigationIntent(cleanText, [hit.title, baseNameOfPath(hit.path)]),
+      isPureNav: detectPureNavigationIntent(cleanText, workspaceCandidateNames(hit)),
       matchReason: 'name',
     };
   }
@@ -139,11 +145,37 @@ export function resolveSmartRoute({ text, workspaces = [], forceSelect = false }
     return {
       kind: 'workspace',
       workspace: hit,
-      isPureNav: detectPureNavigationIntent(cleanText, [hit.title, baseNameOfPath(hit.path)]),
+      isPureNav: detectPureNavigationIntent(cleanText, workspaceCandidateNames(hit)),
       matchReason: 'name',
     };
   }
   return { kind: 'none', isPureNav: false, matchReason: null };
+}
+
+function buildRouterDiagnosis({ result, routerEnabled, llmAvailable }) {
+  if (!routerEnabled) {
+    return '已关闭 AI 智能路由，当前仅使用名称/别名直达与沙箱兜底。';
+  }
+  if (!llmAvailable) {
+    return '当前 DSH 宿主未暴露 LLM 服务，未命中名称时将直接进入临时沙箱。';
+  }
+  const code = result?.routerErrorCode ?? null;
+  if (code === 'LLM_MAX_TOKENS_REASONING') {
+    return '所选模型在思考阶段耗尽了输出额度，建议在上方单独指定一个非思考快速模型。';
+  }
+  if (code === 'LLM_TIMEOUT') {
+    return '路由模型响应超时，建议更换响应更快的轻量模型。';
+  }
+  if (code === 'ROUTER_PARSE_FAILED') {
+    return '模型未按 JSON 格式返回结果，建议更换指令遵循更稳的快速模型。';
+  }
+  if (result?.routerDegraded) {
+    return `路由模型调用异常（${result.routerError ?? '未知错误'}），已自动降级沙箱兜底。`;
+  }
+  if (Number.isFinite(result?.latencyMs) && result.latencyMs >= 3500) {
+    return '路由成功但耗时较长（超过 3.5 秒），建议单独指定轻量快速模型以获得无感预热体验。';
+  }
+  return null;
 }
 
 function extractAssistantText(data) {
@@ -183,6 +215,7 @@ export class SuperagentFleetService {
     this.#summaryCache = new Map();
     this.#internalSessionIds = new Set();
     this.#botGrants = new SessionBotGrantStore({ controlRoot: this.controlRoot, now: this.now });
+    this.#lastRouterDiagnostic = null;
     this.redactionCache = null;
   }
 
@@ -196,6 +229,7 @@ export class SuperagentFleetService {
   #summaryCache;
   #internalSessionIds;
   #botGrants;
+  #lastRouterDiagnostic;
 
   markInternalSession(sessionId) {
     if (typeof sessionId === 'string' && sessionId) {
@@ -314,6 +348,8 @@ export class SuperagentFleetService {
           ?? null;
         const memStatus = quickWorkspaceMemoryStatus(ws.path);
         const routingProfile = isDefaultProjectBotDescription(projBot?.description) ? '' : String(projBot.description).trim();
+        const wsRouting = settings.modelRouting?.workspaceRouting?.[ws.id] ?? null;
+        const wsTier = settings.modelRouting?.workspaceTiers?.[ws.id] ?? null;
         items.push({
           id: ws.id,
           path: ws.path,
@@ -326,6 +362,9 @@ export class SuperagentFleetService {
           memoryEnabled: memStatus.memoryEnabled,
           memoryDocCount: memStatus.memoryDocCount,
           routingProfile,
+          routingAliases: Array.isArray(wsRouting?.aliases) ? wsRouting.aliases : [],
+          routingTopics: Array.isArray(wsRouting?.topics) ? wsRouting.topics : [],
+          routingTier: wsTier,
         });
       }
     }
@@ -677,6 +716,91 @@ export class SuperagentFleetService {
     };
   }
 
+  async updateWorkspaceRouting({ workspaceId, routingProfile, aliases, topics, tier } = {}) {
+    if (typeof workspaceId !== 'string' || workspaceId === '') {
+      throw new FleetServiceError('INVALID_INPUT', 'workspaceId is required');
+    }
+    const discovered = await this.listDiscoveredWorkspaces();
+    const ws = discovered.find((w) => w.id === workspaceId);
+    if (!ws) throw new FleetServiceError('WORKSPACE_NOT_FOUND', 'workspace not discovered: ' + workspaceId);
+
+    let cleanProfile = ws.routingProfile ?? '';
+    if (routingProfile !== undefined) {
+      const trimmed = String(routingProfile ?? '').replace(/\s+/g, ' ').trim();
+      if (trimmed) {
+        const secret = detectSecret(trimmed);
+        if (secret) {
+          throw new FleetServiceError('SECRET_DETECTED', `refusing to store suspected secret in routing profile (${secret})`);
+        }
+      }
+      cleanProfile = trimmed.slice(0, 120);
+      let bot = ws.projectBotId ? await this.home.getBot(ws.projectBotId) : null;
+      if (!bot && ws.source === 'dsh') {
+        bot = await this.home.createBot({
+          name: ws.title || 'project',
+          kind: 'project',
+          workspaceId: ws.id,
+          workspacePath: ws.path,
+          description: cleanProfile,
+          instructions: `# ${ws.title || ws.id}\n\n负责 ${ws.title || ws.id} 项目的开发与记忆维护。\n`,
+        });
+      } else if (bot) {
+        await this.home.updateBot(bot.id, { description: cleanProfile });
+      }
+      if (bot && ws.adopted) {
+        await this.home.adoptWorkspace(ws.id, bot.id);
+      }
+    }
+
+    const current = await this.home.readSettings();
+    const nextMr = normalizeModelRouting(current.modelRouting);
+    let nextAliases = nextMr.workspaceRouting[workspaceId]?.aliases ?? [];
+    let nextTopics = nextMr.workspaceRouting[workspaceId]?.topics ?? [];
+
+    if (aliases !== undefined) {
+      nextAliases = normalizeTagList(aliases, { maxItems: 12, maxChars: 32 });
+      const secret = nextAliases.length > 0 ? detectSecret(nextAliases.join(' ')) : null;
+      if (secret) {
+        throw new FleetServiceError('SECRET_DETECTED', `refusing to store suspected secret in routing aliases (${secret})`);
+      }
+    }
+    if (topics !== undefined) {
+      nextTopics = normalizeTagList(topics, { maxItems: 16, maxChars: 40 });
+      const secret = nextTopics.length > 0 ? detectSecret(nextTopics.join(' ')) : null;
+      if (secret) {
+        throw new FleetServiceError('SECRET_DETECTED', `refusing to store suspected secret in routing topics (${secret})`);
+      }
+    }
+
+    if (nextAliases.length > 0 || nextTopics.length > 0) {
+      nextMr.workspaceRouting[workspaceId] = { aliases: nextAliases, topics: nextTopics };
+    } else {
+      delete nextMr.workspaceRouting[workspaceId];
+    }
+
+    if (tier !== undefined) {
+      if (tier === null || tier === '') {
+        delete nextMr.workspaceTiers[workspaceId];
+      } else if (TIERS.includes(tier)) {
+        nextMr.workspaceTiers[workspaceId] = tier;
+      } else {
+        throw new FleetServiceError('INVALID_INPUT', `tier must be one of ${TIERS.join('|')}`);
+      }
+    }
+
+    await this.home.writeSettings({ ...current, modelRouting: nextMr });
+    this.#routeCache.clear();
+    await this.refreshRouterDirectoryCache();
+    return {
+      ok: true,
+      workspaceId,
+      routingProfile: cleanProfile,
+      aliases: nextAliases,
+      topics: nextTopics,
+      tier: nextMr.workspaceTiers[workspaceId] ?? null,
+    };
+  }
+
   async unadoptWorkspace({ workspaceId } = {}) {
     if (typeof workspaceId !== 'string' || workspaceId === '') {
       throw new FleetServiceError('INVALID_INPUT', 'workspaceId is required');
@@ -781,6 +905,8 @@ export class SuperagentFleetService {
       id: w.id,
       title: w.title || path.basename(w.path || ''),
       dirName: baseNameOfPath(w.path),
+      aliases: Array.isArray(w.routingAliases) ? w.routingAliases : [],
+      topics: Array.isArray(w.routingTopics) ? w.routingTopics : [],
       routingProfile: String(w.routingProfile ?? '').replace(/\s+/g, ' ').trim().slice(0, 80),
     }));
   }
@@ -821,7 +947,7 @@ export class SuperagentFleetService {
     return list;
   }
 
-  async routeIntent({ text = '', timeoutMs = 5000, signal, skipCache = false } = {}) {
+  async routeIntent({ text = '', timeoutMs = 8000, signal, skipCache = false } = {}) {
     const cleanText = String(text ?? '').trim();
     if (!cleanText) {
       return {
@@ -839,7 +965,9 @@ export class SuperagentFleetService {
 
     const settings = await this.home.readSettings();
     const userWorkspaces = await this.#listUserWorkspaces(settings);
-    const entries = this.#toRouterDirectoryEntries(userWorkspaces);
+    const adoptedWorkspaces = userWorkspaces.filter((w) => w.adopted);
+    const routeScope = adoptedWorkspaces.length > 0 ? adoptedWorkspaces : userWorkspaces;
+    const entries = this.#toRouterDirectoryEntries(routeScope);
     const entriesKey = JSON.stringify(entries);
     if (entriesKey !== this.#routerDirectoryKey) {
       this.#routerDirectoryEntries = entries;
@@ -853,7 +981,7 @@ export class SuperagentFleetService {
       forceSelect: false,
     });
 
-    // 1. 瞬时直达：仅命中唯一名称且纯导航时 0ms 直接返回，不调模型
+    // 1. 瞬时直达：仅命中唯一名称/别名且纯导航时 0ms 直接返回，不调模型
     if (direct.kind === 'workspace' && direct.isPureNav === true) {
       const hit = direct.workspace;
       return {
@@ -870,16 +998,56 @@ export class SuperagentFleetService {
       };
     }
 
-    // 2. 快速模型路由（带缓存 + single-flight）
     const routerEnabled = settings.modelRouting?.routerEnabled !== false;
     const tieringActive = Boolean(
       settings.modelRouting?.tieringEnabled
       && TIERS.some((k) => settings.modelRouting?.tiers?.[k]?.provider && settings.modelRouting?.tiers?.[k]?.model),
     );
+
+    // 2. 用户主动关闭 AI 路由：正常使用名称直配与沙箱兜底，不视作异常降级
+    if (!routerEnabled) {
+      if (direct.kind === 'workspace') {
+        const hit = direct.workspace;
+        return {
+          kind: 'workspace',
+          workspace: hit,
+          workspaceId: hit.id,
+          workspaceName: hit.title || baseNameOfPath(hit.path),
+          isPureNav: direct.isPureNav,
+          tier: null,
+          confidence: 0.9,
+          reason: '命中工作区名称',
+          source: 'disabled',
+          matchReason: 'name',
+        };
+      }
+      if (direct.kind === 'candidates') {
+        return {
+          kind: 'candidates',
+          candidates: direct.candidates,
+          source: 'disabled',
+        };
+      }
+      return {
+        kind: 'sandbox',
+        workspaceId: 'sandbox',
+        workspaceName: 'fleet-sandbox',
+        isPureNav: false,
+        tier: null,
+        confidence: 1,
+        reason: '',
+        source: 'disabled',
+        matchReason: 'sandbox',
+      };
+    }
+
+    // 3. 快速模型路由（数字编号清单 + 容错解析 + 缓存 + single-flight）
     const llm = this.getLlm ? this.getLlm() : null;
     let routerErrMsg = null;
+    let routerErrCode = null;
+    let routerProviderCode = null;
 
-    if (routerEnabled && llm && typeof llm.prepareCall === 'function') {
+    if (llm && typeof llm.prepareCall === 'function') {
       const routerSlot = settings.modelRouting?.routerModel;
       let routeModel = routerSlot?.provider && routerSlot?.model ? routerSlot : null;
       if (!routeModel && this.sessions && typeof this.sessions.modelCatalog === 'function') {
@@ -891,17 +1059,20 @@ export class SuperagentFleetService {
 
       if (routeModel) {
         try {
-          const validIds = new Set(userWorkspaces.map((w) => w.id));
           const byId = new Map(userWorkspaces.map((w) => [w.id, w]));
-          const cacheKey = `${routeModel.provider}/${routeModel.model}:${cleanText}`;
+          // 快照编号目录：闭包内 prompt 构建与 parse 必须用同一份数组，
+          // 否则在飞的 8–10s 内目录被换（adopt/unadopt/改别名/routeIntent 头部换址）会错位路由。
+          const directorySnapshot = this.#routerDirectoryEntries.slice();
+          const cacheKey = `${routeModel.provider}/${routeModel.model}:${tieringActive ? 't' : 'n'}:${cleanText}`;
           const llmRes = await this.#routeCache.getOrRun(
             cacheKey,
             async () => {
               const examples = await this.#routeLog.recentCorrections(10).catch(() => []);
               const system = buildRouterSystemPrompt({
-                directory: this.#routerDirectoryEntries,
+                directory: directorySnapshot,
                 rules: settings.routingRules ?? [],
                 examples,
+                includeTier: tieringActive,
               });
               const res = await callRouterModel(llm, {
                 provider: routeModel.provider,
@@ -912,30 +1083,28 @@ export class SuperagentFleetService {
                 timeoutMs,
                 signal,
               });
-              const parsed = parseRouterOutput(res.text, validIds);
+              const parsed = parseRouterOutput(res.text, directorySnapshot);
               if (!parsed) {
-                throw new Error('ROUTER_PARSE_FAILED: model output is not valid router JSON');
+                const err = new Error('ROUTER_PARSE_FAILED: model output is not valid router JSON');
+                err.routerCode = 'ROUTER_PARSE_FAILED';
+                throw err;
               }
-              return { ...parsed, latencyMs: res.latencyMs };
+              return { ...parsed, latencyMs: res.latencyMs, provider: res.provider, model: res.model };
             },
             { skipCache },
           );
 
-          if (llmRes.confidence < 0.5) {
-            const candidateIds = [llmRes.workspaceId, ...(llmRes.alternatives ?? [])].slice(0, 3);
-            return {
-              kind: 'candidates',
-              candidates: this.#buildCandidateList(userWorkspaces, candidateIds),
-              tier: tieringActive ? llmRes.tier : null,
-              confidence: llmRes.confidence,
-              reason: llmRes.reason,
-              source: 'llm',
-              latencyMs: llmRes.latencyMs,
-              cached: Boolean(llmRes.cached),
-            };
-          }
+          this.#lastRouterDiagnostic = {
+            at: this.now().toISOString(),
+            ok: true,
+            code: null,
+            error: null,
+            provider: llmRes.provider ?? routeModel.provider,
+            model: llmRes.model ?? routeModel.model,
+            latencyMs: llmRes.latencyMs ?? null,
+          };
 
-          if (llmRes.workspaceId === 'sandbox') {
+          if (llmRes.confidence < 0.5 || llmRes.workspaceId === 'sandbox') {
             return {
               kind: 'sandbox',
               workspaceId: 'sandbox',
@@ -944,6 +1113,7 @@ export class SuperagentFleetService {
               tier: tieringActive ? llmRes.tier : null,
               confidence: llmRes.confidence,
               reason: llmRes.reason,
+              lowConfidence: llmRes.confidence < 0.5,
               source: 'llm',
               matchReason: 'sandbox',
               latencyMs: llmRes.latencyMs,
@@ -971,15 +1141,31 @@ export class SuperagentFleetService {
         } catch (err) {
           if (signal?.aborted) throw err;
           routerErrMsg = String(err?.message ?? err);
+          routerErrCode = typeof err?.routerCode === 'string'
+            ? err.routerCode
+            : (/LLM_TIMEOUT/i.test(routerErrMsg) ? 'LLM_TIMEOUT' : 'LLM_CALL_ERROR');
+          routerProviderCode = typeof err?.providerCode === 'string' && err.providerCode ? err.providerCode : null;
+          this.#lastRouterDiagnostic = {
+            at: this.now().toISOString(),
+            ok: false,
+            code: routerErrCode,
+            error: routerErrMsg,
+            provider: routeModel.provider,
+            model: routeModel.model,
+            ...(routerProviderCode ? { providerCode: routerProviderCode } : {}),
+            latencyMs: null,
+          };
         }
       } else {
         routerErrMsg = 'no_router_model_configured';
+        routerErrCode = 'NO_ROUTER_MODEL';
       }
     } else {
-      routerErrMsg = !routerEnabled ? 'router_disabled' : 'llm_unavailable';
+      routerErrMsg = 'llm_unavailable';
+      routerErrCode = 'LLM_UNAVAILABLE';
     }
 
-    // 3. 模型不可用或失败时：退回名称直配；无名称命中则返回 unavailable（不再猜）
+    // 4. 模型不可用或失败时：命中名称退回名称直配；其余平滑进入沙箱（绝不阻塞报错）
     if (direct.kind === 'workspace') {
       const hit = direct.workspace;
       return {
@@ -993,7 +1179,9 @@ export class SuperagentFleetService {
         reason: '名称匹配（降级）',
         source: 'fallback',
         matchReason: 'fallback',
+        routerDegraded: true,
         routerError: routerErrMsg,
+        routerErrorCode: routerErrCode,
       };
     }
     if (direct.kind === 'candidates') {
@@ -1001,12 +1189,25 @@ export class SuperagentFleetService {
         kind: 'candidates',
         candidates: direct.candidates,
         source: 'fallback',
+        routerDegraded: true,
         routerError: routerErrMsg,
+        routerErrorCode: routerErrCode,
       };
     }
     return {
-      kind: 'unavailable',
-      error: routerErrMsg ?? 'router_unavailable',
+      kind: 'sandbox',
+      workspaceId: 'sandbox',
+      workspaceName: 'fleet-sandbox',
+      isPureNav: false,
+      tier: null,
+      confidence: 0,
+      reason: '',
+      source: 'fallback',
+      matchReason: 'sandbox',
+      routerDegraded: true,
+      routerError: routerErrMsg ?? 'router_unavailable',
+      routerErrorCode: routerErrCode ?? 'ROUTER_UNAVAILABLE',
+      ...(routerProviderCode ? { routerProviderCode } : {}),
     };
   }
 
@@ -1018,25 +1219,45 @@ export class SuperagentFleetService {
       ? await this.sessions.modelCatalog().catch(() => null)
       : null;
     const settings = await this.home.readSettings();
+    const effectiveRouterModel = (settings.modelRouting?.routerModel?.provider && settings.modelRouting?.routerModel?.model)
+      ? settings.modelRouting.routerModel
+      : (catalog?.default ?? null);
     return {
       ok: true,
       llmAvailable,
       selectModelAvailable,
       catalog,
       modelRouting: settings.modelRouting,
+      effectiveRouterModel,
+      lastDiagnostic: this.#lastRouterDiagnostic,
       routingRules: settings.routingRules,
     };
   }
 
-  async testModelRouting() {
+  async testModelRouting({ text, signal } = {}) {
+    const sample = typeof text === 'string' && text.trim()
+      ? text.trim()
+      : '帮我查一下当前项目里的未提交改动并修一个小样式';
+    const settings = await this.home.readSettings();
+    const llm = this.getLlm ? this.getLlm() : null;
+    const llmAvailable = Boolean(llm && typeof llm.prepareCall === 'function');
     const res = await this.routeIntent({
-      text: '帮我查一下当前项目里的未提交改动并修一个小样式',
-      timeoutMs: 10000,
+      text: sample,
+      timeoutMs: 12000,
+      signal,
       skipCache: true,
     });
-    return {
-      ok: res.kind !== 'unavailable',
+    const ok = !res.routerDegraded && res.source !== 'fallback' && res.source !== 'disabled' && res.kind !== 'unavailable';
+    const diagnosis = buildRouterDiagnosis({
       result: res,
+      routerEnabled: settings.modelRouting?.routerEnabled !== false,
+      llmAvailable,
+    });
+    return {
+      ok,
+      text: sample,
+      result: res,
+      diagnosis,
     };
   }
 
@@ -1052,7 +1273,7 @@ export class SuperagentFleetService {
     tier = null,
     routeSuggestion = null,
     preRouted = null,
-  } = {}) {
+  } = {}, { signal = null } = {}) {
     if (text !== undefined && text !== null && typeof text !== 'string') {
       throw new FleetServiceError('INVALID_INPUT', 'text must be a string');
     }
@@ -1096,11 +1317,22 @@ export class SuperagentFleetService {
     let routedTier = null;
     let routerDegraded = false;
     let routerError = null;
+    let routedSource = null;
+    let routedLatencyMs = null;
+    let routedErrorCode = null;
+    let routedProviderCode = null;
 
     if (useSandbox === true || workspaceId === 'sandbox') {
       target = await this.#ensureSandboxWorkspace(settings);
       isPureNav = preRouted?.isPureNav !== undefined ? Boolean(preRouted.isPureNav) : cleanText.length === 0;
       matchReason = typeof preRouted?.matchReason === 'string' ? preRouted.matchReason : 'sandbox';
+      if (preRouted?.routerDegraded) {
+        routerDegraded = true;
+        routerError = preRouted.routerError ?? null;
+        routedErrorCode = preRouted.routerErrorCode ?? null;
+      }
+      if (typeof preRouted?.source === 'string') routedSource = preRouted.source;
+      if (Number.isFinite(preRouted?.latencyMs)) routedLatencyMs = preRouted.latencyMs;
     } else if (typeof workspaceId === 'string' && workspaceId.trim()) {
       const q = workspaceId.trim();
       const qNorm = normSlug(q);
@@ -1113,14 +1345,25 @@ export class SuperagentFleetService {
       target = { id: hit.id, path: hit.path, title: hit.title || path.basename(hit.path), isSandbox: false };
       isPureNav = preRouted?.isPureNav !== undefined
         ? Boolean(preRouted.isPureNav)
-        : (cleanText.length === 0 || detectPureNavigationIntent(cleanText, [hit.title, path.basename(hit.path)]));
+        : (cleanText.length === 0 || detectPureNavigationIntent(cleanText, workspaceCandidateNames(hit)));
       matchReason = typeof preRouted?.matchReason === 'string' ? preRouted.matchReason : 'explicit';
+      if (preRouted?.routerDegraded) {
+        routerDegraded = true;
+        routerError = preRouted.routerError ?? null;
+        routedErrorCode = preRouted.routerErrorCode ?? null;
+      }
+      if (typeof preRouted?.source === 'string') routedSource = preRouted.source;
+      if (Number.isFinite(preRouted?.latencyMs)) routedLatencyMs = preRouted.latencyMs;
     } else if (!cleanText) {
       target = await this.#ensureSandboxWorkspace(settings);
       isPureNav = true;
       matchReason = 'sandbox';
     } else {
-      const routed = await this.routeIntent({ text: cleanText });
+      const routed = await this.routeIntent({ text: cleanText, timeoutMs: 10000, signal });
+      routedSource = routed.source ?? null;
+      routedLatencyMs = Number.isFinite(routed.latencyMs) ? routed.latencyMs : null;
+      routedErrorCode = routed.routerErrorCode ?? null;
+      routedProviderCode = routed.routerProviderCode ?? null;
       if (routed.kind === 'candidates') {
         if (!forceSelect) {
           return {
@@ -1146,43 +1389,13 @@ export class SuperagentFleetService {
           }
         }
         routedTier = routed.tier ?? null;
-      } else if (routed.kind === 'unavailable') {
-        if (!forceSelect) {
-          const adoptedFirst = userWorkspaces.filter((w) => w.adopted).concat(userWorkspaces.filter((w) => !w.adopted));
-          const candidates = [
-            ...adoptedFirst.slice(0, 4).map((w) => ({
-              workspaceId: w.id,
-              workspaceName: w.title || baseNameOfPath(w.path),
-              routingProfile: w.routingProfile ?? '',
-              isSandbox: false,
-            })),
-            {
-              workspaceId: 'sandbox',
-              workspaceName: '临时沙箱 (fleet-sandbox)',
-              routingProfile: '无特定项目归属的临时对话与脚本',
-              isSandbox: true,
-            },
-          ];
-          return {
-            ok: true,
-            mode: 'candidates',
-            cleanText,
-            candidates,
-            routerError: routed.error,
-          };
-        }
-        target = await this.#ensureSandboxWorkspace(settings);
-        isPureNav = false;
-        matchReason = 'fallback';
-        routerDegraded = true;
-        routerError = routed.error;
       } else if (routed.kind === 'workspace') {
         const hit = routed.workspace;
         target = { id: hit.id, path: hit.path, title: hit.title || path.basename(hit.path), isSandbox: false };
         isPureNav = routed.isPureNav;
         matchReason = routed.matchReason;
         routedTier = routed.tier ?? null;
-        if (routed.source === 'fallback') {
+        if (routed.routerDegraded || routed.source === 'fallback') {
           routerDegraded = true;
           routerError = routed.routerError ?? null;
         }
@@ -1191,6 +1404,10 @@ export class SuperagentFleetService {
         isPureNav = routed.isPureNav;
         matchReason = routed.matchReason;
         routedTier = routed.tier ?? null;
+        if (routed.routerDegraded || routed.source === 'fallback') {
+          routerDegraded = true;
+          routerError = routed.routerError ?? null;
+        }
       }
     }
 
@@ -1203,17 +1420,26 @@ export class SuperagentFleetService {
       : null;
 
     const recordRouteDecision = async (finalTier) => {
-      if (!routeSuggestion || typeof routeSuggestion !== 'object' || !cleanText) return;
+      if (!cleanText) return;
+      const hasSuggestion = routeSuggestion && typeof routeSuggestion === 'object';
+      if (!hasSuggestion && !routedSource) return;
       const finalWsId = target.isSandbox ? 'sandbox' : target.id;
-      const sugWsId = typeof routeSuggestion.workspaceId === 'string' ? routeSuggestion.workspaceId : null;
-      const sugTier = typeof routeSuggestion.tier === 'string' ? routeSuggestion.tier : null;
-      const corrected = (sugWsId && sugWsId !== finalWsId)
-        || (sugTier && finalTier && sugTier !== finalTier);
+      const sugWsId = hasSuggestion && typeof routeSuggestion.workspaceId === 'string' ? routeSuggestion.workspaceId : null;
+      const sugTier = hasSuggestion && typeof routeSuggestion.tier === 'string' ? routeSuggestion.tier : null;
+      const corrected = Boolean(
+        hasSuggestion
+        && ((sugWsId && sugWsId !== finalWsId) || (sugTier && finalTier && sugTier !== finalTier)),
+      );
       await this.#routeLog.append({
         text: cleanText,
-        suggested: { workspaceId: sugWsId, tier: sugTier },
+        suggested: hasSuggestion ? { workspaceId: sugWsId, tier: sugTier } : null,
         final: { workspaceId: finalWsId, tier: finalTier },
         corrected,
+        textLen: cleanText.length,
+        source: routedSource ?? matchReason,
+        ...(routedLatencyMs != null ? { latencyMs: routedLatencyMs } : {}),
+        ...(routedErrorCode ? { routerErrorCode: routedErrorCode } : {}),
+        ...(routedProviderCode ? { routerProviderCode: routedProviderCode } : {}),
       }).catch(() => {});
     };
 
@@ -1483,7 +1709,8 @@ export class SuperagentFleetService {
       }
       lines.push(`统一沙箱工作区：${sandboxPath}（无明确工作区归属时传 use_sandbox: true 落入此处）`);
       this.#routerDirectoryCache = { text: lines.join('\n'), updatedAt: Date.now() };
-      const entries = this.#toRouterDirectoryEntries(userWorkspaces);
+      const routeScope = adopted.length > 0 ? userWorkspaces.filter((w) => w.adopted) : userWorkspaces;
+      const entries = this.#toRouterDirectoryEntries(routeScope);
       const entriesKey = JSON.stringify(entries);
       if (entriesKey !== this.#routerDirectoryKey) {
         this.#routerDirectoryEntries = entries;

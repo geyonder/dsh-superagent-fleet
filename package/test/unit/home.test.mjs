@@ -172,4 +172,21 @@ test('normalizeModelRouting migrates legacy tiers-only config and preserves expl
   });
   assert.equal(explicitOff.tieringEnabled, false);
   assert.deepEqual(explicitOff.routerModel, { provider: 'ds', model: 'deepseek-chat' });
+  assert.equal(explicitOff.minChars, 6);
+  assert.deepEqual(explicitOff.workspaceRouting, {});
+
+  const withThresholds = normalizeModelRouting({
+    minChars: 1,
+    workspaceRouting: {
+      'ws-1': { aliases: '车队, fleet, 车队', topics: ['插件开发', '插件开发', '  路由  '] },
+      'ws-empty': { aliases: [], topics: '' },
+    },
+  });
+  assert.equal(withThresholds.minChars, 2, 'minChars clamps lower bound to 2');
+  assert.deepEqual(withThresholds.workspaceRouting, {
+    'ws-1': { aliases: ['车队', 'fleet'], topics: ['插件开发', '路由'] },
+  });
+
+  const highThreshold = normalizeModelRouting({ minChars: 99 });
+  assert.equal(highThreshold.minChars, 40, 'minChars clamps upper bound to 40');
 });

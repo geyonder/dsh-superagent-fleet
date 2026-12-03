@@ -36,6 +36,19 @@ test('parseRouterOutput：支持前后杂讯、校验 workspaceId/tier/confidenc
   // 非法 workspaceId 拒绝
   assert.equal(parseRouterOutput('{"workspace":"ws-unknown","tier":"fast"}', valid), null);
   assert.equal(parseRouterOutput('not json at all', valid), null);
+
+  // 数字编号目录：支持 target 数字、0/临时沙箱/fleet-sandbox、title 与 aliases 容错匹配
+  const dir = [
+    { id: 'ws-dsh', title: 'dsh-superagent-fleet', dirName: 'dsh-superagent-fleet', aliases: ['车队', 'fleet'] },
+    { id: 'ws-research', title: 'my-deep-research', dirName: 'my-deep-research', aliases: ['研究库'] },
+  ];
+  assert.equal(parseRouterOutput('{"target": 1, "reason": "命中"}', dir).workspaceId, 'ws-dsh');
+  assert.equal(parseRouterOutput('{"target": 0}', dir).workspaceId, 'sandbox');
+  assert.equal(parseRouterOutput('{"workspace": "fleet-sandbox"}', dir).workspaceId, 'sandbox');
+  assert.equal(parseRouterOutput('{"workspace": "临时沙箱"}', dir).workspaceId, 'sandbox');
+  assert.equal(parseRouterOutput('{"target": "my-deep-research"}', dir).workspaceId, 'ws-research');
+  assert.equal(parseRouterOutput('{"target": "车队"}', dir).workspaceId, 'ws-dsh');
+  assert.equal(parseRouterOutput('{"target": 99}', dir), null);
 });
 
 test('callRouterModel：选最低推理强度、处理 max-tokens 兜底与超时取消', async () => {
@@ -70,6 +83,10 @@ test('callRouterModel：选最低推理强度、处理 max-tokens 兜底与超�
             yield { type: 'finish', reason: { kind: 'max-tokens' } };
             return;
           }
+          if (opts.messages[0].content[0].text === 'provider-error') {
+            yield { type: 'finish', reason: { kind: 'error', failure: { code: 'AUTH_MISSING', message: 'API key not configured' } } };
+            return;
+          }
           yield { type: 'text-delta', index: 0, text: '{"workspace":"ws-dsh","isPureNav":false,"tier":"fast","confidence":0.95}' };
           yield { type: 'finish', reason: { kind: 'stop' } };
         },
@@ -98,16 +115,91 @@ test('callRouterModel：选最低推理强度、处理 max-tokens 兜底与超�
   assert.equal(truncOk.reasoningChars, 11);
   assert.match(truncOk.text, /sandbox/);
 
-  // max-tokens 且无 JSON → 抛错
+  // max-tokens 且无 JSON → 抛错并标记思考耗尽诊断码
   await assert.rejects(
     () => callRouterModel(fakeLlm, { provider: 'p1', model: 'm1', system: 'sys', input: 'truncated-bad', timeoutMs: 1000 }),
-    /LLM_FINISH_MAX-TOKENS/,
+    (err) => /LLM_FINISH_MAX-TOKENS/.test(err.message) && err.routerCode === 'LLM_MAX_TOKENS_REASONING',
   );
 
-  // 超时 → 抛 LLM_TIMEOUT
+  // finishReason.failure 透传真实错误码与原因（而非泛泛输出 error）
+  await assert.rejects(
+    () => callRouterModel(fakeLlm, { provider: 'p1', model: 'm1', system: 'sys', input: 'provider-error', timeoutMs: 1000 }),
+    (err) => /LLM_FINISH_ERROR: AUTH_MISSING: API key not configured/.test(err.message)
+      && err.routerCode === 'LLM_FINISH_ERROR'
+      && err.providerCode === 'AUTH_MISSING',
+  );
+
+  // 超时 → 抛 LLM_TIMEOUT 并带 routerCode
   await assert.rejects(
     () => callRouterModel(fakeLlm, { provider: 'p1', model: 'm1', system: 'sys', input: 'slow', timeoutMs: 25 }),
-    /LLM_TIMEOUT/,
+    (err) => /LLM_TIMEOUT/.test(err.message) && err.routerCode === 'LLM_TIMEOUT',
+  );
+});
+
+test('callRouterModel：finishReason 缺 kind / failure 仅 code / 多来源 detail 拼接', async () => {
+  const mk = (reason) => ({
+    async prepareCall(req) {
+      return {
+        config: { provider: req.provider, model: req.model },
+        async *stream() {
+          yield { type: 'text-delta', index: 0, text: 'partial' };
+          yield { type: 'finish', reason };
+        },
+      };
+    },
+  });
+
+  // 1) kind 缺失（宿主只给 failure）→ 不得输出 LLM_FINISH_UNDEFINED: undefined
+  await assert.rejects(
+    () => callRouterModel(mk({ failure: { code: 'RATE_LIMIT', message: 'too many requests' } }), { provider: 'p', model: 'm', system: 's', input: 'x', timeoutMs: 1000 }),
+    (err) => /LLM_FINISH_UNKNOWN: RATE_LIMIT: too many requests/.test(err.message)
+      && err.routerCode === 'LLM_FINISH_UNKNOWN'
+      && err.providerCode === 'RATE_LIMIT'
+      && !/undefined/.test(err.message),
+  );
+
+  // 2) failure 只有 code 而宿主另有 finishReason.message → 两者都保留（旧实现 failureCode ?? message 短路吞掉 message）
+  await assert.rejects(
+    () => callRouterModel(mk({ kind: 'error', message: 'upstream closed', failure: { code: 'ECONNRESET' } }), { provider: 'p', model: 'm', system: 's', input: 'x', timeoutMs: 1000 }),
+    (err) => /LLM_FINISH_ERROR: ECONNRESET: upstream closed/.test(err.message)
+      && err.providerCode === 'ECONNRESET',
+  );
+
+  // 3) 全部来源（failure.code + failure.message + finishReason.message + finishReason.code）不重复、不丢失
+  await assert.rejects(
+    () => callRouterModel(mk({ kind: 'error', message: 'host-msg', code: 'HOST_CODE', failure: { code: 'P_CODE', message: 'p-msg' } }), { provider: 'p', model: 'm', system: 's', input: 'x', timeoutMs: 1000 }),
+    (err) => /P_CODE: p-msg: host-msg: HOST_CODE/.test(err.message),
+  );
+
+  // 4) 只有 kind、无任何 message/code → detail 退化为 kind 名，不出现 undefined
+  await assert.rejects(
+    () => callRouterModel(mk({ kind: 'content-filter' }), { provider: 'p', model: 'm', system: 's', input: 'x', timeoutMs: 1000 }),
+    (err) => /LLM_FINISH_CONTENT-FILTER: content-filter/.test(err.message)
+      && err.routerCode === 'LLM_FINISH_CONTENT_FILTER'
+      && !/undefined/.test(err.message),
+  );
+});
+
+test('callRouterModel：外部 abort 统一打 routerCode=LLM_ABORTED（single-flight 连坐不误分类）', async () => {
+  const fakeLlm = {
+    async prepareCall(req) {
+      return {
+        config: { provider: req.provider, model: req.model },
+        async *stream(opts) {
+          await new Promise((resolve) => {
+            if (opts.signal.aborted) { resolve(); return; }
+            opts.signal.addEventListener('abort', () => resolve(), { once: true });
+          });
+        },
+      };
+    },
+  };
+  const ac = new AbortController();
+  const p = callRouterModel(fakeLlm, { provider: 'p', model: 'm', system: 's', input: 'x', timeoutMs: 5000, signal: ac.signal });
+  setTimeout(() => ac.abort(new Error('component unmounted')), 15);
+  await assert.rejects(
+    () => p,
+    (err) => err.routerCode === 'LLM_ABORTED',
   );
 });
 
@@ -170,18 +262,25 @@ test('RouteLog：追加、截断上限与只返回 corrected 示例', async (t) 
   assert.deepEqual(corrections.map((c) => c.text), ['query 4', 'query 6']);
 });
 
-test('buildRouterSystemPrompt 与 normalizeModelCatalog：提示词确定性且目录结构规范', () => {
+test('buildRouterSystemPrompt 与 normalizeModelCatalog：提示词确定性、数字编号与按需省略 tier', () => {
   const args = {
-    directory: [{ id: 'ws-1', title: 'proj', dirName: 'proj', routingProfile: '核心工程' }],
+    directory: [{ id: 'ws-1', title: 'proj', dirName: 'proj', aliases: ['主工程'], topics: ['架构'], routingProfile: '核心工程' }],
     rules: ['灵感类话题 → my-deep-research'],
     examples: [{ text: '写个脚本', final: { workspaceId: 'sandbox', tier: 'fast' } }],
+    includeTier: false,
   };
   const p1 = buildRouterSystemPrompt(args);
   const p2 = buildRouterSystemPrompt(args);
   assert.equal(p1, p2);
-  assert.match(p1, /ws-1 \| proj \| proj \| 核心工程/);
+  assert.match(p1, /0 \| 临时沙箱 \(sandbox\)/);
+  assert.match(p1, /1 \| proj \| 别名: 主工程 \| 负责: 架构 \| 核心工程/);
   assert.match(p1, /灵感类话题 → my-deep-research/);
-  assert.match(p1, /写个脚本 → sandbox, fast/);
+  assert.match(p1, /写个脚本 → 0 \(sandbox\)/);
+  assert.doesNotMatch(p1, /fast\|standard\|deep/, '未开模型分档时不注入 tier 字段说明');
+
+  const pTier = buildRouterSystemPrompt({ ...args, includeTier: true });
+  assert.match(pTier, /fast\|standard\|deep/);
+  assert.match(pTier, /写个脚本 → 0 \(sandbox\), fast/);
 
   const cat = normalizeModelCatalog({
     default: { provider: 'ds', model: 'deepseek-chat' },

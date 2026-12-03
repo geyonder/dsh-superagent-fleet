@@ -137,14 +137,18 @@ export async function callRouterModel(llm, {
   system,
   input,
   maxTokens = 1024,
-  timeoutMs = 5000,
+  timeoutMs = 10000,
   signal: externalSignal,
 } = {}) {
   if (!llm || typeof llm.prepareCall !== 'function') {
-    throw new Error('LLM_UNAVAILABLE: llm service is not available');
+    const err = new Error('LLM_UNAVAILABLE: llm service is not available');
+    err.routerCode = 'LLM_UNAVAILABLE';
+    throw err;
   }
   if (!provider || !model) {
-    throw new Error('LLM_ROUTE_MISSING: provider and model are required');
+    const err = new Error('LLM_ROUTE_MISSING: provider and model are required');
+    err.routerCode = 'LLM_ROUTE_MISSING';
+    throw err;
   }
 
   const ac = new AbortController();
@@ -152,12 +156,19 @@ export async function callRouterModel(llm, {
   const timer = timeoutMs > 0
     ? setTimeout(() => {
       timedOut = true;
-      ac.abort(new Error(`LLM_TIMEOUT after ${timeoutMs}ms`));
+      const err = new Error(`LLM_TIMEOUT after ${timeoutMs}ms`);
+      err.routerCode = 'LLM_TIMEOUT';
+      ac.abort(err);
     }, timeoutMs)
     : null;
 
   const onExternalAbort = () => {
-    ac.abort(externalSignal?.reason ?? new Error('LLM_ABORTED'));
+    const reason = externalSignal?.reason;
+    // 统一打 routerCode：single-flight 场景下，preview 被 abort 时共享同一 promise 的
+    // launch 侧也会收到 reject；无 routerCode 会被误分类成 LLM_CALL_ERROR 而不必要降级沙箱。
+    const err = reason instanceof Error ? reason : new Error('LLM_ABORTED');
+    if (typeof err.routerCode !== 'string' || !err.routerCode) err.routerCode = 'LLM_ABORTED';
+    ac.abort(err);
   };
   if (externalSignal) {
     if (externalSignal.aborted) {
@@ -214,8 +225,32 @@ export async function callRouterModel(llm, {
 
     if (finishReason && finishReason.kind !== 'stop') {
       if (!(finishReason.kind === 'max-tokens' && hasCompleteJsonObject(text))) {
-        const detail = finishReason.message ?? finishReason.code ?? finishReason.kind;
-        throw new Error(`LLM_FINISH_${String(finishReason.kind).toUpperCase()}: ${detail}`);
+        if (finishReason.kind === 'max-tokens' && reasoningChars > 0 && text.trim().length === 0) {
+          const err = new Error(`LLM_MAX_TOKENS_REASONING (LLM_FINISH_MAX-TOKENS): 思考过程耗尽了输出额度（${reasoningChars} 字符），未能输出 JSON`);
+          err.routerCode = 'LLM_MAX_TOKENS_REASONING';
+          throw err;
+        }
+        // kind 可能缺失（宿主只给 failure 或 message）：标签与 routerCode 都需可读降级。
+        const kindLabel = typeof finishReason.kind === 'string' && finishReason.kind
+          ? finishReason.kind
+          : 'unknown';
+        const failure = finishReason.failure;
+        const failureCode = typeof failure?.code === 'string' && failure.code ? failure.code : null;
+        const failureMsg = typeof failure?.message === 'string' && failure.message ? failure.message : null;
+        // 多个来源的 message/code 全部拼接保留，避免 failureCode 短路吞掉宿主 finishReason.message。
+        const detailParts = [];
+        if (failureCode) detailParts.push(failureCode);
+        if (failureMsg && !detailParts.includes(failureMsg)) detailParts.push(failureMsg);
+        for (const extra of [finishReason.message, finishReason.code]) {
+          if (typeof extra === 'string' && extra && !detailParts.includes(extra)) detailParts.push(extra);
+        }
+        if (detailParts.length === 0) detailParts.push(kindLabel);
+        const detail = detailParts.join(': ');
+        const codeLabel = String(kindLabel).toUpperCase();
+        const err = new Error(`LLM_FINISH_${codeLabel}: ${detail}`);
+        err.routerCode = `LLM_FINISH_${codeLabel.replace(/[^A-Z0-9]+/g, '_')}`;
+        if (failureCode) err.providerCode = failureCode;
+        throw err;
       }
     }
 
@@ -229,7 +264,9 @@ export async function callRouterModel(llm, {
     };
   } catch (err) {
     if (timedOut) {
-      throw new Error(`LLM_TIMEOUT: router model timed out after ${timeoutMs}ms`);
+      const timeoutErr = new Error(`LLM_TIMEOUT: router model timed out after ${timeoutMs}ms`);
+      timeoutErr.routerCode = 'LLM_TIMEOUT';
+      throw timeoutErr;
     }
     throw err;
   } finally {
@@ -240,29 +277,52 @@ export async function callRouterModel(llm, {
   }
 }
 
+function normRouterSlug(value) {
+  return String(value ?? '').toLowerCase().replace(/[\s_-]+/g, '');
+}
+
+const SANDBOX_TOKENS = new Set(['0', '[0]', 'sandbox', 'fleet-sandbox', '临时沙箱', '沙箱', 'none', 'default']);
+
 /**
  * Build deterministic system prompt for prefix-cache friendliness.
  */
-export function buildRouterSystemPrompt({ directory = [], rules = [], examples = [] } = {}) {
+export function buildRouterSystemPrompt({ directory = [], rules = [], examples = [], includeTier = false } = {}) {
+  const schemaLine = includeTier
+    ? '{"target":0,"isPureNav":false,"tier":"fast|standard|deep","confidence":0.9,"reason":"≤12字中文"}'
+    : '{"target":0,"isPureNav":false,"confidence":0.9,"reason":"≤12字中文"}';
   const lines = [
-    '你是工作区路由器。根据用户一句话，判断该去哪个工作区、是否只是想打开该工作区、以及任务难度档位。',
+    '你是工作区路由器。根据用户一句话，判断该去哪个工作区（填编号）以及是否只是想打开该工作区。',
     '直接输出一行合法 JSON，不要输出思考过程或额外文字：',
-    '{"workspace":"<id 或 sandbox>","alternatives":["<id>"],"isPureNav":false,"tier":"fast|standard|deep","confidence":0.9,"reason":"≤12字中文"}',
-    '规则：随口提及某库名≠要去该库，以"在哪里做事"为准；无明确归属→sandbox；只说"去/打开某库"且无具体任务→isPureNav=true。',
-    'tier：fast=问答/查询/小改/命令；standard=常规编码/修bug；deep=架构设计/调研推演/多文件重构/写方案。',
-    '',
-    '[工作区名录]',
+    schemaLine,
+    '规则：target 填下方编号（无明确归属填 0）；随口提及某库名≠要去该库，以"在哪里做事"为准；只说"去/打开某库"且无具体任务→isPureNav=true。',
   ];
+  if (includeTier) {
+    lines.push('tier：fast=问答/查询/小改/命令；standard=常规编码/修bug；deep=架构设计/调研推演/多文件重构/写方案。');
+  }
+  lines.push('', '[工作区名录]', '0 | 临时沙箱 (sandbox) | 无明确项目归属的通用问答、临时脚本与杂活');
 
-  if (directory.length === 0) {
-    lines.push('（暂无工作区，默认使用 sandbox）');
-  } else {
-    for (const w of directory) {
+  const idToLabel = new Map([['sandbox', '0 (sandbox)']]);
+  if (Array.isArray(directory) && directory.length > 0) {
+    for (let i = 0; i < directory.length; i += 1) {
+      const w = directory[i] ?? {};
+      const num = i + 1;
       const id = String(w.id ?? '').trim();
-      const title = String(w.title ?? '').trim();
+      const title = String(w.title ?? '').trim() || String(w.dirName ?? '').trim() || id;
       const dirName = String(w.dirName ?? '').trim();
+      const aliases = Array.isArray(w.aliases)
+        ? w.aliases.map((x) => String(x ?? '').trim()).filter(Boolean)
+        : (Array.isArray(w.routingAliases) ? w.routingAliases.map((x) => String(x ?? '').trim()).filter(Boolean) : []);
+      const topics = Array.isArray(w.topics)
+        ? w.topics.map((x) => String(x ?? '').trim()).filter(Boolean)
+        : (Array.isArray(w.routingTopics) ? w.routingTopics.map((x) => String(x ?? '').trim()).filter(Boolean) : []);
       const profile = String(w.routingProfile ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
-      lines.push(`${id} | ${title} | ${dirName}${profile ? ` | ${profile}` : ''}`);
+
+      const parts = [`${num} | ${title}${dirName && dirName !== title ? ` (${dirName})` : ''}`];
+      if (aliases.length > 0) parts.push(`别名: ${aliases.join('、')}`);
+      if (topics.length > 0) parts.push(`负责: ${topics.join('、')}`);
+      if (profile) parts.push(profile);
+      lines.push(parts.join(' | '));
+      if (id) idToLabel.set(id, `${num} (${title})`);
     }
   }
 
@@ -281,7 +341,8 @@ export function buildRouterSystemPrompt({ directory = [], rules = [], examples =
       const ws = ex?.final?.workspaceId ?? ex?.finalWorkspaceId ?? '';
       const tr = ex?.final?.tier ?? ex?.finalTier ?? '';
       if (t && ws) {
-        lines.push(`${t} → ${ws}${tr ? `, ${tr}` : ''}`);
+        const mappedWs = idToLabel.get(ws) ?? ws;
+        lines.push(`${t} → ${mappedWs}${includeTier && tr ? `, ${tr}` : ''}`);
       }
     }
   }
@@ -290,9 +351,9 @@ export function buildRouterSystemPrompt({ directory = [], rules = [], examples =
 }
 
 /**
- * Parse and validate router model output JSON. Returns null when invalid.
+ * Parse and validate router model output JSON. Supports numeric index, id, title, dirName, aliases and sandbox synonyms.
  */
-export function parseRouterOutput(text, validIds) {
+export function parseRouterOutput(text, validIdsOrDirectory) {
   const rawJson = extractFirstJsonObject(text);
   if (!rawJson) return null;
   let obj;
@@ -303,17 +364,79 @@ export function parseRouterOutput(text, validIds) {
   }
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
 
-  const validSet = validIds instanceof Set ? validIds : new Set(Array.isArray(validIds) ? validIds : []);
-  const workspaceId = typeof obj.workspace === 'string' ? obj.workspace.trim() : '';
-  if (!workspaceId || (workspaceId !== 'sandbox' && !validSet.has(workspaceId))) {
-    return null;
+  let directory = [];
+  const validSet = new Set();
+  if (validIdsOrDirectory instanceof Set) {
+    for (const id of validIdsOrDirectory) {
+      if (typeof id === 'string' && id) validSet.add(id);
+    }
+  } else if (Array.isArray(validIdsOrDirectory)) {
+    for (const item of validIdsOrDirectory) {
+      if (typeof item === 'string' && item) {
+        validSet.add(item);
+      } else if (item && typeof item === 'object' && typeof item.id === 'string' && item.id) {
+        validSet.add(item.id);
+        directory.push(item);
+      }
+    }
   }
+
+  const resolveToken = (rawVal) => {
+    if (typeof rawVal === 'number' && Number.isInteger(rawVal)) {
+      if (rawVal === 0) return 'sandbox';
+      if (directory.length > 0 && rawVal >= 1 && rawVal <= directory.length) {
+        return directory[rawVal - 1].id;
+      }
+      return null;
+    }
+    if (typeof rawVal !== 'string') return null;
+    const token = rawVal.trim();
+    if (!token) return null;
+    const lower = token.toLowerCase();
+    if (SANDBOX_TOKENS.has(lower) || SANDBOX_TOKENS.has(token)) {
+      return 'sandbox';
+    }
+    const bracketNum = /^\[?(\d+)\]?$/.exec(token);
+    if (bracketNum) {
+      const idx = Number(bracketNum[1]);
+      if (idx === 0) return 'sandbox';
+      if (directory.length > 0 && idx >= 1 && idx <= directory.length) {
+        return directory[idx - 1].id;
+      }
+      return null;
+    }
+    if (validSet.has(token)) return token;
+    if (directory.length === 0) return null;
+
+    const getNames = (entry) => {
+      const names = [entry.title, entry.dirName];
+      const aliases = Array.isArray(entry.aliases)
+        ? entry.aliases
+        : (Array.isArray(entry.routingAliases) ? entry.routingAliases : []);
+      for (const a of aliases) names.push(a);
+      return names.map((n) => String(n ?? '').trim()).filter(Boolean);
+    };
+
+    const exactHits = directory.filter((entry) => getNames(entry).some((n) => n.toLowerCase() === lower));
+    if (exactHits.length === 1) return exactHits[0].id;
+
+    const slug = normRouterSlug(token);
+    if (slug.length >= 2) {
+      const slugHits = directory.filter((entry) => getNames(entry).some((n) => normRouterSlug(n) === slug));
+      if (slugHits.length === 1) return slugHits[0].id;
+    }
+    return null;
+  };
+
+  const rawTarget = obj.target !== undefined ? obj.target : obj.workspace;
+  const workspaceId = resolveToken(rawTarget);
+  if (!workspaceId) return null;
 
   const rawTier = typeof obj.tier === 'string' ? obj.tier.trim().toLowerCase() : '';
   const tier = TIERS.includes(rawTier) ? rawTier : 'standard';
 
   const rawConf = Number(obj.confidence);
-  const confidence = Number.isFinite(rawConf) ? Math.min(1, Math.max(0, rawConf)) : 0.7;
+  const confidence = Number.isFinite(rawConf) ? Math.min(1, Math.max(0, rawConf)) : 0.75;
 
   const reason = typeof obj.reason === 'string'
     ? obj.reason.replace(/\s+/g, ' ').trim().slice(0, 24)
@@ -321,8 +444,8 @@ export function parseRouterOutput(text, validIds) {
 
   const alternatives = Array.isArray(obj.alternatives)
     ? [...new Set(obj.alternatives
-      .map((a) => (typeof a === 'string' ? a.trim() : ''))
-      .filter((a) => a && a !== workspaceId && (a === 'sandbox' || validSet.has(a))))].slice(0, 3)
+      .map((a) => resolveToken(a))
+      .filter((a) => a && a !== workspaceId))].slice(0, 3)
     : [];
 
   return {
@@ -426,15 +549,21 @@ export class RouteLog {
 
   #queue;
 
-  async append({ text, suggested = null, final = null, corrected = false } = {}) {
+  async append({ text, suggested = null, final = null, corrected = false, textLen, source, latencyMs, routerErrorCode, routerProviderCode } = {}) {
     const task = this.#queue.then(async () => {
       await mkdir(path.dirname(this.filePath), { recursive: true });
+      const clean = String(text ?? '').replace(/\s+/g, ' ').trim();
       const record = {
         at: this.now().toISOString(),
-        text: String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, 200),
+        text: clean.slice(0, 200),
         suggested,
         final,
         corrected: Boolean(corrected),
+        ...(Number.isFinite(textLen) ? { textLen } : {}),
+        ...(typeof source === 'string' && source ? { source } : {}),
+        ...(Number.isFinite(latencyMs) ? { latencyMs } : {}),
+        ...(typeof routerErrorCode === 'string' && routerErrorCode ? { routerErrorCode } : {}),
+        ...(typeof routerProviderCode === 'string' && routerProviderCode ? { routerProviderCode } : {}),
       };
       let lines = [];
       try {

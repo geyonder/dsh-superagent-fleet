@@ -140,6 +140,39 @@ function normalizeModelSlot(raw) {
   return reasoningEffort ? { provider, model, reasoningEffort } : { provider, model };
 }
 
+export function normalizeTagList(raw, { maxItems = 12, maxChars = 32 } = {}) {
+  const arr = Array.isArray(raw)
+    ? raw
+    : (typeof raw === 'string' ? raw.split(/[,，、\r\n]+/) : []);
+  const out = [];
+  const seen = new Set();
+  for (const item of arr) {
+    const clean = String(item ?? '').replace(/\s+/g, ' ').trim().slice(0, maxChars);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
+
+export function normalizeWorkspaceRouting(raw) {
+  if (!isRecord(raw)) return {};
+  const out = {};
+  for (const [wsId, entry] of Object.entries(raw)) {
+    const cleanId = String(wsId ?? '').trim();
+    if (!cleanId || !isRecord(entry)) continue;
+    const aliases = normalizeTagList(entry.aliases, { maxItems: 12, maxChars: 32 });
+    const topics = normalizeTagList(entry.topics, { maxItems: 16, maxChars: 40 });
+    if (aliases.length > 0 || topics.length > 0) {
+      out[cleanId] = { aliases, topics };
+    }
+  }
+  return out;
+}
+
 export function normalizeModelRouting(raw) {
   const obj = isRecord(raw) ? raw : {};
   const tiersRaw = isRecord(obj.tiers) ? obj.tiers : {};
@@ -153,6 +186,10 @@ export function normalizeModelRouting(raw) {
   const tieringEnabled = typeof obj.tieringEnabled === 'boolean'
     ? obj.tieringEnabled
     : hasAnyTierSlot;
+  const rawMinChars = Number(obj.minChars);
+  const minChars = Number.isFinite(rawMinChars)
+    ? Math.max(2, Math.min(40, Math.round(rawMinChars)))
+    : 6;
   const wsTiersRaw = isRecord(obj.workspaceTiers) ? obj.workspaceTiers : {};
   const workspaceTiers = {};
   for (const [wsId, tier] of Object.entries(wsTiersRaw)) {
@@ -161,12 +198,15 @@ export function normalizeModelRouting(raw) {
       workspaceTiers[cleanId] = tier;
     }
   }
+  const workspaceRouting = normalizeWorkspaceRouting(obj.workspaceRouting);
   return {
     routerEnabled: obj.routerEnabled !== false,
     routerModel,
+    minChars,
     tieringEnabled,
     tiers: { fast, standard, deep },
     workspaceTiers,
+    workspaceRouting,
   };
 }
 

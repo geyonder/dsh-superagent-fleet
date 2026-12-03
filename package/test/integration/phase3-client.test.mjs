@@ -90,8 +90,10 @@ test('client.js：插槽注册、API 基路径与安全约束', async () => {
     'fleet-route-preview', 'fleet-live-sessions', 'fleet-recent-sessions',
     'fleet-advisor', 'fleet-advisor-btn', 'fleet-panorama', 'fleet-panorama-todo',
     'fleet-pulse-refresh', 'fleet-setting-default-home',
-    'fleet-setting-router-model', 'fleet-setting-tiering-enabled', 'fleet-routing-advanced-toggle',
+    'fleet-setting-router-model', 'fleet-setting-router-min-chars', 'fleet-setting-tiering-enabled',
+    'fleet-routing-advanced-toggle', 'fleet-routing-test-input', 'fleet-routing-test-btn',
     'fleet-ws-search', 'fleet-ws-select-all', 'fleet-ws-batch-adopt', 'fleet-ws-open-chat',
+    'fleet-ws-routing-btn', 'fleet-ws-routing-modal',
     'fleet-ws-init-memory', 'fleet-memory-init-modal', 'fleet-memory-init-confirm', 'fleet-memory-init-cancel',
     'fleet-bot-profile-refresh-', 'fleet-bot-create-open',
     'fleet-session-header', 'fleet-header-workspace', 'fleet-header-home',
@@ -135,12 +137,14 @@ test('client.js previewSmartRoute 与后端 resolveSmartRoute 判定完全一致
       title: 'dsh',
       path: '/tmp/dsh',
       routingProfile: 'DeepSeek Harness 插件宿主与客户端',
+      routingAliases: ['车队', 'fleet'],
       nowDigest: { summaryItems: ['面板插槽适配'], todoItems: [] },
     },
   ];
 
   const cases = [
     '我想去 dsh 改一下',
+    '去车队',
     '去 my deepresearch 讨论记忆架构',
     '帮我查一下明年端午节是星期几',
   ];

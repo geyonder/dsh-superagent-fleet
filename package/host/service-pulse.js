@@ -102,6 +102,7 @@ export async function panelHome(svc) {
   // 1. 活跃与近期会话（直接基于 DSH 原生会话与 runtime，不再依赖独立工单表）
   const activeSessions = [];
   const latestSessionByWs = new Map();
+  const latestActivityByWs = new Map();
   const runningCountByWs = new Map();
   if (svc.sessions && typeof svc.sessions.list === 'function') {
     let rawList = [];
@@ -126,6 +127,12 @@ export async function panelHome(svc) {
       const wsId = ws?.id ?? null;
       if (wsId && !latestSessionByWs.has(wsId)) {
         latestSessionByWs.set(wsId, s.sessionId);
+      }
+      if (wsId && Number.isFinite(Number(s.updatedAt))) {
+        const ts = Number(s.updatedAt);
+        if (ts > (latestActivityByWs.get(wsId) ?? 0)) {
+          latestActivityByWs.set(wsId, ts);
+        }
       }
       if (wsId && s.running === true) {
         runningCountByWs.set(wsId, (runningCountByWs.get(wsId) ?? 0) + 1);
@@ -212,10 +219,14 @@ export async function panelHome(svc) {
       memoryEnabled: ws.memoryEnabled,
       memoryDocCount: ws.memoryDocCount,
       routingProfile: ws.routingProfile ?? '',
+      routingAliases: ws.routingAliases ?? [],
+      routingTopics: ws.routingTopics ?? [],
+      routingTier: ws.routingTier ?? null,
       projectBotId: ws.projectBotId ?? null,
       nowDigest,
       pulse: pulseMap.get(ws.id) ?? null,
       latestSessionId: latestSessionByWs.get(ws.id) ?? null,
+      lastActivityMs: latestActivityByWs.get(ws.id) ?? 0,
       runningCount: runningCountByWs.get(ws.id) ?? 0,
     });
   }

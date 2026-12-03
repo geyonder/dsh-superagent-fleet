@@ -711,6 +711,12 @@ window.__ModuleLoader__.load({
       return String(p ?? '').replace(/[/\\]+$/, '').split(/[/\\]/).pop() || '';
     }
 
+    function workspaceCandidateNamesClient(w) {
+      const aliases = Array.isArray(w?.routingAliases) ? w.routingAliases : [];
+      return [w?.title, baseNameOfPathClient(w?.path), ...aliases]
+        .filter((n) => typeof n === 'string' && n.trim().length > 0);
+    }
+
     function detectPureNavigationIntentClient(text, matchedNames) {
       let rest = String(text ?? '').trim();
       if (!rest) return true;
@@ -732,17 +738,16 @@ window.__ModuleLoader__.load({
       if (!cleanText) return { kind: 'sandbox', isPureNav: true, matchReason: 'sandbox' };
       const workspaces = Array.isArray(projects) ? projects : [];
       const normInput = normSlugClient(cleanText);
-      const directHits = workspaces.filter((w) => {
-        const nt = normSlugClient(w.title);
-        const nb = normSlugClient(baseNameOfPathClient(w.path));
-        return (nt.length >= 2 && normInput.includes(nt)) || (nb.length >= 2 && normInput.includes(nb));
-      });
+      const directHits = workspaces.filter((w) => workspaceCandidateNamesClient(w).some((name) => {
+        const ns = normSlugClient(name);
+        return ns.length >= 2 && normInput.includes(ns);
+      }));
       if (directHits.length === 1) {
         const hit = directHits[0];
         return {
           kind: 'workspace',
           workspace: hit,
-          isPureNav: detectPureNavigationIntentClient(cleanText, [hit.title, baseNameOfPathClient(hit.path)]),
+          isPureNav: detectPureNavigationIntentClient(cleanText, workspaceCandidateNamesClient(hit)),
           matchReason: 'name',
         };
       }
@@ -1155,6 +1160,124 @@ window.__ModuleLoader__.load({
       ]);
     }
 
+    // ---- 工作区路由配置弹窗（名片、常用别名、负责话题与固定档位）----
+    function WorkspaceRoutingModal({ t, target, tieringEnabled, onClose, onSaved, showMessage }) {
+      const [profile, setProfile] = React.useState(target?.routingProfile ?? '');
+      const [aliases, setAliases] = React.useState((target?.routingAliases ?? []).join(', '));
+      const [topics, setTopics] = React.useState((target?.routingTopics ?? []).join(', '));
+      const [tier, setTier] = React.useState(target?.routingTier ?? '');
+      const [refreshing, setRefreshing] = React.useState(false);
+      const [pending, setPending] = React.useState(false);
+      const [error, setError] = React.useState(null);
+
+      async function refreshFromReadme() {
+        setRefreshing(true);
+        setError(null);
+        try {
+          const res = await api('workspaces/profile-refresh', { method: 'POST', body: { workspaceId: target.id } });
+          if (res?.updated && res.description) {
+            setProfile(res.description);
+            showMessage(t('botProfileRefreshed'), 'ok');
+          } else {
+            showMessage(t('botProfileNoMatch'), 'warn');
+          }
+        } catch (e) {
+          setError(e);
+        } finally {
+          setRefreshing(false);
+        }
+      }
+
+      async function save() {
+        setPending(true);
+        setError(null);
+        try {
+          await api('workspaces/routing', {
+            method: 'POST',
+            body: {
+              workspaceId: target.id,
+              routingProfile: profile,
+              aliases,
+              topics,
+              ...(tieringEnabled ? { tier } : {}),
+            },
+          });
+          showMessage(t('wsRoutingSaved'), 'ok');
+          onSaved?.();
+        } catch (e) {
+          setError(e);
+          setPending(false);
+        }
+      }
+
+      return h(ModalDialog, {
+        title: t('wsRoutingTitle').replace('{name}', target?.title || target?.id || ''),
+        small: true,
+        pending,
+        onClose,
+        testid: 'fleet-ws-routing-modal',
+        footer: [
+          h(Button, { key: 'cx', disabled: pending, onClick: onClose }, t('cancel')),
+          h(Button, { key: 'ok', primary: true, pending, onClick: save, testid: 'fleet-ws-routing-save' }, t('wsRoutingSave')),
+        ],
+      }, [
+        error ? h(Banner, { key: 'err' }, `${error.code ?? 'FAILED'}: ${error.message}`) : null,
+        h('div', { key: 'f1', style: { marginBottom: 12 } }, [
+          h('div', { key: 'hd', className: 'fleet-between', style: { marginBottom: 4 } }, [
+            h('label', { key: 'l', className: 'fleet-kv-label' }, t('wsRoutingProfileLabel')),
+            h(Button, { key: 'rf', small: true, ghost: true, pending: refreshing, onClick: refreshFromReadme }, t('botProfileRefreshBtn')),
+          ]),
+          h('input', {
+            key: 'in',
+            className: 'fleet-input',
+            'data-testid': 'fleet-ws-routing-profile',
+            placeholder: t('wsRoutingProfilePlaceholder'),
+            value: profile,
+            onChange: (e) => setProfile(e.target.value),
+          }),
+        ]),
+        h('div', { key: 'f2', style: { marginBottom: 12 } }, [
+          h('label', { key: 'l', className: 'fleet-kv-label', style: { display: 'block', marginBottom: 4 } }, t('wsRoutingAliasesLabel')),
+          h('input', {
+            key: 'in',
+            className: 'fleet-input',
+            'data-testid': 'fleet-ws-routing-aliases',
+            placeholder: t('wsRoutingAliasesPlaceholder'),
+            value: aliases,
+            onChange: (e) => setAliases(e.target.value),
+          }),
+          h('div', { key: 'h', className: 'fleet-muted', style: { marginTop: 4 } }, t('wsRoutingAliasesHint')),
+        ]),
+        h('div', { key: 'f3', style: { marginBottom: tieringEnabled ? 12 : 0 } }, [
+          h('label', { key: 'l', className: 'fleet-kv-label', style: { display: 'block', marginBottom: 4 } }, t('wsRoutingTopicsLabel')),
+          h('input', {
+            key: 'in',
+            className: 'fleet-input',
+            'data-testid': 'fleet-ws-routing-topics',
+            placeholder: t('wsRoutingTopicsPlaceholder'),
+            value: topics,
+            onChange: (e) => setTopics(e.target.value),
+          }),
+          h('div', { key: 'h', className: 'fleet-muted', style: { marginTop: 4 } }, t('wsRoutingTopicsHint')),
+        ]),
+        tieringEnabled ? h('div', { key: 'f4' }, [
+          h('label', { key: 'l', className: 'fleet-kv-label', style: { display: 'block', marginBottom: 4 } }, t('wsRoutingTierLabel')),
+          h('select', {
+            key: 'sel',
+            className: 'fleet-select',
+            'data-testid': 'fleet-ws-routing-tier',
+            value: tier,
+            onChange: (e) => setTier(e.target.value),
+          }, [
+            h('option', { key: 'auto', value: '' }, t('tierAutoFollow')),
+            h('option', { key: 'fast', value: 'fast' }, t('tierFast')),
+            h('option', { key: 'standard', value: 'standard' }, t('tierStandard')),
+            h('option', { key: 'deep', value: 'deep' }, t('tierDeep')),
+          ]),
+        ]) : null,
+      ]);
+    }
+
     // ---- 工作区管理页签 ----
     function WorkspacesView({ t, home, onChanged, showMessage }) {
       const [discovered, setDiscovered] = React.useState(null);
@@ -1162,6 +1285,7 @@ window.__ModuleLoader__.load({
       const [search, setSearch] = React.useState('');
       const [selectedIds, setSelectedIds] = React.useState(() => new Set());
       const [memoryTarget, setMemoryTarget] = React.useState(null);
+      const [routingTarget, setRoutingTarget] = React.useState(null);
       const [busyId, setBusyId] = React.useState(null);
       const [batchAdopting, setBatchAdopting] = React.useState(false);
 
@@ -1194,7 +1318,7 @@ window.__ModuleLoader__.load({
         if (filterMode === 'adopted' && !ws.adopted) return false;
         if (filterMode === 'unadopted' && ws.adopted) return false;
         if (query) {
-          const hay = `${ws.title ?? ''} ${ws.id ?? ''} ${ws.path ?? ''} ${ws.routingProfile ?? ''}`.toLowerCase();
+          const hay = `${ws.title ?? ''} ${ws.id ?? ''} ${ws.path ?? ''} ${ws.routingProfile ?? ''} ${(ws.routingAliases ?? []).join(' ')} ${(ws.routingTopics ?? []).join(' ')}`.toLowerCase();
           if (!hay.includes(query)) return false;
         }
         return true;
@@ -1361,6 +1485,13 @@ window.__ModuleLoader__.load({
                     ]),
                     h('div', { key: 'p', className: 'fleet-ws-path', title: ws.path }, `${ws.path} · ${ws.sessionCount} ${t('wsSessions')}`),
                     ws.routingProfile ? h('div', { key: 'rp', className: 'fleet-muted', style: { marginTop: 2 } }, `${t('wsProfilePrefix')}: ${ws.routingProfile}`) : null,
+                    (ws.routingAliases?.length > 0 || ws.routingTopics?.length > 0 || ws.routingTier)
+                      ? h('div', { key: 'rt-meta', className: 'fleet-muted', style: { marginTop: 2 } }, [
+                        ws.routingAliases?.length > 0 ? `${t('wsAliasesPrefix')}: ${ws.routingAliases.join('、')}` : null,
+                        ws.routingTopics?.length > 0 ? `${t('wsTopicsPrefix')}: ${ws.routingTopics.join('、')}` : null,
+                        ws.routingTier ? `${t('wsRoutingTierLabel')}: ${ws.routingTier}` : null,
+                      ].filter(Boolean).join(' · '))
+                      : null,
                   ]),
                   h('div', { key: 'act', className: 'fleet-row', style: { flexShrink: 0 } }, [
                     h(Button, {
@@ -1368,6 +1499,11 @@ window.__ModuleLoader__.load({
                       testid: 'fleet-ws-open-chat',
                       onClick: () => navigateToWorkspaceBlank(ws.id, '', showMessage),
                     }, t('wsOpenChatBtn')),
+                    h(Button, {
+                      key: 'rt-cfg', small: true, ghost: true,
+                      testid: 'fleet-ws-routing-btn',
+                      onClick: () => setRoutingTarget(ws),
+                    }, t('wsRoutingBtn')),
                     ws.adopted ? h(Button, {
                       key: 'mi', small: true, ghost: ws.memoryEnabled,
                       testid: 'fleet-ws-init-memory', onClick: () => setMemoryTarget(ws),
@@ -1387,6 +1523,18 @@ window.__ModuleLoader__.load({
           onClose: () => setMemoryTarget(null),
           onCompleted: async () => {
             setMemoryTarget(null);
+            await load();
+            onChanged?.();
+          },
+          showMessage,
+        }) : null,
+
+        routingTarget ? h(WorkspaceRoutingModal, {
+          key: 'rt-modal', t, target: routingTarget,
+          tieringEnabled: home?.modelRouting?.tieringEnabled === true,
+          onClose: () => setRoutingTarget(null),
+          onSaved: async () => {
+            setRoutingTarget(null);
             await load();
             onChanged?.();
           },
@@ -2017,6 +2165,7 @@ window.__ModuleLoader__.load({
       const [routingStatus, setRoutingStatus] = React.useState(null);
       const [pending, setPending] = React.useState(false);
       const [testingRoute, setTestingRoute] = React.useState(false);
+      const [testInput, setTestInput] = React.useState('');
       const [testResult, setTestResult] = React.useState(null);
       const [editPathsOpen, setEditPathsOpen] = React.useState(false);
       const [sensitiveDraft, setSensitiveDraft] = React.useState('');
@@ -2026,9 +2175,11 @@ window.__ModuleLoader__.load({
       const [mrDraft, setMrDraft] = React.useState({
         routerEnabled: true,
         routerModel: null,
+        minChars: 6,
         tieringEnabled: false,
         tiers: { fast: null, standard: null, deep: null },
         workspaceTiers: {},
+        workspaceRouting: {},
       });
 
       const load = React.useCallback(async () => {
@@ -2054,9 +2205,11 @@ window.__ModuleLoader__.load({
       const savedMr = settings?.settings?.modelRouting ?? {
         routerEnabled: true,
         routerModel: null,
+        minChars: 6,
         tieringEnabled: false,
         tiers: { fast: null, standard: null, deep: null },
         workspaceTiers: {},
+        workspaceRouting: {},
       };
       const savedMrKey = JSON.stringify(savedMr);
       React.useEffect(() => {
@@ -2101,20 +2254,21 @@ window.__ModuleLoader__.load({
         setTestingRoute(true);
         setTestResult(null);
         try {
-          const res = await api('model-routing/test', { method: 'POST', body: {} });
+          const res = await api('model-routing/test', { method: 'POST', body: testInput.trim() ? { text: testInput.trim() } : {} });
           setTestResult(res);
         } catch (e) {
-          setTestResult({ ok: false, result: { kind: 'unavailable', error: e.message } });
+          setTestResult({ ok: false, result: { kind: 'sandbox', routerError: e.message }, diagnosis: e.message });
         } finally {
           setTestingRoute(false);
         }
       }
 
-      const adoptedProjects = (home?.projects ?? []).filter((p) => p.adopted);
       const catalog = routingStatus?.catalog ?? null;
       const defaultModelLabel = catalog?.default
         ? `${t('routingTierUseDefault')} (${catalog.default.provider}/${catalog.default.model})`
         : t('routingTierUseDefault');
+      const effectiveRouter = routingStatus?.effectiveRouterModel ?? null;
+      const lastDiag = routingStatus?.lastDiagnostic ?? null;
 
       const agentsStateText = router == null
         ? '—'
@@ -2196,6 +2350,34 @@ window.__ModuleLoader__.load({
                   setMrDraft((prev) => ({ ...prev, routerModel: decoded }));
                 },
               }, routerOpts.map((o) => h('option', { key: o.value || '__def', value: o.value }, o.label))),
+              effectiveRouter ? h('div', { key: 'eff', className: 'fleet-muted', style: { marginTop: 4 } },
+                `${t('routingEffectiveModel')}: ${effectiveRouter.provider}/${effectiveRouter.model}`) : null,
+              lastDiag && lastDiag.ok === false ? h('div', { key: 'diag', className: 'fleet-muted', style: { marginTop: 2, color: T.warnLabel } },
+                t('routingLastErrorNote').replace('{err}', String(lastDiag.code || lastDiag.error || 'error'))) : null,
+            ]),
+
+            h('div', { key: 'min-chars-wrap', className: 'fleet-setting-row', style: { marginBottom: 12, paddingTop: 10, borderTop: `1px solid ${T.border1}` } }, [
+              h('div', { key: 'l' }, [
+                h('div', { key: 't', style: { fontSize: 13, fontWeight: 500 } }, t('routingMinCharsLabel')),
+                h('div', { key: 'h', className: 'fleet-muted' }, t('routingMinCharsHint')),
+              ]),
+              h('input', {
+                key: 'in',
+                type: 'number',
+                min: 2,
+                max: 40,
+                className: 'fleet-input',
+                'data-testid': 'fleet-setting-router-min-chars',
+                style: { width: 76, textAlign: 'center', minHeight: 32 },
+                value: String(mrDraft.minChars ?? 6),
+                onChange: (e) => {
+                  const n = Number(e.target.value);
+                  setMrDraft((prev) => ({
+                    ...prev,
+                    minChars: Number.isFinite(n) ? Math.max(2, Math.min(40, Math.round(n))) : 6,
+                  }));
+                },
+              }),
             ]),
 
             h('div', {
@@ -2257,7 +2439,11 @@ window.__ModuleLoader__.load({
               }, `${advancedOpen ? '▾' : '▸'} ${t('routingAdvancedToggle')}${advCount > 0 ? `（${t('routingAdvancedCount').replace('{count}', String(advCount))}）` : ''}`),
 
               advancedOpen ? h('div', { key: 'adv-body', 'data-testid': 'fleet-routing-advanced-body', style: { marginTop: 10 } }, [
-                h('div', { key: 'rules-wrap', style: { marginBottom: tieringOn && adoptedProjects.length > 0 ? 12 : 0 } }, [
+                h('div', { key: 'ws-hint', className: 'fleet-between', style: { gap: 8, marginBottom: 12, padding: '8px 10px', borderRadius: 8, background: T.bgPlatform, border: `1px solid ${T.border1}` } }, [
+                  h('span', { key: 't', className: 'fleet-muted' }, t('routingWorkspacesManageHint')),
+                  h(Button, { key: 'go', small: true, ghost: true, onClick: () => onNavigate?.('workspaces') }, t('routingGoWorkspacesBtn')),
+                ]),
+                h('div', { key: 'rules-wrap' }, [
                   h('label', { key: 'rl', style: { display: 'block', fontSize: 13, fontWeight: 500, marginBottom: 2 } }, t('routingRulesLabel')),
                   h('div', { key: 'rh', className: 'fleet-muted', style: { marginBottom: 4 } }, t('routingRulesHint')),
                   h('textarea', {
@@ -2270,55 +2456,39 @@ window.__ModuleLoader__.load({
                     onChange: (e) => setRulesDraft(e.target.value),
                   }),
                 ]),
-
-                tieringOn && adoptedProjects.length > 0 ? h('div', { key: 'ws-tiers' }, [
-                  h('div', { key: 'wl', style: { fontSize: 13, fontWeight: 500, marginBottom: 2 } }, t('routingWorkspaceTiersLabel')),
-                  h('div', { key: 'wh', className: 'fleet-muted', style: { marginBottom: 6 } }, t('routingWorkspaceTiersHint')),
-                  h('div', { key: 'wlist', style: { display: 'grid', gap: 6 } }, adoptedProjects.map((p) => {
-                    const cur = mrDraft.workspaceTiers?.[p.id] ?? '';
-                    return h('div', { key: p.id, className: 'fleet-between', style: { gap: 8 } }, [
-                      h('span', { key: 'n', style: { fontSize: 12.5 } }, p.title || p.id),
-                      h('select', {
-                        key: 's',
-                        className: 'fleet-select',
-                        style: { width: 'auto', minHeight: 28, fontSize: 12, padding: '2px 8px' },
-                        value: cur,
-                        onChange: (e) => {
-                          const val = e.target.value;
-                          setMrDraft((prev) => {
-                            const nextMap = { ...(prev.workspaceTiers ?? {}) };
-                            if (val) nextMap[p.id] = val;
-                            else delete nextMap[p.id];
-                            return { ...prev, workspaceTiers: nextMap };
-                          });
-                        },
-                      }, [
-                        h('option', { key: 'auto', value: '' }, t('tierAutoFollow')),
-                        h('option', { key: 'fast', value: 'fast' }, t('tierFast')),
-                        h('option', { key: 'standard', value: 'standard' }, t('tierStandard')),
-                        h('option', { key: 'deep', value: 'deep' }, t('tierDeep')),
-                      ]),
-                    ]);
-                  })),
-                ]) : null,
               ]) : null,
+            ]),
+
+            h('div', { key: 'test-row', className: 'fleet-row', style: { gap: 8, marginBottom: testResult ? 10 : 12, alignItems: 'center' } }, [
+              h('input', {
+                key: 'tin',
+                className: 'fleet-input',
+                'data-testid': 'fleet-routing-test-input',
+                style: { flex: 1, minHeight: 32 },
+                placeholder: t('routingTestInputPlaceholder'),
+                value: testInput,
+                onChange: (e) => setTestInput(e.target.value),
+              }),
             ]),
 
             testResult ? h('div', {
               key: 'tres',
               'data-testid': 'fleet-routing-test-result',
               className: 'fleet-muted',
-              style: { marginBottom: 10, padding: '6px 10px', borderRadius: 6, background: T.bgPlatform, border: `1px solid ${T.border1}` },
-            }, testResult.ok
-              ? (testResult.result?.tier
-                ? t('routingTestOk')
-                  .replace('{ms}', String(testResult.result?.latencyMs ?? '—'))
-                  .replace('{target}', testResult.result?.workspaceName ?? testResult.result?.workspaceId ?? 'sandbox')
-                  .replace('{tier}', testResult.result.tier)
-                : t('routingTestOkNoTier')
-                  .replace('{ms}', String(testResult.result?.latencyMs ?? '—'))
-                  .replace('{target}', testResult.result?.workspaceName ?? testResult.result?.workspaceId ?? 'sandbox'))
-              : t('routingTestFail').replace('{err}', String(testResult.result?.error ?? 'unavailable'))) : null,
+              style: { marginBottom: 10, padding: '8px 10px', borderRadius: 6, background: T.bgPlatform, border: `1px solid ${T.border1}` },
+            }, [
+              h('div', { key: 'line1' }, testResult.ok
+                ? (testResult.result?.tier
+                  ? t('routingTestOk')
+                    .replace('{ms}', String(testResult.result?.latencyMs ?? '—'))
+                    .replace('{target}', testResult.result?.workspaceName ?? testResult.result?.workspaceId ?? 'sandbox')
+                    .replace('{tier}', testResult.result.tier)
+                  : t('routingTestOkNoTier')
+                    .replace('{ms}', String(testResult.result?.latencyMs ?? '—'))
+                    .replace('{target}', testResult.result?.workspaceName ?? testResult.result?.workspaceId ?? 'sandbox'))
+                : t('routingTestFail').replace('{err}', String(testResult.result?.routerError ?? testResult.result?.error ?? 'unavailable'))),
+              testResult.diagnosis ? h('div', { key: 'diag', style: { marginTop: 4, color: testResult.ok ? T.label2 : T.warnLabel } }, testResult.diagnosis) : null,
+            ]) : null,
 
             h('div', { key: 'mr-save', className: 'fleet-row', style: { justifyContent: 'flex-end' } }, [
               h(Button, {
@@ -2411,28 +2581,62 @@ window.__ModuleLoader__.load({
       latestTextRef.current = text.trim();
       const previewPromiseRef = React.useRef(null); // { text, promise }
       const lastLlmSuggestionRef = React.useRef(null); // { text, workspaceId, tier }
+      const llmPreviewRef = React.useRef(null);
+      llmPreviewRef.current = llmPreview;
+      const launchInFlightRef = React.useRef(false); // launch() 重入守卫
 
-      const quickWorkspaces = (projects ?? []).slice(0, 10);
+      const quickWorkspaces = React.useMemo(() => (projects ?? [])
+        .slice()
+        .sort((a, b) => {
+          const rDiff = (b.runningCount > 0 ? 1 : 0) - (a.runningCount > 0 ? 1 : 0);
+          if (rDiff !== 0) return rDiff;
+          const aDiff = Number(b.lastActivityMs ?? 0) - Number(a.lastActivityMs ?? 0);
+          if (aDiff !== 0) return aDiff;
+          if (Boolean(b.adopted) !== Boolean(a.adopted)) return b.adopted ? 1 : -1;
+          return String(a.title || a.id).localeCompare(String(b.title || b.id));
+        })
+        .slice(0, 10), [projects]);
+
       const namePreview = React.useMemo(
         () => (selectedTarget === 'smart' ? previewSmartRoute(text, projects) : null),
         [selectedTarget, text, projects],
       );
 
       const cleanText = text.trim();
+      const routerEnabled = modelRouting?.routerEnabled !== false;
+      const minChars = Number.isFinite(Number(modelRouting?.minChars))
+        ? Math.max(2, Math.min(40, Math.round(Number(modelRouting.minChars))))
+        : 6;
       const isPureNameShortcut = Boolean(
         selectedTarget === 'smart' && namePreview?.kind === 'workspace' && namePreview?.isPureNav,
       );
 
       React.useEffect(() => {
-        if (selectedTarget !== 'smart' || !cleanText || isPureNameShortcut) {
+        if (selectedTarget !== 'smart' || !cleanText || isPureNameShortcut || !routerEnabled || cleanText.length < minChars) {
           setPreviewLoading(false);
-          if (!cleanText) {
+          // 关闭路由 / 抬高 minChars / 命中名称直达时，旧 LLM 建议一律作废，
+          // 防止 activeLlm 用陈旧预览绕开服务端 source:'disabled' 路径。
+          if (!cleanText || !routerEnabled || cleanText.length < minChars || isPureNameShortcut) {
             setLlmPreview(null);
             lastLlmSuggestionRef.current = null;
             previewPromiseRef.current = null;
           }
           return undefined;
         }
+        const prev = llmPreviewRef.current;
+        const prevData = prev?.data;
+        if (
+          prev
+          && prevData?.source === 'llm'
+          && prevData?.kind === 'workspace'
+          && Number(prevData?.confidence ?? 0) >= 0.75
+          && cleanText.startsWith(prev.text)
+          && (cleanText.length - prev.text.length) < 10
+        ) {
+          setPreviewLoading(false);
+          return undefined;
+        }
+
         const ac = new AbortController();
         const timer = setTimeout(() => {
           setPreviewLoading(true);
@@ -2455,29 +2659,52 @@ window.__ModuleLoader__.load({
             return data;
           }).catch((e) => {
             if (!ac.signal.aborted && latestTextRef.current === cleanText) {
-              setLlmPreview({ text: cleanText, data: { kind: 'unavailable', error: e.message } });
+              setLlmPreview({
+                text: cleanText,
+                data: {
+                  kind: 'sandbox',
+                  workspaceId: 'sandbox',
+                  workspaceName: 'fleet-sandbox',
+                  source: 'fallback',
+                  routerDegraded: true,
+                  routerError: e.message,
+                },
+              });
               setPreviewLoading(false);
             }
             return null;
           });
           previewPromiseRef.current = { text: cleanText, promise: p };
-        }, 450);
+        }, 750);
         return () => {
           clearTimeout(timer);
           ac.abort();
         };
-      }, [selectedTarget, cleanText, isPureNameShortcut]);
+      }, [selectedTarget, cleanText, isPureNameShortcut, routerEnabled, minChars]);
 
-      const activeLlm = selectedTarget === 'smart' && llmPreview && llmPreview.text === cleanText
-        ? llmPreview.data
-        : null;
+      const activeLlm = (() => {
+        if (selectedTarget !== 'smart' || !llmPreview) return null;
+        // 配置门槛：路由被关闭或文本低于 minChars 时旧预览不得再被采用。
+        if (!routerEnabled || cleanText.length < minChars) return null;
+        if (llmPreview.text === cleanText) return llmPreview.data;
+        const d = llmPreview.data;
+        if (
+          d?.source === 'llm'
+          && d?.kind === 'workspace'
+          && Number(d?.confidence ?? 0) >= 0.75
+          && cleanText.startsWith(llmPreview.text)
+          && (cleanText.length - llmPreview.text.length) < 10
+        ) {
+          return d;
+        }
+        return null;
+      })();
 
       const effectiveRoute = React.useMemo(() => {
         if (selectedTarget !== 'smart') return null;
         if (isPureNameShortcut) return namePreview;
-        if (activeLlm && activeLlm.kind !== 'unavailable') return activeLlm;
-        if (namePreview && namePreview.kind !== 'none') return namePreview;
         if (activeLlm) return activeLlm;
+        if (namePreview && namePreview.kind !== 'none') return namePreview;
         return null;
       }, [selectedTarget, isPureNameShortcut, activeLlm, namePreview]);
 
@@ -2548,6 +2775,18 @@ window.__ModuleLoader__.load({
       }
 
       async function launch({ overrideTarget = null, draftOnly = false, forceSelect = false } = {}) {
+        // 重入守卫：任何重复触发（含 pending 期间「直接进沙箱」逃逸按钮、候选按钮、草稿按钮）一律吞掉，
+        // 杜绝两个会话 + 双跳转。
+        if (launchInFlightRef.current) return;
+        launchInFlightRef.current = true;
+        try {
+          return await launchOnce({ overrideTarget, draftOnly, forceSelect });
+        } finally {
+          launchInFlightRef.current = false;
+        }
+      }
+
+      async function launchOnce({ overrideTarget = null, draftOnly = false, forceSelect = false } = {}) {
         const target = overrideTarget ?? selectedTarget;
         const clean = text.trim();
 
@@ -2566,7 +2805,7 @@ window.__ModuleLoader__.load({
             if (inflight && inflight.text === clean) {
               const awaited = await Promise.race([
                 inflight.promise.catch(() => null),
-                new Promise((r) => setTimeout(() => r(null), 2500)),
+                new Promise((r) => setTimeout(() => r(null), 4500)),
               ]);
               if (awaited && latestTextRef.current === clean) {
                 resolvedLlm = awaited;
@@ -2591,12 +2830,14 @@ window.__ModuleLoader__.load({
           let finalUseSandbox = target === 'sandbox';
           let preRouted = null;
 
-          if (target === 'smart' && resolvedLlm && (resolvedLlm.kind === 'workspace' || resolvedLlm.kind === 'sandbox')) {
+          if (target === 'smart' && resolvedLlm && resolvedLlm.source !== 'fallback' && (resolvedLlm.kind === 'workspace' || resolvedLlm.kind === 'sandbox')) {
             finalUseSandbox = resolvedLlm.kind === 'sandbox' || resolvedLlm.workspaceId === 'sandbox';
             finalWorkspaceId = finalUseSandbox ? null : resolvedLlm.workspaceId;
             preRouted = {
               matchReason: resolvedLlm.matchReason ?? (finalUseSandbox ? 'sandbox' : 'llm'),
               isPureNav: Boolean(resolvedLlm.isPureNav),
+              source: resolvedLlm.source,
+              ...(Number.isFinite(resolvedLlm.latencyMs) ? { latencyMs: resolvedLlm.latencyMs } : {}),
             };
           }
 
@@ -2732,6 +2973,9 @@ window.__ModuleLoader__.load({
           if (activeLlm?.kind === 'sandbox') {
             return [
               h('span', { key: 'msg' }, t('routePreviewSandbox') + (activeLlm.reason ? `（${activeLlm.reason}）` : '')),
+              activeLlm.routerDegraded
+                ? h('span', { key: 'deg', className: 'fleet-muted', title: activeLlm.routerError || '' }, `（${t('routePreviewDegradedTag')}）`)
+                : null,
               renderTierChip(),
               h('span', { key: 'hint', className: 'fleet-muted' }, t('routePreviewOverrideHint')),
             ];
@@ -2769,15 +3013,16 @@ window.__ModuleLoader__.load({
               renderTierChip(),
             ];
           }
-          if (activeLlm?.kind === 'unavailable') {
+          if (previewLoading) {
             return [
-              h('span', { key: 'msg' }, t('routePreviewUnavailable')),
+              h('span', { key: 'msg' }, t('routePreviewThinking')),
               renderTierChip(),
             ];
           }
           return [
-            h('span', { key: 'msg' }, t('routePreviewThinking')),
+            h('span', { key: 'msg', className: 'fleet-muted' }, routerEnabled ? t('routePreviewSmartReady') : t('routePreviewSandbox')),
             renderTierChip(),
+            h('span', { key: 'hint', className: 'fleet-muted' }, t('routePreviewOverrideHint')),
           ];
         })()) : null,
 
@@ -2803,6 +3048,12 @@ window.__ModuleLoader__.load({
             ])];
           })()),
           h('div', { key: 'right', className: 'fleet-row' }, [
+            pending && selectedTarget === 'smart' ? h(Button, {
+              key: 'qs', small: true, ghost: true,
+              // 仅在 launch 已处于 pending 时渲染；保留重入守卫即可避免双会话，
+              // 按钮本身仍允许用户在智能路由慢时逃逸进沙箱（launch() 会吞掉重复调用）。
+              onClick: () => launch({ overrideTarget: 'sandbox' }),
+            }, t('launcherQuickSandbox')) : null,
             h(Button, {
               key: 'draft', small: true, ghost: true, disabled: pending,
               testid: 'fleet-launcher-draft',
@@ -3571,6 +3822,7 @@ window.__ModuleLoader__.load({
         launcherOpenSandbox: 'Open Sandbox →',
         launcherLaunching: 'Launching…',
         launcherDraft: 'Edit in workspace ↗',
+        launcherQuickSandbox: 'Sandbox now',
         launcherCandidatesTitle: 'Multiple workspaces match — pick where to go:',
         routeLockedSandbox: '🧪 Target locked: Shared Sandbox',
         routeLockedWorkspace: '📁 Target locked: {name}',
@@ -3580,6 +3832,8 @@ window.__ModuleLoader__.load({
         routePreviewThinking: '🤔 Routing…',
         routePreviewByLlm: '⚡ Will send to: {name} ({reason})',
         routePreviewUnavailable: '⚠️ Router model unavailable — pick a workspace pill above',
+        routePreviewSmartReady: '⚡ Smart-routes on send (falls back to Shared Sandbox)',
+        routePreviewDegradedTag: 'Fallback',
         tierFast: '⚡ Fast',
         tierStandard: '● Standard',
         tierDeep: '🧠 Deep',
@@ -3587,11 +3841,15 @@ window.__ModuleLoader__.load({
         tierAutoFollow: 'Follow router',
         settingsRoutingSection: 'Smart Routing & Models',
         routingEnabledLabel: 'Enable LLM smart router',
-        routingEnabledHint: 'Automatically infers which workspace your request belongs to (~450ms after typing stops).',
+        routingEnabledHint: 'Pre-warms workspace routing ~750ms after typing stops once text reaches threshold; smoothly falls back to Shared Sandbox if unmatched.',
         routingLlmUnavailableHint: 'Host LLM service is unavailable; falls back to workspace name matching.',
         routingTierUseDefault: 'Use DSH default model',
         routingRouterModelLabel: 'Router model',
         routingRouterModelHint: 'Used only to decide target workspace; leave default to reuse DSH\'s default model, or pick your fastest model.',
+        routingEffectiveModel: 'Effective model',
+        routingLastErrorNote: 'Last router error: {err}',
+        routingMinCharsLabel: 'Pre-warm threshold (chars)',
+        routingMinCharsHint: 'Pre-warms router ~750ms after typing stops once text reaches this length; pressing Enter always routes.',
         routingTieringEnabledLabel: 'Auto-select session model by task tier',
         routingTieringEnabledHint: 'Optional: bind models to Fast / Standard / Deep tiers. Applied per new session only; never changes DSH default.',
         routingTierFastLabel: '⚡ Fast tier',
@@ -3607,7 +3865,10 @@ window.__ModuleLoader__.load({
         routingRulesPlaceholder: 'e.g. Ideas / research / brainstorming → my-deep-research',
         routingWorkspaceTiersLabel: 'Pinned workspace tiers',
         routingWorkspaceTiersHint: 'Overrides the router-suggested tier when launching into a specific workspace.',
+        routingWorkspacesManageHint: 'Workspace profiles, aliases, topics, and pinned tiers are managed in the Workspaces tab.',
+        routingGoWorkspacesBtn: 'Configure in Workspaces →',
         routingTestBtn: 'Test router model',
+        routingTestInputPlaceholder: 'Optional: custom test sentence…',
         routingTesting: 'Testing…',
         routingTestOk: 'Router OK ({ms}ms) → {target} · {tier}',
         routingTestOkNoTier: 'Router OK ({ms}ms) → {target}',
@@ -3692,8 +3953,23 @@ window.__ModuleLoader__.load({
         memEnableBtn: 'Enable memory',
         memManageBtn: 'Memory setup',
         wsProfilePrefix: 'Profile',
+        wsAliasesPrefix: 'Aliases',
+        wsTopicsPrefix: 'Topics',
         wsSessions: 'Sessions',
         wsOpenChatBtn: 'New chat',
+        wsRoutingBtn: 'Routing',
+        wsRoutingTitle: 'Workspace Routing — {name}',
+        wsRoutingProfileLabel: 'Routing profile (one-line summary)',
+        wsRoutingProfilePlaceholder: 'e.g. Multi-workspace launcher plugin and UI',
+        wsRoutingAliasesLabel: 'Aliases / short names (comma-separated)',
+        wsRoutingAliasesPlaceholder: 'e.g. fleet, plugin',
+        wsRoutingAliasesHint: 'Pure nav like "open fleet" jumps in 0ms; also passed to the AI router.',
+        wsRoutingTopicsLabel: 'Topics / domain keywords (comma-separated)',
+        wsRoutingTopicsPlaceholder: 'e.g. ideas, research, architecture',
+        wsRoutingTopicsHint: 'Helps the AI router match domain requests to this workspace.',
+        wsRoutingTierLabel: 'Pinned model tier',
+        wsRoutingSave: 'Save',
+        wsRoutingSaved: 'Workspace routing saved.',
         adopt: 'Adopt',
         unadopt: 'Unadopt',
         adoptDone: 'Workspace adopted (no repo files modified).',
@@ -3898,6 +4174,7 @@ window.__ModuleLoader__.load({
         launcherOpenSandbox: '打开临时沙箱 →',
         launcherLaunching: '正在跳转…',
         launcherDraft: '带草稿进输入框 ↗',
+        launcherQuickSandbox: '直接进沙箱',
         launcherCandidatesTitle: '命中多个候选工作区，点选一个立即出发：',
         routeLockedSandbox: '🧪 已锁定目标：临时沙箱',
         routeLockedWorkspace: '📁 已锁定目标：{name}',
@@ -3907,6 +4184,8 @@ window.__ModuleLoader__.load({
         routePreviewThinking: '🤔 智能路由判断中…',
         routePreviewByLlm: '⚡ 将发往：{name}（{reason}）',
         routePreviewUnavailable: '⚠️ 路由模型不可用，请点击上方胶囊选择工作区',
+        routePreviewSmartReady: '⚡ 出发时智能识别工作区（未命中进临时沙箱）',
+        routePreviewDegradedTag: '兜底',
         tierFast: '⚡ 快速',
         tierStandard: '● 标准',
         tierDeep: '🧠 深度',
@@ -3914,11 +4193,15 @@ window.__ModuleLoader__.load({
         tierAutoFollow: '跟随路由建议',
         settingsRoutingSection: '智能路由与模型',
         routingEnabledLabel: '启用快速模型智能路由',
-        routingEnabledHint: '停止输入 450ms 后自动判断你的诉求应该发往哪个工作区。',
+        routingEnabledHint: '输入达到触发字数且停手 750ms 后自动预热判断所属工作区；未命中或异常时平滑进入临时沙箱。',
         routingLlmUnavailableHint: '当前宿主未暴露 LLM 服务，将降级为工作区名称直配。',
         routingTierUseDefault: '使用 DSH 默认模型',
         routingRouterModelLabel: '路由判断模型',
         routingRouterModelHint: '仅用于判断该去哪个工作区；留空直接使用 DSH 默认模型，选响应最快的模型体验最佳。',
+        routingEffectiveModel: '当前生效模型',
+        routingLastErrorNote: '最近一次调用异常：{err}',
+        routingMinCharsLabel: '打字预热字数阈值',
+        routingMinCharsHint: '输入达到该字数且停手 750ms 后在后台预热判断；少于该字数不调模型，按 Enter 仍会触发路由。',
         routingTieringEnabledLabel: '按任务难度自动切换会话模型',
         routingTieringEnabledHint: '可选进阶功能：开启后可为快速 / 标准 / 深度三档绑定模型，仅对新建会话局部生效，不改全局默认。',
         routingTierFastLabel: '⚡ 快速档',
@@ -3934,7 +4217,10 @@ window.__ModuleLoader__.load({
         routingRulesPlaceholder: '例如：灵感、想法、推演类话题 → my-deep-research',
         routingWorkspaceTiersLabel: '工作区固定档位',
         routingWorkspaceTiersHint: '命中对应工作区时优先使用该固定档位（可覆盖路由建议）。',
+        routingWorkspacesManageHint: '各项目的路由名片、常用别名、负责话题与固定档位已统一收口至「工作区」页签管理。',
+        routingGoWorkspacesBtn: '前往工作区配置 →',
         routingTestBtn: '测试路由模型',
+        routingTestInputPlaceholder: '可选：输入自定义测试句子…',
         routingTesting: '测试中…',
         routingTestOk: '路由正常（{ms}ms）→ {target} · {tier}',
         routingTestOkNoTier: '路由正常（{ms}ms）→ {target}',
@@ -4019,8 +4305,23 @@ window.__ModuleLoader__.load({
         memEnableBtn: '开启记忆',
         memManageBtn: '记忆设置',
         wsProfilePrefix: '路由名片',
+        wsAliasesPrefix: '别名',
+        wsTopicsPrefix: '话题',
         wsSessions: '会话',
         wsOpenChatBtn: '新开对话',
+        wsRoutingBtn: '路由配置',
+        wsRoutingTitle: '工作区路由配置 — {name}',
+        wsRoutingProfileLabel: '路由名片（一句话定位）',
+        wsRoutingProfilePlaceholder: '例如：DeepSeek Harness 多工作区调度插件与客户端',
+        wsRoutingAliasesLabel: '常用别名 / 简称（逗号分隔）',
+        wsRoutingAliasesPlaceholder: '例如：车队, fleet, 插件',
+        wsRoutingAliasesHint: '纯导航（如「去车队」）0ms 直达；同时提供给 AI 路由参考。',
+        wsRoutingTopicsLabel: '负责话题 / 业务关键词（逗号分隔）',
+        wsRoutingTopicsPlaceholder: '例如：灵感, 点子, 推演, 深度调研',
+        wsRoutingTopicsHint: '帮助 AI 更准确理解该工作区承接哪些类型的问题。',
+        wsRoutingTierLabel: '固定模型档位',
+        wsRoutingSave: '保存配置',
+        wsRoutingSaved: '工作区路由配置已保存。',
         adopt: '接管',
         unadopt: '取消接管',
         adoptDone: '工作区已接管（未修改项目文件）。',

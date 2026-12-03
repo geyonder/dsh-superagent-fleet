@@ -266,11 +266,20 @@ test('专家 Bot 校验、未知意图沙箱兜底、歧义返回 candidates', a
   assert.equal(sb.isSandbox, true);
   assert.equal(sb.workspaceName, 'fleet-sandbox');
 
-  // 双同名关键词触发 candidates 澄清
+  // 2. LLM 不可用且双同名关键词触发 candidates 澄清；低置信度则平滑直进沙箱
   const wsResearchV2 = path.join(scratch, 'my-deep-research-v2');
   await mkdir(wsResearchV2, { recursive: true });
   await registry.create(wsResearchV2, 'my-deep-research-v2');
-  const ambig = await service.launchSession({ text: '打开 research 看一下进度' });
+  const ambigLowConf = await service.launchSession({ text: '打开 research 看一下进度' });
+  assert.equal(ambigLowConf.ok, true);
+  assert.equal(ambigLowConf.mode, 'session');
+  assert.equal(ambigLowConf.isSandbox, true, '低置信度不再弹 candidates 拦住用户，直接进沙箱');
+
+  const noLlmColEnv = await setupEnv(t, { getLlm: () => null });
+  const wsResearchCol = path.join(noLlmColEnv.scratch, 'my-deep-research-v2');
+  await mkdir(wsResearchCol, { recursive: true });
+  await noLlmColEnv.registry.create(wsResearchCol, 'my-deep-research-v2');
+  const ambig = await noLlmColEnv.service.launchSession({ text: '打开 my-deep-research-v2 看一下进度' });
   assert.equal(ambig.ok, true);
   assert.equal(ambig.mode, 'candidates');
   assert.ok(ambig.candidates.some((c) => c.workspaceId === 'ws-research'));
@@ -441,12 +450,14 @@ test('panelHome 返回已完成会话与沙箱会话且 launchSession 附带 mat
   assert.match(sandboxRow.lastSummary, /已完成处理/);
 });
 
-test('LLM 路由器不可用/低置信度降级与模型档位选择优先级（create -> selectModel -> prompt）', async (t) => {
-  // 1. 路由不可用时：forceSelect=false 返回候选 + routerError；名称命中退回 fallback；forceSelect=true 进沙箱并标 routerDegraded
+test('LLM 路由器平滑沙箱兜底、数字编号识别、工作区路由配置与诊断', async (t) => {
+  // 1. 路由不可用时：无名称命中不再拦路弹 candidates，直接进沙箱并标 routerDegraded；名称命中退回 fallback
   const noLlmEnv = await setupEnv(t, { getLlm: () => null });
-  const candRes = await noLlmEnv.service.launchSession({ text: '做点通用分析' });
-  assert.equal(candRes.mode, 'candidates');
-  assert.equal(candRes.routerError, 'llm_unavailable');
+  const sbDirect = await noLlmEnv.service.launchSession({ text: '做点通用分析' });
+  assert.equal(sbDirect.mode, 'session');
+  assert.equal(sbDirect.isSandbox, true);
+  assert.equal(sbDirect.routerDegraded, true);
+  assert.equal(sbDirect.routerError, 'llm_unavailable');
 
   const fbName = await noLlmEnv.service.launchSession({ text: '帮我修改 dsh 的界面样式' });
   assert.equal(fbName.mode, 'session');
@@ -454,22 +465,92 @@ test('LLM 路由器不可用/低置信度降级与模型档位选择优先级（
   assert.equal(fbName.matchReason, 'fallback');
   assert.equal(fbName.routerDegraded, true);
 
-  const fbSandbox = await noLlmEnv.service.launchSession({ text: '做点通用分析', forceSelect: true });
-  assert.equal(fbSandbox.mode, 'session');
-  assert.equal(fbSandbox.isSandbox, true);
-  assert.equal(fbSandbox.matchReason, 'fallback');
-  assert.equal(fbSandbox.routerDegraded, true);
+  // 关闭 AI 路由开关 → 正常走沙箱，不算降级异常
+  await noLlmEnv.service.updateSettings({ modelRouting: { routerEnabled: false } });
+  const disabledRoute = await noLlmEnv.service.routeIntent({ text: '做点通用分析' });
+  assert.equal(disabledRoute.kind, 'sandbox');
+  assert.equal(disabledRoute.source, 'disabled');
+  assert.equal(Boolean(disabledRoute.routerDegraded), false);
 
-  // 2. 低置信度 (< 0.5) 返回 candidates（包括 fleet_jump forceSelect=false）
+  // 2. 低置信度 (< 0.5) 平滑进沙箱并记录 lowConfidence
   const lowConfEnv = await setupEnv(t, {
-    getLlm: () => makeFakeLlm({ workspace: 'ws-dsh', alternatives: ['ws-research'], tier: 'standard', confidence: 0.35, reason: '不确定' }),
+    getLlm: () => makeFakeLlm({ target: 1, tier: 'standard', confidence: 0.35, reason: '不确定' }),
   });
   const lowRes = await lowConfEnv.service.routeIntent({ text: '修一下那个地方' });
-  assert.equal(lowRes.kind, 'candidates');
-  assert.ok(lowRes.candidates.some((c) => c.workspaceId === 'ws-dsh'));
-  assert.ok(lowRes.candidates.some((c) => c.workspaceId === 'ws-research'));
+  assert.equal(lowRes.kind, 'sandbox');
+  assert.equal(lowRes.lowConfidence, true);
 
-  // 3. tieringEnabled=false 时返回 tier:null 且不调 selectModel；routerModel 独立生效
+  // 3. 工作区路由配置（名片 + 别名 + 话题 + 档位）+ 密钥拦截 + 数字编号路由 + 诊断
+  const numEnv = await setupEnv(t, {
+    getLlm: () => makeFakeLlm((_text, sys) => {
+      if (/车队|路由重构/.test(_text) && /2 \| dsh/.test(sys) && /别名: 车队/.test(sys)) {
+        return { target: 2, isPureNav: false, confidence: 0.94, reason: '命中工作区别名与话题' };
+      }
+      return { target: 0, isPureNav: false, confidence: 0.85, reason: '沙箱' };
+    }),
+  });
+  await assert.rejects(
+    () => numEnv.service.updateWorkspaceRouting({ workspaceId: 'ws-dsh', aliases: ['sk-1234567890abcdef1234'] }),
+    (e) => e.code === 'SECRET_DETECTED',
+  );
+  const updRt = await numEnv.service.updateWorkspaceRouting({
+    workspaceId: 'ws-dsh',
+    routingProfile: 'DSH 车队插件主仓',
+    aliases: '车队, fleet',
+    topics: '路由重构, 发射台',
+    tier: 'deep',
+  });
+  assert.equal(updRt.ok, true);
+  assert.deepEqual(updRt.aliases, ['车队', 'fleet']);
+  assert.deepEqual(updRt.topics, ['路由重构', '发射台']);
+  assert.equal(updRt.tier, 'deep');
+
+  // 别名纯导航 0ms 直达
+  const aliasPureNav = await numEnv.service.routeIntent({ text: '去车队' });
+  assert.equal(aliasPureNav.kind, 'workspace');
+  assert.equal(aliasPureNav.workspaceId, 'ws-dsh');
+  assert.equal(aliasPureNav.isPureNav, true);
+  assert.equal(aliasPureNav.source, 'name');
+
+  // 数字编号 target: 2 正确解析为 ws-dsh
+  const numHit = await numEnv.service.routeIntent({ text: '优化一下路由重构逻辑' });
+  assert.equal(numHit.kind, 'workspace');
+  assert.equal(numHit.workspaceId, 'ws-dsh');
+  assert.equal(numHit.source, 'llm');
+
+  // testModelRouting 自定义文本与人话诊断
+  const testOk = await numEnv.service.testModelRouting({ text: '优化一下路由重构逻辑' });
+  assert.equal(testOk.ok, true);
+  assert.equal(testOk.result.workspaceId, 'ws-dsh');
+  assert.equal(testOk.diagnosis, null);
+
+  // 4. route-preview 路由透传 AbortSignal 中断上游 LLM 调用
+  let sawAbort = false;
+  const abortEnv = await setupEnv(t, {
+    getLlm: () => ({
+      async prepareCall(req) {
+        return {
+          config: { provider: req.provider, model: req.model },
+          async *stream(opts) {
+            await new Promise((resolve) => {
+              if (opts.signal.aborted) { sawAbort = true; resolve(); return; }
+              opts.signal.addEventListener('abort', () => { sawAbort = true; resolve(); }, { once: true });
+            });
+          },
+        };
+      },
+    }),
+  });
+  const abortRoutes = buildRouteTable(abortEnv.service);
+  const previewRoute = abortRoutes.find((r) => r.path === '/api/superagent-fleet/route-preview');
+  const ac = new AbortController();
+  const reqPromise = previewRoute.run({ text: '长句子需要取消掉' }, {}, { url: 'http://localhost/api/superagent-fleet/route-preview', signal: ac.signal });
+  setTimeout(() => ac.abort(new Error('client cancelled')), 20);
+  const abortedResp = await (await reqPromise).json();
+  assert.equal(sawAbort, true, 'route-preview 应把 request.signal 透传到底层 LLM');
+  assert.equal(abortedResp.ok, false);
+
+  // 5. tieringEnabled=false 时返回 tier:null 且不调 selectModel；routerModel 独立生效
   const env = await setupEnv(t, {
     getLlm: () => makeFakeLlm({ workspace: 'ws-research', isPureNav: false, tier: 'fast', confidence: 0.95, reason: '快问' }),
   });
@@ -496,7 +577,7 @@ test('LLM 路由器不可用/低置信度降级与模型档位选择优先级（
   assert.deepEqual(env.sessions.calls.sequence, ['create', 'prompt']);
   assert.ok((await env.service.panelHome()).modelRouting, 'panelHome 应暴露 modelRouting 供前端控制档位展示');
 
-  // 4. 开启 tieringEnabled 后：档位选择顺序、优先级（显式 > workspaceTiers > LLM 建议）与 selectModel 失败不阻断
+  // 6. 开启 tieringEnabled 后：档位选择顺序、优先级（显式 > workspaceTiers > LLM 建议）与 selectModel 失败不阻断
   await env.service.updateSettings({
     routingRules: ['灵感类话题 → my-deep-research'],
     modelRouting: {
@@ -524,12 +605,13 @@ test('LLM 路由器不可用/低置信度降级与模型档位选择优先级（
   assert.deepEqual(env.sessions.calls.sequence, ['create', 'selectModel', 'prompt']);
   assert.equal((await env.sessions.modelCatalog()).default.model, 'deepseek-chat');
 
-  // 写入了纠正日志
+  // 写入了纠正日志（含字数与来源遥测）
   const logRaw = await (await import('node:fs/promises')).readFile(
     path.join(env.service.controlRoot, 'routing', 'route-log.jsonl'),
     'utf8',
   );
   assert.match(logRaw, /"corrected":true/);
+  assert.match(logRaw, /"textLen":/);
 
   // 未传显式 tier → 采用 workspaceTiers['ws-research'] = standard（覆盖 LLM 建议 fast）
   const rWsTier = await env.service.launchSession({ text: '继续研究' });
@@ -542,4 +624,119 @@ test('LLM 路由器不可用/低置信度降级与模型档位选择优先级（
   assert.equal(rErr.mode, 'session');
   assert.match(rErr.modelSelectError, /MODEL_BUSY/);
   assert.equal(env.sessions.calls.prompts.at(-1).text, '继续重构');
+});
+
+test('编号目录快照：LLM 在飞期间目录被换址，parse 仍用 prompt 对应的同一份数组', async (t) => {
+  // 复现 service.js 旧缺陷：prompt 用 this.#routerDirectoryEntries 构建后 await 8–10s，
+  // 期间 refreshRouterDirectoryCache()/routeIntent 头部换址会换数组；旧代码 parse 时重读属性
+  // → target:2 按新数组解析指向错误工作区。修复后必须用同一份快照。
+  let releaseStream;
+  let sysSeen = null;
+  const env = await setupEnv(t, {
+    getLlm: () => ({
+      async prepareCall(req) {
+        return {
+          config: { provider: req.provider, model: req.model },
+          async *stream(opts) {
+            sysSeen = opts.system;
+            await new Promise((resolve) => {
+              releaseStream = resolve;
+              // 兜底：断言失败也不让流挂死整个测试文件
+              if (typeof setTimeout === 'function') setTimeout(resolve, 4000).unref?.();
+            });
+            yield { type: 'text-delta', index: 0, text: JSON.stringify({ target: 2, confidence: 0.95, reason: '按编号命中' }) };
+            yield { type: 'finish', reason: { kind: 'stop' } };
+          },
+        };
+      },
+    }),
+  });
+
+  // 首次 routeIntent：prompt 目录为 [1 | my-deep-research, 2 | dsh]，LLM 挂起。
+  const p1 = env.service.routeIntent({ text: '优化一下路由重构逻辑' });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.ok(sysSeen, 'LLM 已被调用');
+  assert.match(sysSeen, /1 \| my-deep-research/);
+  assert.match(sysSeen, /2 \| dsh/);
+
+  // 在 LLM 挂起窗口内换目录：unadopt ws-research → #routerDirectoryEntries 由
+  // [my-deep-research, dsh] 变成 [dsh]（refreshRouterDirectoryCache 换数组 + 清缓存）。
+  // 旧缺陷代码在 parse 时重读该属性 → target:2 越界 → ROUTER_PARSE_FAILED → 平滑兜底沙箱。
+  await env.service.unadoptWorkspace({ workspaceId: 'ws-research' });
+
+  // 释放首次 LLM：target:2 必须仍按 prompt 当时的目录快照解析为 ws-dsh。
+  releaseStream();
+  const res = await p1;
+  assert.equal(res.workspaceId, 'ws-dsh', '在飞 LLM 的 target:2 必须按 prompt 当时的目录解析，不得错位');
+  assert.equal(res.source, 'llm');
+});
+
+test('launchSession 透传 AbortSignal：launch 路径的 routeIntent 可被外部中断', async (t) => {
+  let sawAbort = false;
+  const env = await setupEnv(t, {
+    getLlm: () => ({
+      async prepareCall(req) {
+        return {
+          config: { provider: req.provider, model: req.model },
+          async *stream(opts) {
+            await new Promise((resolve) => {
+              if (opts.signal.aborted) { sawAbort = true; resolve(); return; }
+              opts.signal.addEventListener('abort', () => { sawAbort = true; resolve(); }, { once: true });
+            });
+          },
+        };
+      },
+    }),
+  });
+  const routes = buildRouteTable(env.service);
+  const launchRoute = routes.find((r) => r.path === '/api/superagent-fleet/launch');
+  const ac = new AbortController();
+  const p = launchRoute.run({ text: '需要被取消的长任务' }, {}, { url: 'http://localhost/api/superagent-fleet/launch', signal: ac.signal });
+  setTimeout(() => ac.abort(new Error('user closed launcher')), 20);
+  const resp = await (await p).json();
+  assert.equal(sawAbort, true, 'launch 应把 request.signal 透传到 routeIntent → callRouterModel');
+  assert.equal(resp.ok, false);
+});
+
+test('single-flight 连坐：preview abort 时 launch 侧收到带 routerCode 的 LLM_ABORTED 而非 LLM_CALL_ERROR', async (t) => {
+  // 复现 llm-router.js 旧缺陷：onExternalAbort 用 new Error('LLM_ABORTED')（无 routerCode），
+  // 同一 in-flight 的 launch 无 signal 不重抛 → 被误分类 LLM_CALL_ERROR。修复后 err.routerCode='LLM_ABORTED'。
+  let sawAbort = false;
+  const env = await setupEnv(t, {
+    getLlm: () => ({
+      async prepareCall(req) {
+        return {
+          config: { provider: req.provider, model: req.model },
+          async *stream(opts) {
+            await new Promise((resolve) => {
+              if (opts.signal.aborted) { sawAbort = true; resolve(); return; }
+              opts.signal.addEventListener('abort', () => { sawAbort = true; resolve(); }, { once: true });
+            });
+          },
+        };
+      },
+    }),
+  });
+  // 先起 preview（带 signal，可被 abort），launch 共享同一 in-flight（cleanText 相同）。
+  const routes = buildRouteTable(env.service);
+  const previewRoute = routes.find((r) => r.path === '/api/superagent-fleet/route-preview');
+  const previewAc = new AbortController();
+  const previewP = previewRoute.run({ text: '同一个查询文本' }, {}, { url: 'http://localhost/api/superagent-fleet/route-preview', signal: previewAc.signal });
+  // launch 直接调 service（不带 signal，走 routeIntent 共享 promise）。
+  const launchP = env.service.launchSession({ text: '同一个查询文本' });
+  await new Promise((r) => setTimeout(r, 30));
+  previewAc.abort(new Error('preview unmounted'));
+  const [previewResp, launchRes] = await Promise.all([
+    (await previewP).json(),
+    launchP,
+  ]);
+  assert.equal(previewResp.ok, false);
+  assert.equal(sawAbort, true);
+  // launch 侧 abort 后平滑降级，且 routerErrorCode 应是 LLM_ABORTED 而非 LLM_CALL_ERROR。
+  assert.equal(launchRes.isSandbox, true);
+  const logRaw = await (await import('node:fs/promises')).readFile(
+    path.join(env.service.controlRoot, 'routing', 'route-log.jsonl'),
+    'utf8',
+  );
+  assert.match(logRaw, /"routerErrorCode":"LLM_ABORTED"/);
 });

@@ -269,3 +269,60 @@ test('守卫放宽：sessions 不可用或会话不存在时拒绝（fail-closed
   assert.equal(missing.reason, 'session-not-found');
   assert.equal(sessions.store.has('session-ghost'), false);
 });
+
+// ── 2026-12-03 路由器/启动器评审回归（v0.4.5）────────────────────────────
+import { ROUTES } from '../../host/routes.js';
+
+const routeOf = (p) => ROUTES.find((r) => r.path === p);
+
+test('评审 R7：route-preview 的 timeoutMs 被钳制到 [0, ROUTE_PREVIEW_TIMEOUT_MAX_MS]', async () => {
+  const seen = [];
+  const stub = { routeIntent: async (o) => { seen.push(o.timeoutMs); return { kind: 'sandbox', workspaceId: 'sandbox' }; } };
+  const route = routeOf('/api/superagent-fleet/route-preview');
+  assert.ok(route, 'route-preview 必须注册');
+  for (const body of [
+    { text: 'x', timeoutMs: 999999 }, { text: 'x', timeoutMs: -5 }, { text: 'x', timeoutMs: 1200 },
+    { text: 'x' }, { text: 'x', timeoutMs: Number.NaN }, { text: 'x', timeoutMs: '8000' },
+  ]) {
+    await route.handler(stub, body, {});
+  }
+  assert.deepEqual(seen, [30000, 0, 1200, 8000, 8000, 8000], '超大/负值/非数字都必须被服务端钳制');
+});
+
+test('评审 R2：launch 路由把 request.signal 透传给 launchSession（宿主缺 signal 也不炸）', async () => {
+  const captured = [];
+  const stub = { launchSession: async (b, opts) => { captured.push(opts); return { ok: true }; } };
+  const route = routeOf('/api/superagent-fleet/launch');
+  assert.ok(route, 'launch 必须注册');
+  const ac = new AbortController();
+  await route.handler(stub, { text: 'x' }, { signal: ac.signal });
+  assert.equal(captured[0].signal, ac.signal);
+  await route.handler(stub, { text: 'x' }, {});
+  assert.equal(captured[1].signal, undefined);
+});
+
+test('评审 R2/R3：client 启动器有重入守卫，且陈旧 LLM 预览受 routerEnabled/minChars 门槛', async () => {
+  const client = await readFile(new URL('../../client.js', import.meta.url), 'utf8');
+  // 重入守卫：任何重复 launch（含 pending 期间的「直接进沙箱」逃逸）一律吞掉。
+  assert.match(client, /if \(launchInFlightRef\.current\) return;/);
+  assert.match(client, /launchInFlightRef\.current = true;/);
+  assert.match(client, /finally \{\s*launchInFlightRef\.current = false;/);
+  // 采用侧门槛：关掉路由或文本低于 minChars，旧预览不得再被采用。
+  assert.match(client, /if \(!routerEnabled \|\| cleanText\.length < minChars\) return null;/);
+  // 触发侧门槛：同上，且在门槛变化时作废旧预览。
+  assert.match(client, /\[selectedTarget, cleanText, isPureNameShortcut, routerEnabled, minChars\]/);
+  assert.match(client, /if \(!cleanText \|\| !routerEnabled \|\| cleanText\.length < minChars \|\| isPureNameShortcut\)/);
+});
+
+test('评审 R4/R5/R6：providerCode 贯通 + finishReason 可读降级 + abort 统一 routerCode', async () => {
+  const router = await readFile(new URL('../../host/llm-router.js', import.meta.url), 'utf8');
+  const service = await readFile(new URL('../../host/service.js', import.meta.url), 'utf8');
+  assert.match(router, /err\.providerCode = failureCode;/);
+  assert.match(service, /routerProviderCode = typeof err\?\.providerCode/);
+  assert.match(service, /providerCode: routerProviderCode/);
+  assert.match(service, /routerProviderCode: routedProviderCode/);
+  assert.match(router, /err\.routerCode = 'LLM_ABORTED';/);
+  assert.match(service, /routerErrCode = typeof err\?\.routerCode === 'string'/);
+  // 死分支已删：launchSession 不再判断从不存在的 kind==='unavailable'
+  assert.doesNotMatch(service, /routed\.kind === 'unavailable'/);
+});

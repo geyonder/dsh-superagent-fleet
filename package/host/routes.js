@@ -3,14 +3,35 @@
 
 const NO_STORE = { 'cache-control': 'no-store' };
 
+// route-preview 的 timeoutMs 钳制上界：服务端 callRouterModel 定时器随其放大，
+// 任何内部调用方传超大值都会把 LLM 调用挂住。
+const ROUTE_PREVIEW_TIMEOUT_MAX_MS = 30000;
+
 export const ROUTES = [
   { method: 'GET', path: '/api/superagent-fleet/status', handler: (s) => s.status() },
   { method: 'POST', path: '/api/superagent-fleet/init', handler: (s, b) => s.initialize(b) },
   { method: 'GET', path: '/api/superagent-fleet/home', handler: (s) => s.panelHome() },
-  { method: 'POST', path: '/api/superagent-fleet/launch', handler: (s, b) => s.launchSession(b) },
-  { method: 'POST', path: '/api/superagent-fleet/route-preview', handler: (s, b) => s.routeIntent({ text: typeof b?.text === 'string' ? b.text : '', timeoutMs: typeof b?.timeoutMs === 'number' ? b.timeoutMs : 5000 }) },
+  { method: 'POST', path: '/api/superagent-fleet/launch', handler: (s, b, r) => s.launchSession(b, { signal: r?.signal }) },
+  {
+    method: 'POST',
+    path: '/api/superagent-fleet/route-preview',
+    handler: (s, b, r) => s.routeIntent({
+      text: typeof b?.text === 'string' ? b.text : '',
+      timeoutMs: typeof b?.timeoutMs === 'number' && Number.isFinite(b.timeoutMs)
+        ? Math.min(Math.max(b.timeoutMs, 0), ROUTE_PREVIEW_TIMEOUT_MAX_MS)
+        : 8000,
+      signal: r?.signal,
+    }),
+  },
   { method: 'GET', path: '/api/superagent-fleet/model-routing/status', handler: (s) => s.getModelRoutingStatus() },
-  { method: 'POST', path: '/api/superagent-fleet/model-routing/test', handler: (s) => s.testModelRouting() },
+  {
+    method: 'POST',
+    path: '/api/superagent-fleet/model-routing/test',
+    handler: (s, b, r) => s.testModelRouting({
+      text: typeof b?.text === 'string' ? b.text : undefined,
+      signal: r?.signal,
+    }),
+  },
   {
     method: 'GET',
     path: '/api/superagent-fleet/jump-poll',
@@ -30,6 +51,7 @@ export const ROUTES = [
   { method: 'POST', path: '/api/superagent-fleet/workspaces/memory-preview', handler: (s, b) => s.previewInitWorkspaceMemory(b) },
   { method: 'POST', path: '/api/superagent-fleet/workspaces/memory-init', handler: (s, b) => s.initWorkspaceMemory(b) },
   { method: 'POST', path: '/api/superagent-fleet/workspaces/profile-refresh', handler: (s, b) => s.refreshWorkspaceProfile(b) },
+  { method: 'POST', path: '/api/superagent-fleet/workspaces/routing', handler: (s, b) => s.updateWorkspaceRouting(b) },
   { method: 'POST', path: '/api/superagent-fleet/workspace/dream', handler: (s, b) => s.dreamWorkspace(b) },
 
   // 设置
