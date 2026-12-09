@@ -351,51 +351,50 @@ test('panelHome 全景提取 .memory/NOW.md 与 0-Token 行动建议 + advisor �
   assert.ok(home.suggestions.some((s) => s.kind === 'waiting' && s.sessionId === sWait.sessionId));
   assert.ok(home.suggestions.some((s) => s.kind === 'memory-todo' && s.workspaceId === 'ws-research'));
 
-  // 智能参谋生成：假会话未回复时快速安全降级为 deterministic 简报
+  // 智能参谋生成：无 getLlm 时安全降级为 deterministic 简报，且不创建任何 [fleet-internal] 会话
+  const beforeCount = sessions.store.size;
   const briefing = await service.generateSmartBriefing({ timeoutMs: 100 });
   assert.equal(briefing.ok, true);
   assert.equal(briefing.source, 'deterministic');
   assert.ok(Array.isArray(briefing.items) && briefing.items.length >= 1);
+  assert.equal(sessions.store.size, beforeCount, '绝不创建 [fleet-internal] 临时会话');
 
-  // 智能参谋 LLM JSON 解析路径验证
-  const origPrompt = sessions.prompt;
-  sessions.prompt = async (req) => {
-    const res = await origPrompt(req);
-    const s = sessions.store.get(req.sessionId);
-    s.running = false;
-    s.events.push({
-      event: {
-        seq: s.events.length + 1,
-        type: 'assistant/message',
-        data: {
-          message: {
-            content: [{
-              type: 'text',
-              text: JSON.stringify({
-                headline: '优先响应 DSH 等待审批的迁移提问，其次推进 my-deep-research',
-                items: [
-                  {
-                    priority: 'high',
-                    workspaceId: 'ws-research',
-                    title: '补齐 arXiv API 重试退避',
-                    reason: '来自 NOW.md 待办',
-                    prompt: '推进 arXiv API 重试退避实现',
-                  },
-                ],
-              }),
-            }],
-          },
+  // 智能参谋 LLM JSON 解析路径验证（通过 getLlm 轻调 llm.prepareCall）
+  service.getLlm = () => ({
+    async prepareCall() {
+      return {
+        config: { provider: 'mock', model: 'fast-1' },
+        async *stream() {
+          yield {
+            type: 'text-delta',
+            text: JSON.stringify({
+              headline: '优先响应 DSH 等待审批的迁移提问，其次推进 my-deep-research',
+              items: [
+                {
+                  priority: 'high',
+                  workspaceId: 'ws-research',
+                  title: '补齐 arXiv API 重试退避',
+                  reason: '来自 NOW.md 跨仓信号',
+                  prompt: '推进 arXiv API 重试退避实现',
+                },
+              ],
+            }),
+          };
+          yield { type: 'finish', reason: { kind: 'stop' } };
         },
-      },
-    });
-    return res;
-  };
-  const llmBriefing = await service.generateSmartBriefing({ timeoutMs: 1000 });
-  sessions.prompt = origPrompt;
+      };
+    },
+  });
+  await service.updateSettings({
+    modelRouting: { routerModel: { provider: 'mock', model: 'fast-1' } },
+  });
+  const llmBriefing = await service.generateSmartBriefing({ timeoutMs: 1000, force: true });
+  service.getLlm = null;
   assert.equal(llmBriefing.ok, true);
   assert.equal(llmBriefing.source, 'llm');
   assert.match(llmBriefing.headline, /my-deep-research/);
   assert.equal(llmBriefing.items[0].workspaceId, 'ws-research');
+  assert.equal(sessions.store.size, beforeCount, 'LLM 参谋路径同样不得创建临时会话');
 
   // project Bot 直聊不再报错 CHAT_UNSUPPORTED
   const projBotId = researchProj.projectBotId;

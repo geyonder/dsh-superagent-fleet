@@ -356,6 +356,9 @@ export class FleetHome {
         globalMemoryRoot: null,
         sandboxWorkspacePath: null,
         defaultHomeScreen: true,
+        autoUpdateNowEnabled: true,
+        meProfileInjectEnabled: true,
+        brainSearchBackend: 'fts5',
         adoptedWorkspaces: {},
         ignoredWorkspacePaths: [],
         agentsVersion: null,
@@ -375,6 +378,9 @@ export class FleetHome {
         ? value.sandboxWorkspacePath.trim()
         : null,
       defaultHomeScreen: value.defaultHomeScreen !== false,
+      autoUpdateNowEnabled: value.autoUpdateNowEnabled !== false,
+      meProfileInjectEnabled: value.meProfileInjectEnabled !== false,
+      brainSearchBackend: value.brainSearchBackend === 'qmd' ? 'qmd' : 'fts5',
       adoptedWorkspaces: isRecord(value.adoptedWorkspaces) ? value.adoptedWorkspaces : {},
       ignoredWorkspacePaths: Array.isArray(value.ignoredWorkspacePaths) ? value.ignoredWorkspacePaths : [],
       // null = 从未写过规则文件；写入时记录 AGENTS_DOC_VERSION。

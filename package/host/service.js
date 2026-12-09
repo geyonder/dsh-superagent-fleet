@@ -39,6 +39,23 @@ import {
   callRouterModel,
   parseRouterOutput,
 } from './llm-router.js';
+import {
+  ScoutManager,
+  buildScoutApprovalPrompt,
+  buildScoutPrompt,
+  runFleetGitInspect,
+} from './scout.js';
+import { RelayManager } from './relay.js';
+import { ChiefSignalDismissStore } from './chief-signals.js';
+import {
+  appendBulletToMeContent,
+  MeProposalStore,
+  observeCommanderSignals,
+  readMeProfile,
+  renderMePromptSection,
+  writeMeProfile,
+} from './commander-observer.js';
+import { BrainIndex, detectQmd, searchViaQmd } from './brain-index.js';
 
 const MAX_LAUNCH_TEXT_CHARS = 8000;
 const JUMP_TTL_MS = 60_000;
@@ -191,7 +208,7 @@ function extractAssistantText(data) {
 }
 
 export class SuperagentFleetService {
-  constructor({ controlRoot, sessions, now, workspaceRegistry, getSchedule, getLlm, pulseGitRunner } = {}) {
+  constructor({ controlRoot, sessions, now, workspaceRegistry, getSchedule, getLlm, pulseGitRunner, scout, relay } = {}) {
     if (controlRoot !== undefined && (typeof controlRoot !== 'string' || !path.isAbsolute(controlRoot))) {
       throw new FleetServiceError('INVALID_INPUT', 'controlRoot must be an absolute path when provided');
     }
@@ -215,6 +232,12 @@ export class SuperagentFleetService {
     this.#summaryCache = new Map();
     this.#internalSessionIds = new Set();
     this.#botGrants = new SessionBotGrantStore({ controlRoot: this.controlRoot, now: this.now });
+    this.#scout = new ScoutManager({ controlRoot: this.controlRoot, now: this.now, ...(scout ?? {}) });
+    this.#relay = new RelayManager({ controlRoot: this.controlRoot, now: this.now, ...(relay ?? {}) });
+    this.#chiefDismiss = new ChiefSignalDismissStore({ controlRoot: this.controlRoot, now: this.now });
+    this.#meProposals = new MeProposalStore({ controlRoot: this.controlRoot, now: this.now });
+    this.#brainIndex = new BrainIndex({ controlRoot: this.controlRoot, now: this.now });
+    this.#mePromptCache = '';
     this.#lastRouterDiagnostic = null;
     this.redactionCache = null;
   }
@@ -229,7 +252,393 @@ export class SuperagentFleetService {
   #summaryCache;
   #internalSessionIds;
   #botGrants;
+  #scout;
+  #relay;
+  #chiefDismiss;
+  #meProposals;
+  #brainIndex;
+  #mePromptCache;
   #lastRouterDiagnostic;
+
+  get brainIndex() {
+    return this.#brainIndex;
+  }
+
+  get scout() {
+    return this.#scout;
+  }
+
+  get relay() {
+    return this.#relay;
+  }
+
+  async listRelays({ includeClosed = false } = {}) {
+    return this.#relay.listRelays({ includeClosed: Boolean(includeClosed) });
+  }
+
+  async processRelayIdleSession(sessionId) {
+    return this.#relay.processIdleSession(this, sessionId);
+  }
+
+  async undoRelayNow({ relayId, force = false } = {}) {
+    if (typeof relayId !== 'string' || !relayId.trim()) {
+      throw new FleetServiceError('INVALID_INPUT', 'relayId is required');
+    }
+    const relay = await this.#relay.undoNowUpdate({ relayId: relayId.trim(), force: force === true });
+    return { ok: true, relay };
+  }
+
+  async applyRelayNow({ relayId } = {}) {
+    if (typeof relayId !== 'string' || !relayId.trim()) {
+      throw new FleetServiceError('INVALID_INPUT', 'relayId is required');
+    }
+    const relay = await this.#relay.applyPendingNow({ relayId: relayId.trim() });
+    return { ok: true, relay };
+  }
+
+  async dismissRelay({ relayId } = {}) {
+    if (typeof relayId !== 'string' || !relayId.trim()) {
+      throw new FleetServiceError('INVALID_INPUT', 'relayId is required');
+    }
+    const relay = await this.#relay.dismissRelay({ relayId: relayId.trim() });
+    return { ok: true, relay };
+  }
+
+  async getDismissedChiefSignals() {
+    return this.#chiefDismiss.activeSet();
+  }
+
+  async listChiefSignals() {
+    const home = await this.panelHome();
+    return {
+      ok: true,
+      signals: home.chiefSignals ?? [],
+      fingerprint: home.chiefFingerprint ?? '',
+    };
+  }
+
+  async dismissChiefSignal({ signalId } = {}) {
+    if (typeof signalId !== 'string' || !signalId.trim()) {
+      throw new FleetServiceError('INVALID_INPUT', 'signalId is required');
+    }
+    return this.#chiefDismiss.dismiss(signalId.trim());
+  }
+
+  // ---------- v0.7.0 ME.md 主理人活画像与品味观察 ----------
+
+  async refreshMePromptCache() {
+    try {
+      const settings = await this.home.readSettings();
+      if (settings.meProfileInjectEnabled === false) {
+        this.#mePromptCache = '';
+        return '';
+      }
+      const globalMemoryRoot = this.home.effectiveGlobalMemoryRoot(settings);
+      const profile = await readMeProfile({ globalMemoryRoot });
+      this.#mePromptCache = profile.hasSubstantiveContent ? renderMePromptSection(profile.content) : '';
+      return this.#mePromptCache;
+    } catch {
+      this.#mePromptCache = '';
+      return '';
+    }
+  }
+
+  readCommanderMeSection(context) {
+    const sessionId = context?.agent?.session?.id;
+    if (typeof sessionId === 'string' && this.isInternalSession(sessionId)) return '';
+    return this.#mePromptCache;
+  }
+
+  async getMeProfile() {
+    const settings = await this.home.readSettings();
+    const globalMemoryRoot = this.home.effectiveGlobalMemoryRoot(settings);
+    const profile = await readMeProfile({ globalMemoryRoot });
+    return {
+      ok: true,
+      ...profile,
+      injectEnabled: settings.meProfileInjectEnabled !== false,
+    };
+  }
+
+  async updateMeProfile({ content, injectEnabled } = {}) {
+    if (injectEnabled !== undefined) {
+      await this.updateSettings({ meProfileInjectEnabled: injectEnabled !== false });
+    }
+    const settings = await this.home.readSettings();
+    const globalMemoryRoot = this.home.effectiveGlobalMemoryRoot(settings);
+    let result = null;
+    if (content !== undefined) {
+      result = await writeMeProfile({
+        controlRoot: this.controlRoot,
+        globalMemoryRoot,
+        content,
+        now: this.now,
+      });
+    } else {
+      result = await readMeProfile({ globalMemoryRoot });
+    }
+    await this.refreshMePromptCache();
+    return {
+      ok: true,
+      ...result,
+      injectEnabled: settings.meProfileInjectEnabled !== false,
+    };
+  }
+
+  async listMeProposals({ status = 'pending' } = {}) {
+    const proposals = await this.#meProposals.list({ status });
+    return { ok: true, proposals };
+  }
+
+  async observeCommanderTaste() {
+    const settings = await this.home.readSettings();
+    const workspaces = await this.#listUserWorkspaces(settings);
+    const scoutRuns = await this.#scout.listRuns({ includeClosed: true }).catch(() => []);
+    const llm = typeof this.getLlm === 'function' ? this.getLlm() : null;
+    let modelSelection = settings.modelRouting?.routerModel ?? null;
+    if (!modelSelection && typeof this.sessions?.modelCatalog === 'function') {
+      modelSelection = (await this.sessions.modelCatalog().catch(() => null))?.default ?? null;
+    }
+    const candidates = await observeCommanderSignals({
+      controlRoot: this.controlRoot,
+      workspaces,
+      scoutRuns,
+      now: this.now,
+      redactText: (t) => this.redactText(t),
+      llm,
+      modelSelection,
+    });
+    const added = await this.#meProposals.addMany(candidates);
+    const allPending = await this.#meProposals.list({ status: 'pending' });
+    return {
+      ok: true,
+      addedCount: added.length,
+      added,
+      proposals: allPending,
+    };
+  }
+
+  async applyMeProposal({ proposalId } = {}) {
+    if (typeof proposalId !== 'string' || !proposalId.trim()) {
+      throw new FleetServiceError('INVALID_INPUT', 'proposalId is required');
+    }
+    const list = await this.#meProposals.list({ status: 'all' });
+    const prop = list.find((p) => p.id === proposalId.trim());
+    if (!prop) {
+      throw new FleetServiceError('PROPOSAL_NOT_FOUND', `ME proposal not found: ${proposalId}`);
+    }
+    if (prop.status !== 'pending') {
+      throw new FleetServiceError('PROPOSAL_ALREADY_CLOSED', `ME proposal already ${prop.status}`);
+    }
+
+    if (prop.kind === 'bot_upgrade' && prop.botDraft) {
+      const created = await this.createFleetBot({
+        kind: 'expert',
+        name: prop.botDraft.name,
+        description: prop.botDraft.description,
+        instructions: prop.botDraft.instructions,
+        userConfirmed: true,
+      });
+      const updated = await this.#meProposals.markStatus(prop.id, 'applied');
+      return { ok: true, proposal: updated, bot: created.bot ?? null };
+    }
+
+    const settings = await this.home.readSettings();
+    const globalMemoryRoot = this.home.effectiveGlobalMemoryRoot(settings);
+    const current = await readMeProfile({ globalMemoryRoot });
+    const nextContent = appendBulletToMeContent(current.content, {
+      section: prop.section,
+      bullet: prop.proposedRule || prop.title,
+    });
+    const written = await writeMeProfile({
+      controlRoot: this.controlRoot,
+      globalMemoryRoot,
+      content: nextContent,
+      now: this.now,
+    });
+    await this.refreshMePromptCache();
+    const updated = await this.#meProposals.markStatus(prop.id, 'applied');
+    return { ok: true, proposal: updated, profile: written };
+  }
+
+  async rejectMeProposal({ proposalId } = {}) {
+    if (typeof proposalId !== 'string' || !proposalId.trim()) {
+      throw new FleetServiceError('INVALID_INPUT', 'proposalId is required');
+    }
+    const updated = await this.#meProposals.markStatus(proposalId.trim(), 'rejected');
+    return { ok: true, proposal: updated };
+  }
+
+  // ---------- v0.8.0 Brain 索引与可选 qmd 只读检索 ----------
+
+  async getBrainStatus() {
+    const settings = await this.home.readSettings();
+    const idxStatus = await this.#brainIndex.status();
+    const qmd = await detectQmd();
+    return {
+      ok: true,
+      backend: settings.brainSearchBackend ?? 'fts5',
+      qmd,
+      index: idxStatus,
+      mcpCommand: 'fleet-brain-mcp',
+      mcpArgs: ['--control-root', this.controlRoot],
+    };
+  }
+
+  async reindexBrain() {
+    const settings = await this.home.readSettings();
+    const globalMemoryRoot = this.home.effectiveGlobalMemoryRoot(settings);
+    const workspaces = await this.#listUserWorkspaces(settings);
+    const bots = await this.home.listBots().catch(() => []);
+    const res = await this.#brainIndex.reindex({
+      globalMemoryRoot,
+      workspaces,
+      bots,
+      resolveBotDir: (b) => memOps.resolveBotWorkspacePath(this, b),
+      redactText: (t) => this.redactText(t),
+    });
+    return { ok: true, ...res };
+  }
+
+  async searchBrain({ query, workspaceId = null, kind = null, limit = 8 } = {}) {
+    const settings = await this.home.readSettings();
+    const backend = settings.brainSearchBackend ?? 'fts5';
+    if (backend === 'qmd') {
+      const qmd = await detectQmd();
+      if (qmd.available) {
+        const qRes = await searchViaQmd(query, { limit });
+        if (qRes.ok) return qRes;
+      }
+    }
+    const st = await this.#brainIndex.status();
+    if (!st.exists || st.docCount === 0) {
+      await this.reindexBrain().catch(() => {});
+    }
+    return this.#brainIndex.search(query, { workspaceId, kind, limit });
+  }
+
+  isScoutSession(sessionId) {
+    return this.#scout.isScouting(sessionId);
+  }
+
+  async listScoutRuns({ includeClosed = false } = {}) {
+    return this.#scout.listRuns({ includeClosed: Boolean(includeClosed) });
+  }
+
+  async submitScoutReport({ sessionId, report } = {}) {
+    if (typeof sessionId !== 'string' || !sessionId) {
+      throw new FleetServiceError('INVALID_INPUT', 'sessionId is required to submit scout report');
+    }
+    const run = await this.#scout.submitReport({ sessionId, reportInput: report });
+    return { ok: true, run };
+  }
+
+  async finalizeScoutOnIdle(sessionId) {
+    if (typeof sessionId !== 'string' || !sessionId) return null;
+    if (!this.#scout.isScouting(sessionId)) return null;
+    let fallbackSummary = '';
+    try {
+      if (this.sessions && typeof this.sessions.events === 'function') {
+        const res = await this.sessions.events({ sessionId, maxMessages: 30 });
+        const records = (res?.records ?? []).slice().sort((a, b) => (b?.event?.seq ?? 0) - (a?.event?.seq ?? 0));
+        for (const r of records) {
+          if (r?.event?.type === 'assistant/message') {
+            const text = extractAssistantText(r.event.data);
+            if (text) {
+              fallbackSummary = await this.redactText(text);
+              break;
+            }
+          }
+        }
+      }
+      if (!fallbackSummary) {
+        const cached = await this.readSessionSummaryCached(sessionId);
+        if (typeof cached === 'string' && cached) {
+          fallbackSummary = cached;
+        }
+      }
+    } catch {
+      // 忽略读取失败
+    }
+    return this.#scout.finalizeOnIdle({ sessionId, fallbackSummary });
+  }
+
+  async approveScoutRun({ runId, optionId = null, extraInstruction = '' } = {}) {
+    if (typeof runId !== 'string' || !runId.trim()) {
+      throw new FleetServiceError('INVALID_INPUT', 'runId is required');
+    }
+    const existing = this.#scout.getById(runId.trim());
+    if (!existing) {
+      throw new FleetServiceError('SCOUT_NOT_FOUND', `Scout run not found: ${runId}`);
+    }
+    const chosenOption = optionId && Array.isArray(existing.report?.options)
+      ? existing.report.options.find((o) => o.id === optionId) ?? null
+      : (Array.isArray(existing.report?.options)
+        ? existing.report.options.find((o) => o.recommended) ?? existing.report.options[0] ?? null
+        : null);
+
+    const run = await this.#scout.markApproved({
+      runId: existing.id,
+      optionId: chosenOption?.id ?? (typeof optionId === 'string' ? optionId : null),
+    });
+
+    const sessions = this.requireSessions();
+    const promptText = buildScoutApprovalPrompt({
+      run,
+      option: chosenOption,
+      extraInstruction,
+    });
+    await sessions.prompt({
+      sessionId: run.sessionId,
+      requestId: newRequestId(),
+      mode: 'queue',
+      text: promptText,
+    });
+
+    return {
+      ok: true,
+      run,
+      sessionId: run.sessionId,
+      workspaceId: run.workspaceId,
+      workspaceName: run.workspaceName,
+    };
+  }
+
+  async dismissScoutRun({ runId } = {}) {
+    if (typeof runId !== 'string' || !runId.trim()) {
+      throw new FleetServiceError('INVALID_INPUT', 'runId is required');
+    }
+    const run = await this.#scout.dismissRun({ runId: runId.trim() });
+    return { ok: true, run };
+  }
+
+  async inspectWorkspaceGit({ sessionId = null, workspaceId = null, subcommand = 'status', target = '', limit = 10 } = {}) {
+    let cwd = null;
+    if (typeof workspaceId === 'string' && workspaceId.trim()) {
+      const discovered = await this.listDiscoveredWorkspaces();
+      const ws = discovered.find((w) => w.id === workspaceId.trim() || w.title === workspaceId.trim());
+      if (!ws?.path) {
+        throw new FleetServiceError('WORKSPACE_NOT_FOUND', `workspace not found: ${workspaceId}`);
+      }
+      cwd = ws.path;
+    } else if (typeof sessionId === 'string' && sessionId) {
+      const scoutRun = this.#scout.getBySessionId(sessionId);
+      if (scoutRun?.workspacePath) {
+        cwd = scoutRun.workspacePath;
+      } else if (this.workspaceRegistry && typeof this.workspaceRegistry.list === 'function') {
+        const ws = this.workspaceRegistry.list().find((w) => Array.isArray(w.sessionIds) && w.sessionIds.includes(sessionId));
+        if (ws?.path) cwd = ws.path;
+      }
+      if (!cwd && this.sessions && typeof this.sessions.get === 'function') {
+        const meta = await this.sessions.get(sessionId).catch(() => null);
+        if (meta?.cwd) cwd = meta.cwd;
+      }
+    }
+    if (!cwd) {
+      throw new FleetServiceError('WORKSPACE_NOT_FOUND', 'Unable to resolve workspace path for git inspect');
+    }
+    return runFleetGitInspect({ cwd, subcommand, target, limit });
+  }
 
   markInternalSession(sessionId) {
     if (typeof sessionId === 'string' && sessionId) {
@@ -814,11 +1223,33 @@ export class SuperagentFleetService {
     return { ok: true, settings: await this.home.readSettings(), controlRoot: this.controlRoot };
   }
 
-  async updateSettings({ defaultHomeScreen, adoptedWorkspaces, ignoredWorkspacePaths, sensitivePaths, routingRules, modelRouting } = {}) {
+  async updateSettings({
+    defaultHomeScreen,
+    autoUpdateNowEnabled,
+    meProfileInjectEnabled,
+    brainSearchBackend,
+    adoptedWorkspaces,
+    ignoredWorkspacePaths,
+    sensitivePaths,
+    routingRules,
+    modelRouting,
+  } = {}) {
     const current = await this.home.readSettings();
     const next = { ...current };
     if (defaultHomeScreen !== undefined) {
       next.defaultHomeScreen = defaultHomeScreen !== false;
+    }
+    if (autoUpdateNowEnabled !== undefined) {
+      next.autoUpdateNowEnabled = autoUpdateNowEnabled !== false;
+    }
+    if (meProfileInjectEnabled !== undefined) {
+      next.meProfileInjectEnabled = meProfileInjectEnabled !== false;
+    }
+    if (brainSearchBackend !== undefined) {
+      if (brainSearchBackend !== 'fts5' && brainSearchBackend !== 'qmd') {
+        throw new FleetServiceError('INVALID_INPUT', 'brainSearchBackend must be fts5 or qmd');
+      }
+      next.brainSearchBackend = brainSearchBackend;
     }
     if (adoptedWorkspaces !== undefined) {
       if (typeof adoptedWorkspaces !== 'object' || adoptedWorkspaces === null || Array.isArray(adoptedWorkspaces)) {
@@ -1268,6 +1699,7 @@ export class SuperagentFleetService {
     botIds = [],
     expertBotIds = [],
     draftOnly = false,
+    scout = false,
     forceSelect = false,
     originSessionId = null,
     tier = null,
@@ -1278,6 +1710,10 @@ export class SuperagentFleetService {
       throw new FleetServiceError('INVALID_INPUT', 'text must be a string');
     }
     const cleanText = String(text ?? '').trim();
+    const isScout = scout === true;
+    if (isScout && !cleanText) {
+      throw new FleetServiceError('INVALID_INPUT', 'text is required when launching scout mode');
+    }
     if (cleanText.length > MAX_LAUNCH_TEXT_CHARS) {
       throw new FleetServiceError('INVALID_INPUT', `text exceeds ${MAX_LAUNCH_TEXT_CHARS} chars`);
     }
@@ -1443,9 +1879,9 @@ export class SuperagentFleetService {
       }).catch(() => {});
     };
 
-    // 3. 分支一：空白会话 / 仅预填草稿（不发废话消息；已知限制：不建会话无法提前 selectModel）
+    // 3. 分支一：空白会话 / 仅预填草稿（Scout 模式不走空白分支）
     const attachedBotsSummary = resolvedBots.map((b) => ({ id: b.id, name: b.name, kind: b.kind }));
-    if (draftOnly === true || (isPureNav && resolvedBots.length === 0)) {
+    if (!isScout && (draftOnly === true || (isPureNav && resolvedBots.length === 0))) {
       const botNamesPrefix = resolvedBots.map((b) => `@${b.name}`).join(' ');
       const draftPrompt = draftOnly === true ? [botNamesPrefix, cleanText].filter(Boolean).join(' ') : '';
       await recordRouteDecision(null);
@@ -1468,10 +1904,11 @@ export class SuperagentFleetService {
       return { ok: true, ...payload };
     }
 
-    // 4. 分支二：创建干净原生会话 -> 按档位选模型 -> 发送纯净用户消息
+    // 4. 分支二：创建干净原生会话 -> 按档位选模型 -> 发送纯净用户消息（或先遣只读探路指令）
     const sessions = this.requireSessions();
     const created = await sessions.create({ workspaceId: target.id });
-    const sessionTitle = (cleanText.split('\n')[0] || target.title).slice(0, 50);
+    const rawTitle = (cleanText.split('\n')[0] || target.title).slice(0, isScout ? 44 : 50);
+    const sessionTitle = isScout ? `[探路] ${rawTitle}` : rawTitle;
     await sessions.rename({ sessionId: created.sessionId, title: sessionTitle }).catch(() => {});
 
     let selectedModel = null;
@@ -1513,9 +1950,24 @@ export class SuperagentFleetService {
       await this.grantSessionBots(created.sessionId, resolvedBots.map((b) => b.id));
     }
     const mentionPrefix = resolvedBots.map((b) => formatBotMention(b)).join(' ');
-    const promptText = mentionPrefix
-      ? (cleanText ? `${mentionPrefix} ${cleanText}` : mentionPrefix)
+    const basePromptText = isScout
+      ? buildScoutPrompt({ goal: cleanText, workspaceName: target.title })
       : cleanText;
+    const promptText = mentionPrefix
+      ? (basePromptText ? `${mentionPrefix} ${basePromptText}` : mentionPrefix)
+      : basePromptText;
+
+    let scoutRun = null;
+    if (isScout) {
+      scoutRun = await this.#scout.startRun({
+        sessionId: created.sessionId,
+        workspaceId: target.id,
+        workspaceName: target.title,
+        workspacePath: target.path,
+        isSandbox: Boolean(target.isSandbox),
+        goal: cleanText,
+      });
+    }
 
     await sessions.prompt({
       sessionId: created.sessionId,
@@ -1528,7 +1980,7 @@ export class SuperagentFleetService {
 
     const payload = {
       jumpId: newRequestId(),
-      mode: 'session',
+      mode: isScout ? 'scout' : 'session',
       sessionId: created.sessionId,
       workspaceId: target.id,
       workspaceName: target.title,
@@ -1538,11 +1990,12 @@ export class SuperagentFleetService {
       tier: effectiveTier,
       model: selectedModel,
       at: this.now().toISOString(),
+      ...(scoutRun ? { scoutRun } : {}),
       ...(attachedBotsSummary.length > 0 ? { attachedBots: attachedBotsSummary } : {}),
       ...(modelSelectError ? { modelSelectError } : {}),
       ...(routerDegraded ? { routerDegraded: true, routerError } : {}),
     };
-    if (typeof originSessionId === 'string' && originSessionId) {
+    if (!isScout && typeof originSessionId === 'string' && originSessionId) {
       this.#recordPendingJump(originSessionId, payload);
     }
     return { ok: true, ...payload };
