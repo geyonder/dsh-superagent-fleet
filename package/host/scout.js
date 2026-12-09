@@ -206,7 +206,7 @@ export class ScoutManager {
   #maxSteps;
   #maxConsecutiveDenies;
   #timeoutMs;
-  #loaded = false;
+  #loadPromise = null;
   #runs = [];
   #byId = new Map();
   #bySessionId = new Map();
@@ -227,35 +227,38 @@ export class ScoutManager {
   }
 
   async ensureLoaded() {
-    if (this.#loaded) return;
-    this.#loaded = true;
-    try {
-      const raw = await readFile(this.#filePath, 'utf8');
-      const parsed = JSON.parse(raw);
-      const list = Array.isArray(parsed?.runs) ? parsed.runs : [];
-      let mutated = false;
-      const nowIso = this.#now().toISOString();
-      for (const item of list) {
-        if (!item || typeof item !== 'object' || !item.id || !item.sessionId) continue;
-        const copy = { ...item };
-        // 启动时自动清理上次宿主重启遗留的孤儿 scouting 记录，避免永久锁死会话
-        if (copy.status === 'scouting') {
-          copy.status = 'timeout';
-          copy.updatedAt = nowIso;
-          copy.completedAt = nowIso;
-          copy.errorMessage = copy.errorMessage || 'Host restarted while scouting was in progress';
-          mutated = true;
+    if (!this.#loadPromise) {
+      this.#loadPromise = (async () => {
+        try {
+          const raw = await readFile(this.#filePath, 'utf8');
+          const parsed = JSON.parse(raw);
+          const list = Array.isArray(parsed?.runs) ? parsed.runs : [];
+          let mutated = false;
+          const nowIso = this.#now().toISOString();
+          for (const item of list) {
+            if (!item || typeof item !== 'object' || !item.id || !item.sessionId) continue;
+            const copy = { ...item };
+            // 启动时自动清理上次宿主重启遗留的孤儿 scouting 记录，避免永久锁死会话
+            if (copy.status === 'scouting') {
+              copy.status = 'timeout';
+              copy.updatedAt = nowIso;
+              copy.completedAt = nowIso;
+              copy.errorMessage = copy.errorMessage || 'Host restarted while scouting was in progress';
+              mutated = true;
+            }
+            this.#runs.push(copy);
+            this.#byId.set(copy.id, copy);
+            this.#bySessionId.set(copy.sessionId, copy);
+          }
+          if (mutated) {
+            await this.#persist();
+          }
+        } catch {
+          // 文件不存在或损坏时从空开始
         }
-        this.#runs.push(copy);
-        this.#byId.set(copy.id, copy);
-        this.#bySessionId.set(copy.sessionId, copy);
-      }
-      if (mutated) {
-        await this.#persist();
-      }
-    } catch {
-      // 文件不存在或损坏时从空开始
+      })();
     }
+    return this.#loadPromise;
   }
 
   async #persist() {

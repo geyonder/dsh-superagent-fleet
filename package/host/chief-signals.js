@@ -80,8 +80,9 @@ async function collectWorkspaceKeywords(wsPath, nowDigest) {
 }
 
 async function getNowUpdatedTimeMs(wsPath, nowDigest) {
-  if (typeof nowDigest?.updatedAt === 'string' && /^\d{4}-\d{2}-\d{2}/.test(nowDigest.updatedAt)) {
-    const parsed = Date.parse(nowDigest.updatedAt);
+  const dateField = nowDigest?.updatedDate ?? nowDigest?.updatedAt;
+  if (typeof dateField === 'string' && /^\d{4}-\d{2}-\d{2}/.test(dateField)) {
+    const parsed = Date.parse(dateField);
     if (Number.isFinite(parsed)) return parsed;
   }
   try {
@@ -257,7 +258,7 @@ export async function detectChiefSignals({
 export class ChiefSignalDismissStore {
   #filePath;
   #now;
-  #loaded = false;
+  #loadPromise = null;
   #items = new Map();
 
   constructor({ controlRoot, now = () => new Date() } = {}) {
@@ -266,22 +267,25 @@ export class ChiefSignalDismissStore {
   }
 
   async ensureLoaded() {
-    if (this.#loaded) return;
-    this.#loaded = true;
-    try {
-      const raw = await readFile(this.#filePath, 'utf8');
-      const parsed = JSON.parse(raw);
-      const entries = parsed?.dismissed && typeof parsed.dismissed === 'object' ? parsed.dismissed : {};
-      const nowMs = this.#now().getTime();
-      for (const [id, atIso] of Object.entries(entries)) {
-        const ts = Date.parse(atIso);
-        if (Number.isFinite(ts) && nowMs - ts <= DISMISS_TTL_MS) {
-          this.#items.set(id, atIso);
+    if (!this.#loadPromise) {
+      this.#loadPromise = (async () => {
+        try {
+          const raw = await readFile(this.#filePath, 'utf8');
+          const parsed = JSON.parse(raw);
+          const entries = parsed?.dismissed && typeof parsed.dismissed === 'object' ? parsed.dismissed : {};
+          const nowMs = this.#now().getTime();
+          for (const [id, atIso] of Object.entries(entries)) {
+            const ts = Date.parse(atIso);
+            if (Number.isFinite(ts) && nowMs - ts <= DISMISS_TTL_MS) {
+              this.#items.set(id, atIso);
+            }
+          }
+        } catch {
+          // 无文件从空开始
         }
-      }
-    } catch {
-      // 无文件从空开始
+      })();
     }
+    return this.#loadPromise;
   }
 
   async activeSet() {

@@ -1,6 +1,6 @@
 # 命令、工具、接口与开发手册
 
-本文汇总 Superagent Fleet 的斜杠命令、19 个模型工具、46 条 HTTP 接口、控制目录存储结构、插件包核心架构、常见问题排查以及本地测试命令。
+本文汇总 Superagent Fleet 的斜杠命令、22 个模型工具、63 条 HTTP 接口、本地 MCP 服务（`fleet-brain-mcp`）、控制目录存储结构、插件包核心架构、常见问题排查以及本地测试命令。
 
 ---
 
@@ -13,7 +13,7 @@
 
 ---
 
-## 2. 模型工具（19 个）
+## 2. 模型工具（22 个）
 
 | 工具 | 职责 | 调用权限 |
 | --- | --- | --- |
@@ -33,10 +33,13 @@
 | `fleet_bot_create` / `fleet_bot_confirm` / `fleet_bot_reject` | 提交创建专家 Bot 提案、确认或拒绝 | 所有会话（`confirm` 须经用户确认后调用） |
 | `fleet_bot_ingest_doc` | 将零散文档复制收编进专家目录并登记到 `AGENTS.md`（支持 `SECRET_WARNING` 分级放行） | 所有会话（默认保留原文件，删原文件需 `user_confirmed`） |
 | `fleet_pulse` | 采集或读取已接管工作区的 Git 状态快照 | 所有会话 |
+| `fleet_git_inspect` | 纯只读 Git 查询（锁死 `status` / `log` / `diff`，含路径安全防护） | 所有会话（Scout 首选） |
+| `fleet_scout_report` | 提交结构化先遣探路呈批卡（含备选方案与风险）并调用 `concludeTurn()` 停机等批 | 仅 Scout 会话可见（`when`） |
+| `fleet_me_read` | 只读获取 `global-memory/ME.md` 主理人活画像与待审品味提案 | 所有会话 |
 
 ---
 
-## 3. HTTP 接口总览（`/api/superagent-fleet/*`，共 46 条）
+## 3. HTTP 接口总览（`/api/superagent-fleet/*`，共 63 条）
 
 | 分组 | 方法与路径 | 用途 |
 | --- | --- | --- |
@@ -49,6 +52,8 @@
 | **提案、整理与文档收编** | `GET /fleet-bot/memory-patches`、`POST /fleet-bot/memory-patch/{apply,reject}`、`POST /fleet-bot/dream`、`POST /fleet-bot/ingest` | 记忆提案审批、专家目录记忆整理、零散 Markdown 文档收编 |
 | **Bot 直聊与建 Bot 提案** | `GET /fleet-bot/chat`、`POST /fleet-bot/chat/ensure`、`GET /fleet-bot/create-proposals`、`POST /fleet-bot/create/{confirm,reject}` | 打开专家或项目直聊会话、建 Bot 提案确认与拒绝 |
 | **Git 状态快照** | `GET /pulse`、`POST /pulse/refresh` | 读取与按需刷新已接管工作区的 Git 未提交改动快照 |
+| **先遣探路与完工接力** | `GET /scouts`、`POST /scouts/{approve,dismiss}`、`GET /relays`、`POST /relays/{undo,apply-now,dismiss}` | 先遣只读探路呈批与原会话转正、完工自动刷新 `NOW.md` 撤回/确认/关闭 |
+| **参谋信号、ME 画像与 Brain** | `GET /chief/signals`、`POST /chief/signals/dismiss`、`GET/POST /me`、`POST /me/observe`、`GET /me/proposals`、`POST /me/proposals/{apply,reject}`、`GET /brain/status`、`POST /brain/{reindex,search}` | 4 类零 Token 信号、白盒 `ME.md` 与品味提案审批、SQLite FTS5/可选 `qmd` 索引检索 |
 
 ---
 
@@ -65,7 +70,7 @@
 
 ---
 
-## 5. 插件包核心架构（v0.4.2，源码维护者视角）
+## 5. 插件包核心架构（v0.8.0，源码维护者视角）
 
 - **默认首屏统一主控台**：客户端启动自动调用 `layout.selectPanel('superagent-fleet')`（设置页 `defaultHomeScreen` 可关）；顶部按 `--dsh-frame-leading-clearance` 避让桌面端窗口控件与侧栏按钮。
 - **两层路由与可选三档局部选模型（`routeIntent` / `launchSession`）**：
@@ -80,18 +85,24 @@
 
 | 文件 | 职责 |
 | --- | --- |
-| `index.js` | 宿主入口：装配服务（含惰性 `getLlm`）、`agent/pre-step` `@Bot` 拦截、HTTP 路由、命令、19 个模型工具与 `[Fleet 路由名录]` `systemPrompt` 注入 |
+| `index.js` | 宿主入口：装配服务（含惰性 `getLlm`）、`agent/pre-step` `@Bot` 拦截、`tools/pre-execute` Scout 只读守卫、统一 `agent/status` 监听、HTTP 路由、命令、22 个模型工具与 `[Fleet 路由名录]`/`ME.md` `systemPrompt` 注入 |
+| `host/scout.js` | 先遣只读探路：`ScoutManager`、精确白名单守卫、`runFleetGitInspect` 与热上下文转正 Prompt |
+| `host/relay.js` | 完工自动接力：`RelayManager`（20s 防抖、`(sessionId, seq)` 去重、密钥/60 行/防幻觉/乐观并发保护与一键撤回） |
+| `host/chief-signals.js` | 4 类零 Token 参谋信号探测器与 `ChiefSignalDismissStore`（7 天 TTL） |
+| `host/commander-observer.js` | `ME.md`（<=60 行）白盒读写备份、`MeProposalStore` 与纠偏/原片/跨仓踩坑升维观察器 |
+| `host/brain-index.js` | Node 24 `node:sqlite` FTS5 派生全文索引与可选 `qmd` 只读适配器 |
+| `mcp/fleet-brain-server.mjs` | 零依赖本地 stdio MCP Server（`bin: fleet-brain-mcp`）：`fleet_brain_{context,search,read_doc,propose_memory}` |
 | `host/bot-mentions.js` | `@Bot` 召唤协议：`formatBotMention`、`parseBotMentions`、`SessionBotGrantStore` 与 `createBotPreStepHandler` |
-| `host/llm-router.js` | 快速模型路由引擎：`resolveLlm`、`callRouterModel`、`buildRouterSystemPrompt`、`parseRouterOutput`、`RouteCache`（LRU/TTL/single-flight）、`RouteLog`（纠偏日志） |
-| `host/service.js` | 核心服务：`bootstrap`、无改动 `adoptWorkspace`、`resolveSmartRoute`（名称直配）、`routeIntent`、`launchSession`（统一 `botIds` 召唤）、`consumePendingJump`、`settings` |
+| `host/llm-router.js` | 快速模型路由引擎与 `callSimpleLlm`：`resolveLlm`、`callRouterModel`、`buildRouterSystemPrompt`、`parseRouterOutput`、`RouteCache`、`RouteLog` |
+| `host/service.js` | 核心服务：`bootstrap`、无改动 `adoptWorkspace`、`resolveSmartRoute`、`routeIntent`、`launchSession`、Scout/Relay/Chief/ME/Brain 控制方法、`settings` |
 | `host/sessions.js` | 会话适配器：含 `modelCatalog()` 与会话局部 `selectModel()`（不修改全局默认） |
 | `host/service-memory.js` | 目录型 Bot CRUD、`readFleetBotDoc`、L0 轻指针组装、文档收编、记忆提案（含跨会话 `forceProposal` 保守模式）与整理 |
-| `host/service-pulse.js` | `panelHome` 全景聚合、`generateSmartBriefing` AI 简报（含降级）与 `pulseRefresh` Git 状态采集 |
+| `host/service-pulse.js` | `panelHome` 全景聚合、`generateSmartBriefing` AI 简报（`callSimpleLlm` + 指纹缓存 + 降级）与 `pulseRefresh` Git 状态采集 |
 | `host/service-shared.js` | 错误类型、原子写、运行时阻塞提问提取、全局辅助函数 |
 | `host/workspace-memory.js` | `.memory/PROTOCOL.md`、引导指针、`renderBotL0Pointer`、`readBotDirectoryDoc`（防逃逸/拦截敏感文件）、`.memory/NOW.md` 摘要解析与 `chore(memory)` 整理 |
-| `host/home.js` / `templates.js` | `FleetHome`（`settings.json` 含 `routingRules`/`modelRouting`、`AGENTS.md` v15、Bot 目录）、默认模板骨架 |
-| `host/routes.js` / `commands.js` / `tools.js` | `/api/superagent-fleet/*` 46 条路由（含 `/fleet-bot/read`）、`fleet-init`/`fleet-status`、19 个模型工具（含 `fleet_bot_read`） |
-| `client.js` + `locale/{zh,en}.json` | 单文件无构建前端面板（`OmniLauncher`、`@` 置顶级联+筛选 `buildBotTriggerSource`、各视图与三处同键同值词典） |
+| `host/home.js` / `templates.js` | `FleetHome`（`settings.json` 含 `autoUpdateNowEnabled`/`meProfileInjectEnabled`/`brainSearchBackend`/`routingRules`/`modelRouting`、`AGENTS.md` v15、Bot 目录）、默认模板骨架 |
+| `host/routes.js` / `commands.js` / `tools.js` | `/api/superagent-fleet/*` 63 条路由、`fleet-init`/`fleet-status`、22 个模型工具 |
+| `client.js` + `locale/{zh,en}.json` | 单文件无构建前端面板（`OmniLauncher`、`ApprovalInboxSection`、`ChiefSignalsSection`、`SettingsCard`、`@` 级联与三处同键同值词典） |
 
 ### 架构约束
 
@@ -124,7 +135,7 @@
 cd package && npm test
 
 # 2. DSH 底层接口回归与打包冒烟检查
-node --test spikes/registry/registry.test.mjs spikes/projection/*.test.mjs spikes/session/session-api.test.mjs
+node --test spikes/registry/registry.test.mjs spikes/projection/*.test.mjs spikes/session/session-api.test.mjs spikes/hooks/scout-hooks.test.mjs
 node spikes/bundle/static-check.mjs
 node spikes/bundle/host-smoke.mjs
 

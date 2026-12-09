@@ -144,7 +144,7 @@ export function appendBulletToMeContent(existingContent, { section = '## 1. 工�
 export class MeProposalStore {
   #filePath;
   #now;
-  #loaded = false;
+  #loadPromise = null;
   #proposals = [];
 
   constructor({ controlRoot, now = () => new Date() } = {}) {
@@ -153,17 +153,20 @@ export class MeProposalStore {
   }
 
   async ensureLoaded() {
-    if (this.#loaded) return;
-    this.#loaded = true;
-    try {
-      const raw = await readFile(this.#filePath, 'utf8');
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed?.proposals)) {
-        this.#proposals = parsed.proposals.map((p) => ({ ...p }));
-      }
-    } catch {
-      // 文件不存在从空开始
+    if (!this.#loadPromise) {
+      this.#loadPromise = (async () => {
+        try {
+          const raw = await readFile(this.#filePath, 'utf8');
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed?.proposals)) {
+            this.#proposals = parsed.proposals.map((p) => ({ ...p }));
+          }
+        } catch {
+          // 文件不存在从空开始
+        }
+      })();
     }
+    return this.#loadPromise;
   }
 
   async #persist() {
@@ -311,6 +314,7 @@ export async function observeCommanderSignals({
       const st = await stat(full).catch(() => null);
       if (!st || (nowMs - st.mtimeMs) > windowMs) continue;
       const head = await readHead(full, ME_EPISODE_HEAD_LINES);
+      if (detectSecret(head)) continue;
       const cleanHead = await redactText(head);
       if (detectSecret(cleanHead)) continue;
       // 抽取「原则 / 禁止 / 必须 / 不要 / 一律」类强指令句
@@ -359,6 +363,7 @@ export async function observeCommanderSignals({
     const pitFile = path.join(ws.path, '.memory', 'pitfalls.md');
     if (!existsSync(pitFile)) continue;
     const raw = await readHead(pitFile, 60);
+    if (detectSecret(raw)) continue;
     const clean = await redactText(raw);
     if (detectSecret(clean)) continue;
     for (const tok of extractPitfallTokens(clean)) {

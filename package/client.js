@@ -233,6 +233,21 @@ window.__ModuleLoader__.load({
         flex-wrap: wrap;
         min-width: 0;
       }
+      .fleet-col {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+      }
+      .fleet-section { margin-top: 14px; }
+      .fleet-section-hd {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-bottom: 8px;
+      }
+      .fleet-section-title { font-size: 14px; font-weight: 600; color: ${T.label}; }
       .fleet-between {
         display: flex;
         align-items: center;
@@ -2199,7 +2214,6 @@ window.__ModuleLoader__.load({
           setRoutingStatus(ms ?? null);
           if (meRes) {
             setMeProfile(meRes);
-            setMeDraft(meRes.content ?? '');
           }
           if (brRes) setBrainStatus(brRes);
         } catch (e) {
@@ -2230,6 +2244,11 @@ window.__ModuleLoader__.load({
         setRulesDraft(savedRules);
         setMrDraft(JSON.parse(savedMrKey));
       }, [savedRules, savedMrKey]);
+
+      const savedMeContent = meProfile?.content ?? '';
+      React.useEffect(() => {
+        setMeDraft(savedMeContent);
+      }, [savedMeContent]);
 
       const listsDirty = sensitiveDraft !== savedSensitive || ignoredDraft !== savedIgnored;
       const routingDirty = rulesDraft !== savedRules || JSON.stringify(mrDraft) !== savedMrKey;
@@ -2604,7 +2623,7 @@ window.__ModuleLoader__.load({
           ]),
           h('div', { key: 'cnt-row', className: 'fleet-between', style: { marginBottom: 6 } }, [
             h('span', { key: 'p', className: 'fleet-muted fleet-mono' }, meProfile?.path ?? 'global-memory/ME.md'),
-            h(Chip, { key: 'lc', tone: meLineCount > 60 ? 'err' : 'neutral' }, `${meLineCount}/60`),
+            h(Chip, { key: 'lc', tone: meLineCount > 60 ? 'error' : 'neutral' }, `${meLineCount}/60`),
           ]),
           h('textarea', {
             key: 'ta',
@@ -2677,7 +2696,10 @@ window.__ModuleLoader__.load({
                   },
                 }, null, 2);
                 try {
-                  await navigator.clipboard?.writeText(snippet);
+                  if (!navigator.clipboard?.writeText) {
+                    throw new Error('clipboard unavailable');
+                  }
+                  await navigator.clipboard.writeText(snippet);
                   showMessage(t('brainMcpCopied'), 'ok');
                 } catch {
                   showMessage(snippet, 'ok');
@@ -3355,16 +3377,16 @@ window.__ModuleLoader__.load({
       function statusBadge(status) {
         if (status === 'ready') return h(Chip, { key: 'st', tone: 'warn' }, t('scoutStatusReady'));
         if (status === 'scouting') return h(Chip, { key: 'st', tone: 'active' }, t('scoutStatusRunning'));
-        if (status === 'timeout') return h(Chip, { key: 'st', tone: 'err' }, t('scoutStatusTimeout'));
-        return h(Chip, { key: 'st', tone: 'err' }, t('scoutStatusError'));
+        if (status === 'timeout') return h(Chip, { key: 'st', tone: 'error' }, t('scoutStatusTimeout'));
+        return h(Chip, { key: 'st', tone: 'error' }, t('scoutStatusError'));
       }
 
       function relayNowBadge(st) {
-        if (st === 'auto_applied') return h(Chip, { key: 'nst', tone: 'ok' }, t('relayStatusAutoApplied'));
-        if (st === 'manual_applied') return h(Chip, { key: 'nst', tone: 'ok' }, t('relayStatusManualApplied'));
+        if (st === 'auto_applied') return h(Chip, { key: 'nst', tone: 'active' }, t('relayStatusAutoApplied'));
+        if (st === 'manual_applied') return h(Chip, { key: 'nst', tone: 'active' }, t('relayStatusManualApplied'));
         if (st === 'pending_confirm') return h(Chip, { key: 'nst', tone: 'warn' }, t('relayStatusPending'));
         if (st === 'reverted') return h(Chip, { key: 'nst', tone: 'neutral' }, t('relayStatusReverted'));
-        if (st === 'blocked_secret') return h(Chip, { key: 'nst', tone: 'err' }, t('relayStatusBlockedSecret'));
+        if (st === 'blocked_secret') return h(Chip, { key: 'nst', tone: 'error' }, t('relayStatusBlockedSecret'));
         return h(Chip, { key: 'nst', tone: 'neutral' }, t('relayStatusSnapshotOnly'));
       }
 
@@ -3401,7 +3423,7 @@ window.__ModuleLoader__.load({
                   statusBadge(run.status),
                   run.stepCount > 0 ? h('span', { key: 'stp', className: 'fleet-muted' }, t('scoutStepsLabel').replace('{n}', String(run.stepCount))) : null,
                 ]),
-                h('span', { key: 'tm', className: 'fleet-muted' }, formatRelTime(run.updatedAt, t)),
+                h('span', { key: 'tm', className: 'fleet-muted' }, formatTime(run.updatedAt, t)),
               ]),
               h('div', { key: 'goal', style: { fontWeight: 600, fontSize: 13.5, marginBottom: 6 } }, run.goal),
               run.status === 'scouting'
@@ -3414,7 +3436,7 @@ window.__ModuleLoader__.load({
                 h('div', { key: 'sum', style: { fontSize: 13, lineHeight: 1.5 } }, report.summary),
                 Array.isArray(report.findings) && report.findings.length > 0 ? h('ul', {
                   key: 'fnd',
-                  style: { margin: '2px 0 0 16px', padding: 0, fontSize: 12.5, color: T.text2 },
+                  style: { margin: '2px 0 0 16px', padding: 0, fontSize: 12.5, color: T.label2 },
                 }, report.findings.slice(0, 4).map((f, idx) => h('li', { key: idx, style: { marginBottom: 2 } }, f))) : null,
                 Array.isArray(report.files) && report.files.length > 0 ? h('div', {
                   key: 'files', className: 'fleet-row', style: { gap: 4, flexWrap: 'wrap' },
@@ -3428,7 +3450,7 @@ window.__ModuleLoader__.load({
                     key: opt.id,
                     style: {
                       display: 'flex', alignItems: 'flex-start', gap: 6, padding: '6px 8px', borderRadius: 6,
-                      border: `1px solid ${activeOptId === opt.id ? T.accent : T.border1}`,
+                      border: `1px solid ${activeOptId === opt.id ? T.brand : T.border1}`,
                       cursor: 'pointer', fontSize: 12.5,
                     },
                   }, [
@@ -3481,7 +3503,7 @@ window.__ModuleLoader__.load({
                   h(Chip, { key: 'ws', tone: 'neutral' }, `📁 ${relay.workspaceName}`),
                   relayNowBadge(relay.nowUpdateStatus),
                 ]),
-                h('span', { key: 'tm', className: 'fleet-muted' }, formatRelTime(relay.updatedAt, t)),
+                h('span', { key: 'tm', className: 'fleet-muted' }, formatTime(relay.updatedAt, t)),
               ]),
               h('div', { key: 'sum', style: { fontSize: 13, marginBottom: 6, lineHeight: 1.5 } }, relay.summary),
               relay.diffPreview ? h('div', { key: 'diff-wrap', style: { marginBottom: 8 } }, [
@@ -3532,7 +3554,7 @@ window.__ModuleLoader__.load({
                   h(Chip, { key: 'k', tone: 'warn' }, prop.kind === 'bot_upgrade' ? t('inboxBotUpgradeTag') : t('inboxMePatchTag')),
                   h('span', { key: 't', style: { fontWeight: 600, fontSize: 13 } }, prop.title),
                 ]),
-                h('span', { key: 'tm', className: 'fleet-muted' }, formatRelTime(prop.createdAt, t)),
+                h('span', { key: 'tm', className: 'fleet-muted' }, formatTime(prop.createdAt, t)),
               ]),
               prop.evidence ? h('div', { key: 'ev', className: 'fleet-muted', style: { fontSize: 12, marginBottom: 4 } }, prop.evidence) : null,
               prop.proposedRule ? h('div', { key: 'pr', style: { fontSize: 12.5, marginBottom: 8 } }, prop.proposedRule) : null,
@@ -3568,9 +3590,9 @@ window.__ModuleLoader__.load({
                   h(Chip, { key: 'k', tone: 'warn' }, t('inboxMemoryPatchTag')),
                   h('span', { key: 'b', style: { fontWeight: 600, fontSize: 13 } }, `@${item.botName}`),
                 ]),
-                h('span', { key: 'tm', className: 'fleet-muted' }, formatRelTime(item.patch.createdAt, t)),
+                h('span', { key: 'tm', className: 'fleet-muted' }, formatTime(item.patch?.createdAt, t)),
               ]),
-              h('div', { key: 'txt', style: { fontSize: 12.5, marginBottom: 8, color: T.text2 } }, String(summaryText).slice(0, 260)),
+              h('div', { key: 'txt', style: { fontSize: 12.5, marginBottom: 8, color: T.label2 } }, String(summaryText).slice(0, 260)),
               h('div', { key: 'acts', className: 'fleet-row', style: { gap: 6 } }, [
                 h(Button, {
                   key: 'ok', primary: true, small: true, pending: isBusy, disabled: Boolean(busyKey),
@@ -3597,9 +3619,9 @@ window.__ModuleLoader__.load({
                   h(Chip, { key: 'k', tone: 'active' }, t('inboxBotProposalTag')),
                   h('span', { key: 'n', style: { fontWeight: 600, fontSize: 13 } }, prop.name || pid),
                 ]),
-                h('span', { key: 'tm', className: 'fleet-muted' }, formatRelTime(prop.createdAt, t)),
+                h('span', { key: 'tm', className: 'fleet-muted' }, formatTime(prop.createdAt, t)),
               ]),
-              prop.description ? h('div', { key: 'd', style: { fontSize: 12.5, marginBottom: 8, color: T.text2 } }, prop.description) : null,
+              prop.description ? h('div', { key: 'd', style: { fontSize: 12.5, marginBottom: 8, color: T.label2 } }, prop.description) : null,
               h('div', { key: 'acts', className: 'fleet-row', style: { gap: 6 } }, [
                 h(Button, {
                   key: 'ok', primary: true, small: true, pending: isBusy, disabled: Boolean(busyKey),

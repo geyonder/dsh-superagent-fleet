@@ -6,11 +6,12 @@
 
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, readFile, stat } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
 
+import { detectSecret } from './home.js';
 import { FleetServiceError } from './service-shared.js';
 
 const execFileAsync = promisify(execFile);
@@ -52,29 +53,38 @@ export async function detectQmd() {
   }
 }
 
-export async function searchViaQmd(query, { limit = 8, timeoutMs = 4000 } = {}) {
-  const clean = String(query ?? '').trim();
+export async function searchViaQmd(query, { limit = 8, timeoutMs = 4000, redactText = async (t) => t } = {}) {
+  const rawClean = String(query ?? '').trim();
+  const clean = rawClean.replace(/^-+/, '').trim();
   if (!clean) return { ok: false, reason: 'empty_query', results: [] };
+  const boundedLimit = Math.min(Math.max(Number(limit) || 8, 1), 20);
   try {
     const { stdout } = await execFileAsync(
       'qmd',
-      ['search', clean, '--json', '-n', String(Math.min(Math.max(limit, 1), 20))],
+      ['search', '--json', '-n', String(boundedLimit), '--', clean],
       { timeout: timeoutMs, maxBuffer: 1024 * 1024, windowsHide: true },
     );
     const parsed = JSON.parse(String(stdout ?? '[]'));
     const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.results) ? parsed.results : []);
-    return {
-      ok: true,
-      backend: 'qmd',
-      results: list.slice(0, limit).map((item, idx) => ({
+    const results = [];
+    for (let idx = 0; idx < list.length && results.length < boundedLimit; idx += 1) {
+      const item = list[idx] ?? {};
+      const rawSnippet = String(item.snippet ?? item.excerpt ?? item.content ?? '');
+      if (detectSecret(rawSnippet)) continue;
+      results.push({
         docId: String(item.id ?? item.path ?? `qmd-${idx}`),
         kind: 'qmd',
         workspaceId: '',
         title: String(item.title ?? path.basename(String(item.path ?? 'doc'))),
         filePath: String(item.path ?? ''),
-        snippet: String(item.snippet ?? item.excerpt ?? item.content ?? '').slice(0, 320),
+        snippet: (await redactText(rawSnippet, { maxChars: 320 })).slice(0, 320),
         score: Number(item.score ?? 0),
-      })),
+      });
+    }
+    return {
+      ok: true,
+      backend: 'qmd',
+      results,
     };
   } catch (err) {
     return { ok: false, reason: String(err?.message ?? err), results: [] };
@@ -84,6 +94,7 @@ export async function searchViaQmd(query, { limit = 8, timeoutMs = 4000 } = {}) 
 export class BrainIndex {
   #dbPath;
   #now;
+  #reindexQueue = Promise.resolve();
 
   constructor({ controlRoot, now = () => new Date() } = {}) {
     this.#dbPath = path.join(controlRoot, '.fleet', 'brain-fts.sqlite');
@@ -97,6 +108,7 @@ export class BrainIndex {
   async #openDb() {
     await mkdir(path.dirname(this.#dbPath), { recursive: true });
     const db = new DatabaseSync(this.#dbPath);
+    db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
     db.exec(`
       CREATE TABLE IF NOT EXISTS brain_meta (
         key TEXT PRIMARY KEY,
@@ -125,7 +137,13 @@ export class BrainIndex {
     return db;
   }
 
-  async reindex({
+  async reindex(opts = {}) {
+    const task = this.#reindexQueue.then(() => this.#runReindex(opts));
+    this.#reindexQueue = task.catch(() => {});
+    return task;
+  }
+
+  async #runReindex({
     globalMemoryRoot,
     workspaces = [],
     bots = [],
@@ -138,33 +156,40 @@ export class BrainIndex {
     if (globalMemoryRoot) {
       const mePath = path.join(globalMemoryRoot, 'ME.md');
       if (existsSync(mePath)) {
-        const st = await stat(mePath).catch(() => null);
-        const raw = await readFile(mePath, 'utf8').catch(() => '');
-        if (raw.trim()) {
-          docs.push({
-            docId: 'me:ME.md',
-            kind: 'me',
-            workspaceId: '',
-            botId: '',
-            title: 'ME.md 主理人活画像',
-            filePath: mePath,
-            mtimeMs: Math.trunc(st?.mtimeMs ?? 0),
-            body: await redactText(raw),
-          });
+        const lst = await lstat(mePath).catch(() => null);
+        if (lst?.isFile() && !lst.isSymbolicLink()) {
+          const raw = await readFile(mePath, 'utf8').catch(() => '');
+          if (raw.trim() && !detectSecret(raw)) {
+            docs.push({
+              docId: 'me:ME.md',
+              kind: 'me',
+              workspaceId: '',
+              botId: '',
+              title: 'ME.md 主理人活画像',
+              filePath: mePath,
+              mtimeMs: Math.trunc(lst.mtimeMs ?? 0),
+              body: await redactText(raw, { maxChars: 48_000 }),
+            });
+          }
         }
       }
     }
 
-    // 2. 已接管工作区 .memory/ 核心文件（跳过 episodes/ 冷原片）
+    // 2. 已接管工作区 .memory/ 核心文件（跳过 episodes/ 冷原片、符号链接与含密钥文件）
     for (const ws of workspaces.filter((w) => w.adopted && w.path)) {
       const memDir = path.join(ws.path, '.memory');
       if (!existsSync(memDir)) continue;
+      const memReal = await realpath(memDir).catch(() => null);
+      if (!memReal) continue;
       for (const fileName of WORKSPACE_CORE_DOCS) {
         const full = path.join(memDir, fileName);
         if (!existsSync(full) || isSensitiveFilename(fileName)) continue;
-        const st = await stat(full).catch(() => null);
+        const lst = await lstat(full).catch(() => null);
+        if (!lst?.isFile() || lst.isSymbolicLink()) continue;
+        const fullReal = await realpath(full).catch(() => null);
+        if (!fullReal || !fullReal.startsWith(memReal + path.sep)) continue;
         const raw = await readFile(full, 'utf8').catch(() => '');
-        if (!raw.trim()) continue;
+        if (!raw.trim() || detectSecret(raw)) continue;
         docs.push({
           docId: `ws:${ws.id}:${fileName}`,
           kind: 'workspace_memory',
@@ -172,16 +197,18 @@ export class BrainIndex {
           botId: ws.projectBotId ?? '',
           title: `${ws.title || path.basename(ws.path)} · .memory/${fileName}`,
           filePath: full,
-          mtimeMs: Math.trunc(st?.mtimeMs ?? 0),
-          body: await redactText(raw.slice(0, 48_000)),
+          mtimeMs: Math.trunc(lst.mtimeMs ?? 0),
+          body: await redactText(raw.slice(0, 48_000), { maxChars: 48_000 }),
         });
       }
     }
 
-    // 3. 目录型 @Bot 文档（仅索引 AGENTS.md 与顶层专题 .md）
+    // 3. 目录型 @Bot 文档（仅索引 AGENTS.md 与顶层专题 .md，跳过符号链接与含密钥文件）
     for (const bot of bots) {
       const dir = await resolveBotDir(bot).catch(() => null);
       if (!dir || !existsSync(dir)) continue;
+      const dirReal = await realpath(dir).catch(() => null);
+      if (!dirReal) continue;
       let entries = [];
       try {
         entries = await readdir(dir);
@@ -189,10 +216,12 @@ export class BrainIndex {
       for (const name of entries) {
         if (!name.endsWith('.md') || isSensitiveFilename(name)) continue;
         const full = path.join(dir, name);
-        const st = await stat(full).catch(() => null);
-        if (!st?.isFile()) continue;
+        const lst = await lstat(full).catch(() => null);
+        if (!lst?.isFile() || lst.isSymbolicLink()) continue;
+        const fullReal = await realpath(full).catch(() => null);
+        if (!fullReal || !fullReal.startsWith(dirReal + path.sep)) continue;
         const raw = await readFile(full, 'utf8').catch(() => '');
-        if (!raw.trim()) continue;
+        if (!raw.trim() || detectSecret(raw)) continue;
         docs.push({
           docId: `bot:${bot.id}:${name}`,
           kind: 'bot_doc',
@@ -200,8 +229,8 @@ export class BrainIndex {
           botId: bot.id,
           title: `@${bot.name} · ${name}`,
           filePath: full,
-          mtimeMs: Math.trunc(st.mtimeMs),
-          body: await redactText(raw.slice(0, 48_000)),
+          mtimeMs: Math.trunc(lst.mtimeMs),
+          body: await redactText(raw.slice(0, 48_000), { maxChars: 48_000 }),
         });
       }
     }
@@ -292,10 +321,11 @@ export class BrainIndex {
         rows = db.prepare(sql).all(...params);
       }
 
-      // CJK 子串兜底：unicode61 按词元切分，纯连续中文短语无空格时补 LIKE 兜底确保必中
+      // CJK/符号子串兜底：使用 ESCAPE '\' 转义 %/_，避免 "__" 变成 "%%" 全表匹配或下划线漏召回
       if (rows.length === 0) {
-        const whereParts = ['(title LIKE ? OR body LIKE ?)'];
-        const pattern = `%${clean.replace(/[%_]/g, '')}%`;
+        const escaped = clean.replace(/[\\%_]/g, '\\$&');
+        const whereParts = ["(title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\')"];
+        const pattern = `%${escaped}%`;
         const params = [pattern, pattern];
         if (workspaceId) {
           whereParts.push('workspace_id = ?');

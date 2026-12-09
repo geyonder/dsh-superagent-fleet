@@ -3,14 +3,27 @@
 // - 将主理人活画像（ME.md）、已接管工作区 .memory/ 记忆、目录型 @Bot 与 FTS5 检索暴露给 Claude Code / Antigravity / Cursor / Codex 等外部工具
 // - 写操作（fleet_brain_propose_memory）严格过 8 类密钥围栏并生成待确认提案进入 Fleet 统一呈批台，绝不绕过审批直写
 
-import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { existsSync, realpathSync } from 'node:fs';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { SuperagentFleetService } from '../host/service.js';
 import { readMeProfile } from '../host/commander-observer.js';
 import { detectSecret } from '../host/home.js';
+
+const MAX_STDIO_BUFFER_BYTES = 4 * 1024 * 1024;
+const SENSITIVE_DOC_RE = /\.(env|pem|key|p12|pfx|crt|cer|credentials)$/i;
+
+function isSensitiveDocName(doc) {
+  const base = path.basename(String(doc ?? '')).toLowerCase();
+  if (!base || base === '.' || base === '..') return true;
+  if (base.startsWith('.env') || base.includes('secret') || base.includes('credential') || base.includes('token') || base.includes('id_rsa')) {
+    return true;
+  }
+  return SENSITIVE_DOC_RE.test(base);
+}
 
 const SERVER_INFO = {
   name: 'fleet-brain-mcp',
@@ -156,13 +169,17 @@ async function handleToolCall(service, name, args = {}) {
         title: ws.title,
         path: ws.path,
         routingProfile: ws.routingProfile,
-        nowPreview: await service.redactText(nowPreview),
+        nowPreview: await service.redactText(nowPreview, { maxChars: 1500 }),
       });
+    }
+    let safeMe = '';
+    if (me.hasSubstantiveContent && !detectSecret(me.content)) {
+      safeMe = await service.redactText(me.content, { maxChars: 12_000 });
     }
     return {
       ok: true,
       controlRoot: service.controlRoot,
-      meProfile: me.hasSubstantiveContent ? await service.redactText(me.content) : '',
+      meProfile: safeMe,
       workspaces: wsSummaries,
       bots: (bots?.bots ?? []).map((b) => ({
         id: b.id,
@@ -186,7 +203,7 @@ async function handleToolCall(service, name, args = {}) {
         workspaces,
         bots,
         resolveBotDir: (b) => service.resolveBotWorkspacePath(b),
-        redactText: (t) => service.redactText(t),
+        redactText: (t, opts) => service.redactText(t, opts),
       });
     }
     return service.searchBrain({
@@ -199,10 +216,22 @@ async function handleToolCall(service, name, args = {}) {
 
   if (name === 'fleet_brain_read_doc') {
     const doc = typeof args.doc === 'string' ? args.doc.trim() : '';
-    if (!doc) throw new Error('doc is required');
+    if (!doc || doc.includes('\0') || isSensitiveDocName(doc)) {
+      throw new Error('Invalid or sensitive doc name');
+    }
     const maxChars = typeof args.maxChars === 'number' ? Math.min(Math.max(args.maxChars, 200), 24_000) : 8192;
     if (typeof args.botId === 'string' && args.botId.trim()) {
-      return service.readFleetBotDoc({ botId: args.botId.trim(), doc, maxChars });
+      const botRes = await service.readFleetBotDoc({ botId: args.botId.trim(), doc, maxChars });
+      if (typeof botRes?.content === 'string') {
+        if (detectSecret(botRes.content)) {
+          throw new Error('Document blocked by secret guard');
+        }
+        return {
+          ...botRes,
+          content: await service.redactText(botRes.content, { maxChars }),
+        };
+      }
+      return botRes;
     }
     if (typeof args.workspacePath === 'string' && args.workspacePath.trim()) {
       const { workspaces } = await listKnownWorkspacesFromSettings(service);
@@ -212,15 +241,24 @@ async function handleToolCall(service, name, args = {}) {
       if (doc.includes('..') || path.isAbsolute(doc)) throw new Error('Invalid doc path');
       const memBase = path.resolve(canon, '.memory');
       const target = path.resolve(memBase, doc);
-      if (target !== memBase && !target.startsWith(memBase + path.sep)) {
+      if (!target.startsWith(memBase + path.sep)) {
         throw new Error('Path traversal rejected');
       }
-      const raw = await readFile(target, 'utf8');
+      const memReal = await realpath(memBase);
+      const targetReal = await realpath(target);
+      if (!targetReal.startsWith(memReal + path.sep)) {
+        throw new Error('Symlink path traversal rejected');
+      }
+      const st = await stat(targetReal);
+      if (!st.isFile()) {
+        throw new Error('Target is not a regular file');
+      }
+      const raw = await readFile(targetReal, 'utf8');
       if (detectSecret(raw)) throw new Error('Document blocked by secret guard');
       return {
         ok: true,
         doc,
-        content: await service.redactText(raw.slice(0, maxChars)),
+        content: await service.redactText(raw.slice(0, maxChars), { maxChars }),
       };
     }
     throw new Error('Either botId or workspacePath is required');
@@ -238,7 +276,7 @@ async function handleToolCall(service, name, args = {}) {
       botId,
       kind: typeof args.kind === 'string' ? args.kind : 'experience',
       content,
-      reason: typeof args.reason === 'string' ? args.reason : 'Proposed via fleet-brain-mcp',
+      ref: typeof args.reason === 'string' && args.reason.trim() ? args.reason.trim() : 'Proposed via fleet-brain-mcp',
       forceProposal: true,
     });
   }
@@ -300,11 +338,15 @@ export async function dispatchJsonRpc(service, msg) {
       const uri = params?.uri;
       if (uri === 'fleet://me') {
         const profile = await service.getMeProfile();
+        if (detectSecret(profile.content)) {
+          throw new Error('Resource blocked by secret guard');
+        }
+        const safeText = await service.redactText(profile.content, { maxChars: 12_000 });
         return {
           jsonrpc: '2.0',
           id,
           result: {
-            contents: [{ uri, mimeType: 'text/markdown', text: profile.content }],
+            contents: [{ uri, mimeType: 'text/markdown', text: safeText }],
           },
         };
       }
@@ -368,22 +410,42 @@ function startStdioServer(controlRoot) {
 
   process.stdin.on('data', (chunk) => {
     buffer = Buffer.concat([buffer, chunk]);
+    if (buffer.length > MAX_STDIO_BUFFER_BYTES) {
+      buffer = Buffer.alloc(0);
+      sendMessage({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Message exceeds 4 MiB limit' } });
+      return;
+    }
     while (buffer.length > 0) {
-      const textStart = buffer.toString('utf8', 0, Math.min(buffer.length, 32));
-      if (/^Content-Length:/i.test(textStart)) {
-        useContentLength = true;
+      // 跳过前导空白/空行
+      let lead = 0;
+      while (lead < buffer.length && (buffer[lead] === 0x0d || buffer[lead] === 0x0a || buffer[lead] === 0x20 || buffer[lead] === 0x09)) {
+        lead += 1;
+      }
+      if (lead > 0) {
+        buffer = buffer.subarray(lead);
+        if (buffer.length === 0) break;
+      }
+      const firstChar = String.fromCharCode(buffer[0]);
+      if (firstChar !== '{' && firstChar !== '[') {
+        // Header-framed LSP / MCP framing (e.g., Content-Type / Content-Length in any order)
         const headerEnd = buffer.indexOf('\r\n\r\n');
         const altEnd = headerEnd === -1 ? buffer.indexOf('\n\n') : -1;
         const sepIdx = headerEnd !== -1 ? headerEnd : altEnd;
         const sepLen = headerEnd !== -1 ? 4 : 2;
         if (sepIdx === -1) break;
+        useContentLength = true;
         const headers = buffer.slice(0, sepIdx).toString('utf8');
-        const m = /Content-Length:\s*(\d+)/i.exec(headers);
+        const m = /^Content-Length:\s*(\d+)/im.exec(headers);
         if (!m) {
           buffer = buffer.slice(sepIdx + sepLen);
           continue;
         }
         const len = Number(m[1]);
+        if (!Number.isFinite(len) || len < 0 || len > MAX_STDIO_BUFFER_BYTES) {
+          buffer = Buffer.alloc(0);
+          sendMessage({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Content-Length' } });
+          break;
+        }
         if (buffer.length < sepIdx + sepLen + len) break;
         const body = buffer.slice(sepIdx + sepLen, sepIdx + sepLen + len).toString('utf8');
         buffer = buffer.slice(sepIdx + sepLen + len);
@@ -397,9 +459,26 @@ function startStdioServer(controlRoot) {
       }
     }
   });
+
+  process.stdin.on('end', () => {
+    const tail = buffer.toString('utf8').trim();
+    buffer = Buffer.alloc(0);
+    if (tail && (tail.startsWith('{') || tail.startsWith('['))) {
+      handlePacket(tail);
+    }
+  });
 }
 
-if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith('fleet-brain-server.mjs')) {
+function isMainEntry() {
+  if (!process.argv[1]) return false;
+  try {
+    return pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url;
+  } catch {
+    return false;
+  }
+}
+
+if (isMainEntry()) {
   const controlRoot = parseControlRoot(process.argv.slice(2));
   startStdioServer(controlRoot);
 }

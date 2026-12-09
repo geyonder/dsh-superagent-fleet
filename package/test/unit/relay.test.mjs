@@ -217,4 +217,17 @@ test('RelayManager 四重保护：8 类密钥拦截、骤减防幻觉降级、�
   const rManual = await mgr.applyPendingNow({ relayId: rPending.id });
   assert.equal(rManual.nowUpdateStatus, 'manual_applied');
   assert.match(await readFile(nowFile, 'utf8'), /手动确认模式下的最新改动摘要/);
+
+  // 5. 模拟进程重启：新 RelayManager 实例加载磁盘 relays.json 后仍可正确撤回与关闭且持久化生效
+  const mgr2 = new RelayManager({ controlRoot, debounceMs: 0 });
+  t.after(() => mgr2.dispose());
+  await mgr2.ensureLoaded();
+  const rUndoAfterRestart = await mgr2.undoNowUpdate({ relayId: rPending.id });
+  assert.equal(rUndoAfterRestart.nowUpdateStatus, 'reverted');
+  assert.equal(await readFile(nowFile, 'utf8'), originalNow);
+  await mgr2.dismissRelay({ relayId: rPending.id });
+  const mgr3 = new RelayManager({ controlRoot, debounceMs: 0 });
+  t.after(() => mgr3.dispose());
+  const activeAfterRestart = await mgr3.listRelays({ includeClosed: false });
+  assert.equal(activeAfterRestart.some((r) => r.id === rPending.id), false);
 });

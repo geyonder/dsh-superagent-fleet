@@ -506,7 +506,10 @@ export class SuperagentFleetService {
     if (backend === 'qmd') {
       const qmd = await detectQmd();
       if (qmd.available) {
-        const qRes = await searchViaQmd(query, { limit });
+        const qRes = await searchViaQmd(query, {
+          limit,
+          redactText: (t, opts) => this.redactText(t, opts),
+        });
         if (qRes.ok) return qRes;
       }
     }
@@ -567,6 +570,7 @@ export class SuperagentFleetService {
     if (typeof runId !== 'string' || !runId.trim()) {
       throw new FleetServiceError('INVALID_INPUT', 'runId is required');
     }
+    await this.#scout.ensureLoaded();
     const existing = this.#scout.getById(runId.trim());
     if (!existing) {
       throw new FleetServiceError('SCOUT_NOT_FOUND', `Scout run not found: ${runId}`);
@@ -1285,6 +1289,9 @@ export class SuperagentFleetService {
       routingChanged = true;
     }
     const saved = await this.home.writeSettings(next);
+    if (meProfileInjectEnabled !== undefined) {
+      await this.refreshMePromptCache();
+    }
     if (routingChanged) {
       this.#routeCache.clear();
     }
@@ -2243,8 +2250,8 @@ export class SuperagentFleetService {
     return this.redactionCache;
   }
 
-  async redactText(text) {
-    return (await this.#redaction()).apply(text);
+  async redactText(text, opts) {
+    return (await this.#redaction()).apply(text, opts);
   }
 
   async writeDispatchReceipt(requestId, receipt) {

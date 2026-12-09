@@ -236,6 +236,9 @@ export function mapError(error) {
     case 'PATCH_NOT_FOUND':
     case 'MEMORY_NOT_FOUND':
     case 'PROPOSAL_NOT_FOUND':
+    case 'SCOUT_NOT_FOUND':
+    case 'RELAY_NOT_FOUND':
+    case 'BACKUP_NOT_FOUND':
       return { status: 404, code, message };
     case 'INVALID_INPUT':
     case 'INVALID_JSON_BODY':
@@ -244,6 +247,7 @@ export function mapError(error) {
     case 'PROMPT_TOO_LARGE':
     case 'WORKSPACE_PATH_MISSING':
     case 'SECRET_DETECTED':
+    case 'ME_LINE_LIMIT_EXCEEDED':
       return { status: 400, code, message };
     case 'ROUTER_ONLY':
     case 'CONSERVATIVE_WRITE_REQUIRED':
@@ -252,6 +256,12 @@ export function mapError(error) {
     case 'MEMORY_FULL':
     case 'PROPOSAL_NOT_PENDING':
     case 'PROPOSAL_EXPIRED':
+    case 'PROPOSAL_ALREADY_CLOSED':
+    case 'SCOUT_ALREADY_CLOSED':
+    case 'SCOUT_ALREADY_APPROVED':
+    case 'RELAY_NOT_UNDOABLE':
+    case 'RELAY_NOT_APPLICABLE':
+    case 'CONFLICT':
     case 'CHAT_UNSUPPORTED':
     case 'BOT_EXISTS':
     case 'NO_PROJECT_BOT':

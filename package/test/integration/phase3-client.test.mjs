@@ -113,6 +113,12 @@ test('client.js：插槽注册、API 基路径与安全约束', async () => {
   // v0.3.0 新特性断言
   assert.match(client, /defaultHomeScreen/);
   assert.match(client, /jump-poll/);
+  // v0.8.0 评审静态守卫：杜绝未定义函数/主题 Token/无效 Chip tone 与缺失 CSS 类
+  assert.doesNotMatch(client, /\bformatRelTime\b/);
+  assert.doesNotMatch(client, /\bT\.text2\b|\bT\.accent\b/);
+  assert.doesNotMatch(client, /tone:\s*['"](err|ok)['"]/);
+  assert.match(client, /\.fleet-col\s*\{/);
+  assert.match(client, /\.fleet-section-title\s*\{/);
 });
 
 test('client.js previewSmartRoute 与后端 resolveSmartRoute 判定完全一致', async () => {

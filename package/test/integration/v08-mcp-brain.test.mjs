@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -85,7 +85,14 @@ test('v0.8.0 fleet-brain-server.mjs 真实 stdio MCP 往返：context / FTS5 sea
   });
   const botId = botRes.bot.id;
 
-  const child = spawn(process.execPath, [MCP_SERVER_PATH, '--control-root', controlRoot], {
+  // 构造符号链接测试：通过 bin 名 fleet-brain-mcp 启动 + .memory 内 symlink 穿越拦截
+  const binLink = path.join(root, 'fleet-brain-mcp');
+  await symlink(MCP_SERVER_PATH, binLink);
+  const outsideSecret = path.join(root, 'outside.txt');
+  await writeFile(outsideSecret, 'SECRET_OUTSIDE', 'utf8');
+  await symlink(outsideSecret, path.join(wsDir, '.memory', 'escape.md'));
+
+  const child = spawn(process.execPath, [binLink, '--control-root', controlRoot], {
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   t.after(() => {
@@ -127,6 +134,20 @@ test('v0.8.0 fleet-brain-server.mjs 真实 stdio MCP 往返：context / FTS5 sea
   const readData = JSON.parse(readCall.result.content[0].text);
   assert.match(readData.content, /MCP 跨工具脑桥验证/);
 
+  // 拒绝符号链接穿越与 "."
+  const escCall = await rpc.request('tools/call', {
+    name: 'fleet_brain_read_doc',
+    arguments: { workspacePath: wsDir, doc: 'escape.md' },
+  });
+  assert.equal(escCall.result.isError, true);
+  assert.match(escCall.result.content[0].text, /Symlink path traversal/);
+
+  const dotCall = await rpc.request('tools/call', {
+    name: 'fleet_brain_read_doc',
+    arguments: { workspacePath: wsDir, doc: '.' },
+  });
+  assert.equal(dotCall.result.isError, true);
+
   // 含密钥提案必须拦截
   const badPropose = await rpc.request('tools/call', {
     name: 'fleet_brain_propose_memory',
@@ -135,7 +156,7 @@ test('v0.8.0 fleet-brain-server.mjs 真实 stdio MCP 往返：context / FTS5 sea
   assert.equal(badPropose.result.isError, true);
   assert.match(badPropose.result.content[0].text, /SECRET_DETECTED/);
 
-  // 正常提案必须进入 pending patches（绝不绕过呈批台直写）
+  // 正常提案必须进入 pending patches 且保留 ref
   const goodPropose = await rpc.request('tools/call', {
     name: 'fleet_brain_propose_memory',
     arguments: { botId, kind: 'rule', content: 'MCP 外部工具写记忆一律先呈批。', reason: '来自外部会话' },
@@ -143,5 +164,6 @@ test('v0.8.0 fleet-brain-server.mjs 真实 stdio MCP 往返：context / FTS5 sea
   assert.equal(goodPropose.result.isError, false);
   const patches = await svc.listFleetMemoryPatches({ botId, status: 'pending' });
   assert.equal(patches.patches.length, 1);
+  assert.equal(patches.patches[0].ref, '来自外部会话');
   assert.match(patches.patches[0].proposals[0].content, /MCP 外部工具写记忆一律先呈批/);
 });

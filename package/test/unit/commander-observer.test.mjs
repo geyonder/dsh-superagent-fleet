@@ -76,9 +76,11 @@ test('observeCommanderSignals 提炼路由纠偏、近 14 天原片原话（含�
   ];
   await writeFile(path.join(controlRoot, 'routing', 'route-log.jsonl'), `${logLines.join('\n')}\n`, 'utf8');
 
-  // 近 14 天 episode 原话 + 超 14 天旧 episode 应被忽略
+  // 近 14 天 episode 原话 + 含 PEM 私钥的原片必须先被拦截（即使 redactText 会把 BEGIN PRIVATE KEY 替换掉）+ 超 14 天旧 episode 应被忽略
   const freshEp = path.join(ws1, '.memory', 'episodes', '2026-12-08-taste.md');
   await writeFile(freshEp, '# 原片\n> 铁律：修改宿主接口前必须先核验真实类型声明。\n', 'utf8');
+  const secretEp = path.join(ws1, '.memory', 'episodes', '2026-12-09-pem.md');
+  await writeFile(secretEp, '# 原片\n-----BEGIN PRIVATE KEY-----\n> 必须记住这个私钥base64正文\n', 'utf8');
   const oldEp = path.join(ws2, '.memory', 'episodes', '2026-10-01-old.md');
   await writeFile(oldEp, '# 旧原片\n> 原则：不应该读到的旧记录。\n', 'utf8');
   await utimes(oldEp, new Date('2026-10-01T00:00:00Z'), new Date('2026-10-01T00:00:00Z'));
@@ -96,7 +98,7 @@ test('observeCommanderSignals 提炼路由纠偏、近 14 天原片原话（含�
     ],
     scoutRuns: [{ status: 'dismissed' }, { status: 'dismissed' }],
     now,
-    redactText: async (s) => s.replace(/my-blog/g, 'my-blog'),
+    redactText: async (s) => s.replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----/g, '[REDACTED:pem]'),
   });
 
   const kinds = candidates.map((c) => c.kind);
@@ -104,6 +106,7 @@ test('observeCommanderSignals 提炼路由纠偏、近 14 天原片原话（含�
   assert.ok(kinds.includes('bot_upgrade'));
   assert.ok(candidates.some((c) => c.dedupKey.startsWith('route-corr:ws-blog')));
   assert.ok(candidates.some((c) => c.proposedRule?.includes('必须先核验真实类型声明')));
+  assert.equal(candidates.some((c) => c.proposedRule?.includes('私钥base64正文')), false, 'PEM 原片必须在 redactText 前拦截');
   assert.equal(candidates.some((c) => c.proposedRule?.includes('不应该读到的旧记录')), false);
   assert.ok(candidates.some((c) => c.kind === 'bot_upgrade' && /sqlite/i.test(c.botDraft?.name ?? '')));
 

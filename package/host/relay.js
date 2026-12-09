@@ -263,7 +263,7 @@ export class RelayManager {
   #filePath;
   #now;
   #debounceMs;
-  #loaded = false;
+  #loadPromise = null;
   #relays = [];
   #byId = new Map();
   #timers = new Map();
@@ -279,26 +279,30 @@ export class RelayManager {
   }
 
   async ensureLoaded() {
-    if (this.#loaded) return;
-    this.#loaded = true;
-    try {
-      const raw = await readFile(this.#filePath, 'utf8');
-      const parsed = JSON.parse(raw);
-      const list = Array.isArray(parsed?.relays) ? parsed.relays : [];
-      for (const item of list) {
-        if (!item || typeof item !== 'object' || !item.id || !item.sessionId) continue;
-        this.#relays.push({ ...item });
-        this.#byId.set(item.id, item);
-        if (typeof item.lastAssistantSeq === 'number') {
-          const prev = this.#lastProcessedSeq.get(item.sessionId) ?? -1;
-          if (item.lastAssistantSeq > prev) {
-            this.#lastProcessedSeq.set(item.sessionId, item.lastAssistantSeq);
+    if (!this.#loadPromise) {
+      this.#loadPromise = (async () => {
+        try {
+          const raw = await readFile(this.#filePath, 'utf8');
+          const parsed = JSON.parse(raw);
+          const list = Array.isArray(parsed?.relays) ? parsed.relays : [];
+          for (const item of list) {
+            if (!item || typeof item !== 'object' || !item.id || !item.sessionId) continue;
+            const copy = { ...item };
+            this.#relays.push(copy);
+            this.#byId.set(copy.id, copy);
+            if (typeof copy.lastAssistantSeq === 'number') {
+              const prev = this.#lastProcessedSeq.get(copy.sessionId) ?? -1;
+              if (copy.lastAssistantSeq > prev) {
+                this.#lastProcessedSeq.set(copy.sessionId, copy.lastAssistantSeq);
+              }
+            }
           }
+        } catch {
+          // 文件不存在或不可读时从空开始
         }
-      }
-    } catch {
-      // 文件不存在或不可读时从空开始
+      })();
     }
+    return this.#loadPromise;
   }
 
   async #persist() {
@@ -432,14 +436,30 @@ export class RelayManager {
     };
 
     if (canTouchNow) {
-      nowResult = await this.#withWorkspaceLock(ws.path, async () => this.#prepareAndMaybeWriteNow({
-        svc,
-        settings,
-        ws,
-        nowFile,
-        sessionTitle: meta?.title || ws.title || '',
-        summaryText: redactedSummary,
-      }));
+      nowResult = await this.#withWorkspaceLock(ws.path, async () => {
+        if (this.#wasRunning.has(sessionId)) {
+          return {
+            nowUpdateStatus: 'skipped_resumed',
+            proposedNowContent: null,
+            diffPreview: null,
+            backupPath: null,
+            beforeHash: null,
+            afterHash: null,
+            reason: 'session resumed while preparing relay',
+          };
+        }
+        return this.#prepareAndMaybeWriteNow({
+          svc,
+          settings,
+          ws,
+          nowFile,
+          sessionTitle: meta?.title || ws.title || '',
+          summaryText: redactedSummary,
+        });
+      });
+    }
+    if (this.#wasRunning.has(sessionId)) {
+      return null;
     }
 
     const nextStep = suggestNextStep({

@@ -4,7 +4,7 @@
 
 [中文文档](README.md)
 
-[![Version](https://img.shields.io/badge/version-v0.4.2-blue)](#)
+[![Version](https://img.shields.io/badge/version-v0.8.0-blue)](#)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](https://github.com/geyonder/dsh-superagent-fleet/blob/main/LICENSE)
 [![DSH](https://img.shields.io/badge/DSH-%3E%3D0.2.2--rc.5-informational)](#quick-start)
 [![Runtime Dependencies](https://img.shields.io/badge/dependencies-zero-brightgreen)](#)
@@ -26,8 +26,9 @@ The official Super Agent prototype keeps a background agent for a **single repo*
 
 1. **One console for all workspaces & sessions** — surfaces sessions waiting on your approval, unread completions, running jobs, and per-project todos / dirty git state; `[🏠 Fleet]` header button returns you to the launchpad anytime.
 2. **Capture stray ideas in one sentence** — drop a quick thought from your phone or desktop on the launchpad; a lightweight model (even a local `gemma4-4bit`) routes it straight into the right workspace with its latest project context. Stray tasks go to a unified sandbox. Optional per-session model tiers (`fast` / `standard` / `deep`) without touching your global default.
-3. **Cross-tool `.memory/` project memory (auto-maintained)** — plain-Markdown layered memory (`NOW.md` ≤60 lines, architecture, decisions, pitfalls, append-only timeline). Hooks check the directory and nudge recall on session start, agents refresh hot files before commit, and ask before archiving deep discussions. Writes currently ask for confirmation so you can inspect the diff, with a configurable auto-save toggle planned. Ship a global Skill so **DSH, Claude Code, Codex, Cursor, Antigravity** share the same memory. *(Dogfooding: v0.1 through v0.4.2—91 tests and 3 major refactors—were built across fresh sessions for each task, relying on this plugin's auto-managed context.)*
+3. **Cross-tool `.memory/` project memory & Post-Turn Auto-Relay** — plain-Markdown layered memory (`NOW.md` ≤60 lines, architecture, decisions, pitfalls, append-only timeline). Hooks nudge recall on session start; after turns settle (20s debounce), Auto-Relay can refresh `NOW.md` automatically (with secret guard, 60-line cap, optimistic concurrency lock, and 1-click undo) or surface a diff approval card when `autoUpdateNowEnabled` is off. Ship a global Skill so **DSH, Claude Code, Codex, Cursor, Antigravity** share the same memory. *(Dogfooding: v0.1 through v0.8—117 tests and multiple refactors—were built across fresh sessions relying on this plugin's own `.memory/` context.)*
 4. **On-demand `@Bot` recall** — organize reusable domain experience into **expert Bots** and treat adopted projects as **project Bots**. Mention `@Bot` in any chat to inject only a ~100-word index pointer; the model reads specific docs on demand with proposal-gated write-back.
+5. **Chief of Staff & Read-only Scout Mode (`v0.5–v0.8`)** — dispatch `[🛸 Scout first]` to investigate safely in the background (strict read-only `tools/pre-execute` guard blocking writes/shell/`ask_user_question`), review a structured brief with options in the unified Approval Inbox, and approve to resume execution in the same warm session. Zero-token Chief Signals detect stale dirty repos (>24h), stalled TODOs (>5d), cross-repo links, and multi-front entropy; `ME.md` (≤60 lines) distills your personal taste across sessions; and the zero-dependency `fleet-brain-mcp` stdio server + SQLite FTS5 index (optional `qmd`) shares `ME.md`, `.memory/`, and `@Bots` with Claude Code, Antigravity, and Cursor.
 
 > **Why build this on DSH?** Closed AI apps feel smooth out of the box, yet everything inside—what context gets injected, how tools are called, when memory triggers—is a black box. DeepSeek Harness is a completely open, inspectable harness, letting you tailor local small-model routing, on-demand `@Bot` reads, and `.memory/` workflows to your exact habits.
 
@@ -64,7 +65,7 @@ node dsh-superagent-fleet/skills/workspace-memory/install.mjs             # inst
 | [Philosophy & landscape (中文)](docs/guides/landscape-and-philosophy.md) | Design axioms, comparison with Mem0/Letta etc., trade-offs |
 | [Routing & Bots (中文)](docs/guides/routing-and-bots.md) | Router model config, model tiers, `@Bot` usage |
 | [Memory system (中文)](docs/guides/memory-system.md) | `.memory/` layering, stealth mode, cross-tool skill install |
-| [Reference & architecture (中文)](docs/guides/reference.md) | Commands, 19 model tools, 46 HTTP APIs, source layout |
+| [Reference & architecture (中文)](docs/guides/reference.md) | Commands, 22 model tools, 63 HTTP APIs, MCP & source layout |
 
 ## Author & license
 
