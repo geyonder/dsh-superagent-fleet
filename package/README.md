@@ -9,13 +9,12 @@
 - **作者博客**：[舸扬号（www.geyonder.com）](https://www.geyonder.com)
 - **协议**：[MIT](https://github.com/geyonder/dsh-superagent-fleet/blob/main/package/LICENSE)（零第三方运行时依赖）
 
-## 核心能力（v0.8.0）
+## 核心能力（v0.4.2）
 
-1. **多工作区主控台与统一呈批台**：跨项目收拢「等你确认 / 刚跑完未读 / 运行中」会话、Scout 呈批卡、完工接力卡与待确认提案，手机端单手即可拍板。
-2. **先遣只读探路（Scout Mode）与一句话路由**：输入目标可直接 `[🛸 先帮我探路]` 后台只读调查出呈批卡，批准后在同一热上下文原会话转正开干；也支持一句话直接路由与分档选模型。
-3. **完工自动接力与 4 类零 Token 参谋信号**：会话完工自动拟好或刷新 `.memory/NOW.md`（支持一键撤回与开关控制），主动探测静置 >24h 脏现场、挂起 >5 天待办、跨仓线索与多战线熵增。
-4. **主理人活画像（`ME.md`）与跨工具通用 `.memory/`**：白盒 <= 60 行 `ME.md` 从纠偏与原片提炼品味偏好；纯 Markdown 分层记忆在 DSH、Claude Code、Codex、Cursor、Antigravity 间共用。
-5. **`@Bot` 按需召唤与零依赖 `fleet-brain-mcp`**：内置 Node `node:sqlite` FTS5 索引（可选接入 `qmd`）与 `fleet-brain-mcp` stdio 服务，把 `ME.md`、`.memory/` 与 `@Bot` 带给所有外部 Agent 工具。
+1. **多工作区主控台**：跨项目一屏收拢「等你确认 / 刚跑完未读 / 运行中」会话与 Git 未提交改动，手机端单手即可拍板；会话顶栏 `[🏠 Fleet]` 一键返回。
+2. **一句话智能路由**：在主控台直接输入想法，自动进入对应工作区的原生会话；支持按任务难度为当前会话分档选模型（不改全局默认）。
+3. **跨工具通用 `.memory/` 记忆**：纯 Markdown 分层记忆（`NOW.md` / 架构 / 决策 / 踩坑 / 时间线），配合仓库自带 Skill 在 **DSH、Claude Code、Codex、Cursor、Antigravity** 间共用同一份记忆。
+4. **`@Bot` 按需召唤**：任意对话里 `@专家 Bot` 或 `@其他项目` 跨项目借脑（L0 轻指针按需读取，跨会话写回走确认提案）。
 
 ![一句话语义路由演示](https://raw.githubusercontent.com/geyonder/dsh-superagent-fleet/main/docs/assets/smart-routing-demo.gif)
 

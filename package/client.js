@@ -233,21 +233,6 @@ window.__ModuleLoader__.load({
         flex-wrap: wrap;
         min-width: 0;
       }
-      .fleet-col {
-        display: flex;
-        flex-direction: column;
-        min-width: 0;
-      }
-      .fleet-section { margin-top: 14px; }
-      .fleet-section-hd {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 10px;
-        flex-wrap: wrap;
-        margin-bottom: 8px;
-      }
-      .fleet-section-title { font-size: 14px; font-weight: 600; color: ${T.label}; }
       .fleet-between {
         display: flex;
         align-items: center;
@@ -2178,9 +2163,6 @@ window.__ModuleLoader__.load({
       const [settings, setSettings] = React.useState(null);
       const [router, setRouter] = React.useState(null);
       const [routingStatus, setRoutingStatus] = React.useState(null);
-      const [meProfile, setMeProfile] = React.useState(null);
-      const [meDraft, setMeDraft] = React.useState('');
-      const [brainStatus, setBrainStatus] = React.useState(null);
       const [pending, setPending] = React.useState(false);
       const [testingRoute, setTestingRoute] = React.useState(false);
       const [testInput, setTestInput] = React.useState('');
@@ -2202,20 +2184,14 @@ window.__ModuleLoader__.load({
 
       const load = React.useCallback(async () => {
         try {
-          const [s, r, ms, meRes, brRes] = await Promise.all([
+          const [s, r, ms] = await Promise.all([
             api('settings'),
             api('router'),
             api('model-routing/status').catch(() => null),
-            api('me').catch(() => null),
-            api('brain/status').catch(() => null),
           ]);
           setSettings(s ?? null);
           setRouter(r ?? null);
           setRoutingStatus(ms ?? null);
-          if (meRes) {
-            setMeProfile(meRes);
-          }
-          if (brRes) setBrainStatus(brRes);
         } catch (e) {
           showMessage(`${e.code ?? 'LOAD_FAILED'}: ${e.message}`, 'error');
         }
@@ -2245,15 +2221,8 @@ window.__ModuleLoader__.load({
         setMrDraft(JSON.parse(savedMrKey));
       }, [savedRules, savedMrKey]);
 
-      const savedMeContent = meProfile?.content ?? '';
-      React.useEffect(() => {
-        setMeDraft(savedMeContent);
-      }, [savedMeContent]);
-
       const listsDirty = sensitiveDraft !== savedSensitive || ignoredDraft !== savedIgnored;
       const routingDirty = rulesDraft !== savedRules || JSON.stringify(mrDraft) !== savedMrKey;
-      const meDirty = meProfile != null && meDraft !== (meProfile.content ?? '');
-      const meLineCount = meDraft ? meDraft.replace(/\r\n/g, '\n').trimEnd().split('\n').length : 0;
 
       async function run(fn, okText) {
         setPending(true);
@@ -2332,19 +2301,6 @@ window.__ModuleLoader__.load({
               disabled: pending,
               testid: 'fleet-setting-default-home',
               onChange: (checked) => setFlag({ defaultHomeScreen: checked }, t('settingSaved')),
-            }),
-          ]),
-          h('div', { key: 'r1', className: 'fleet-setting-row', style: { marginTop: 10, paddingTop: 10, borderTop: `1px solid ${T.border1}` } }, [
-            h('div', { key: 'l' }, [
-              h('div', { key: 't', style: { fontSize: 13.5, fontWeight: 500 } }, t('settingAutoUpdateNow')),
-              h('div', { key: 'h', className: 'fleet-muted' }, t('settingAutoUpdateNowHint')),
-            ]),
-            h(Switch, {
-              key: 'sw',
-              checked: settings?.settings?.autoUpdateNowEnabled !== false,
-              disabled: pending,
-              testid: 'fleet-setting-auto-update-now',
-              onChange: (checked) => setFlag({ autoUpdateNowEnabled: checked }, t('settingSaved')),
             }),
           ]),
         ]),
@@ -2596,119 +2552,6 @@ window.__ModuleLoader__.load({
           ]),
         ]),
 
-        h('div', { key: 'h-me', className: 'fleet-between', style: { margin: '20px 0 10px' } }, [
-          h('h2', { key: 't', className: 'fleet-h2', style: { margin: 0 } }, t('meSectionTitle')),
-          h(Button, {
-            key: 'obs', small: true, disabled: pending,
-            testid: 'fleet-me-observe-btn',
-            onClick: () => run(async () => {
-              const r = await api('me/observe', { method: 'POST', body: {} });
-              showMessage(t('meObserveDoneToast').replace('{n}', String(r?.addedCount ?? 0)), 'ok');
-            }),
-          }, t('meObserveBtn')),
-        ]),
-        h('div', { key: 'me-card', className: 'fleet-card', 'data-testid': 'fleet-me-settings' }, [
-          h('div', { key: 'inj', className: 'fleet-setting-row', style: { marginBottom: 10 } }, [
-            h('div', { key: 'l' }, [
-              h('div', { key: 't', style: { fontSize: 13.5, fontWeight: 500 } }, t('meInjectLabel')),
-              h('div', { key: 'h', className: 'fleet-muted' }, t('meInjectHint')),
-            ]),
-            h(Switch, {
-              key: 'sw',
-              checked: settings?.settings?.meProfileInjectEnabled !== false,
-              disabled: pending,
-              testid: 'fleet-setting-me-inject',
-              onChange: (checked) => setFlag({ meProfileInjectEnabled: checked }, t('settingSaved')),
-            }),
-          ]),
-          h('div', { key: 'cnt-row', className: 'fleet-between', style: { marginBottom: 6 } }, [
-            h('span', { key: 'p', className: 'fleet-muted fleet-mono' }, meProfile?.path ?? 'global-memory/ME.md'),
-            h(Chip, { key: 'lc', tone: meLineCount > 60 ? 'error' : 'neutral' }, `${meLineCount}/60`),
-          ]),
-          h('textarea', {
-            key: 'ta',
-            className: 'fleet-textarea fleet-mono',
-            'data-testid': 'fleet-me-editor',
-            style: { minHeight: 150, fontSize: 12 },
-            value: meDraft,
-            onChange: (e) => setMeDraft(e.target.value),
-          }),
-          h('div', { key: 'acts', className: 'fleet-row', style: { justifyContent: 'flex-end', marginTop: 10 } }, [
-            h(Button, {
-              key: 'sv', primary: true, pending, disabled: !meDirty || meLineCount > 60,
-              testid: 'fleet-me-save-btn',
-              onClick: () => run(() => api('me', { method: 'POST', body: { content: meDraft } }), t('meSavedToast')),
-            }, t('settingSaveButton')),
-          ]),
-        ]),
-
-        h('div', { key: 'h-brain', className: 'fleet-between', style: { margin: '20px 0 10px' } }, [
-          h('h2', { key: 't', className: 'fleet-h2', style: { margin: 0 } }, t('brainSectionTitle')),
-          h(Button, {
-            key: 'reidx', small: true, disabled: pending,
-            testid: 'fleet-brain-reindex-btn',
-            onClick: () => run(async () => {
-              const r = await api('brain/reindex', { method: 'POST', body: {} });
-              showMessage(t('brainReindexedToast').replace('{n}', String(r?.docCount ?? 0)), 'ok');
-            }),
-          }, t('brainReindexBtn')),
-        ]),
-        h('div', { key: 'brain-card', className: 'fleet-card', 'data-testid': 'fleet-brain-settings' }, [
-          h('div', { key: 'kv', className: 'fleet-kv-grid', style: { marginBottom: 10 } }, [
-            h('div', { key: 'k1', className: 'fleet-kv-item' }, [
-              h('div', { key: 'l', className: 'fleet-kv-label' }, t('brainIndexDocsLabel')),
-              h('div', { key: 'v', className: 'fleet-kv-val' }, String(brainStatus?.index?.docCount ?? 0)),
-            ]),
-            h('div', { key: 'k2', className: 'fleet-kv-item' }, [
-              h('div', { key: 'l', className: 'fleet-kv-label' }, t('brainQmdLabel')),
-              h('div', { key: 'v', className: 'fleet-kv-val' }, brainStatus?.qmd?.available ? t('brainQmdReady') : t('brainQmdMissing')),
-            ]),
-          ]),
-          h('div', { key: 'bk-row', className: 'fleet-setting-row', style: { marginBottom: 10 } }, [
-            h('div', { key: 'l' }, [
-              h('div', { key: 't', style: { fontSize: 13.5, fontWeight: 500 } }, t('brainBackendLabel')),
-              h('div', { key: 'h', className: 'fleet-muted' }, t('brainBackendHint')),
-            ]),
-            h('select', {
-              key: 'sel',
-              className: 'fleet-select',
-              style: { width: 'auto', minWidth: 140 },
-              value: settings?.settings?.brainSearchBackend ?? 'fts5',
-              disabled: pending,
-              onChange: (e) => setFlag({ brainSearchBackend: e.target.value }, t('settingSaved')),
-            }, [
-              h('option', { key: 'fts5', value: 'fts5' }, 'SQLite FTS5'),
-              h('option', { key: 'qmd', value: 'qmd' }, 'qmd (optional)'),
-            ]),
-          ]),
-          h('div', { key: 'mcp-row', className: 'fleet-between', style: { gap: 8, paddingTop: 10, borderTop: `1px solid ${T.border1}` } }, [
-            h('div', { key: 'm', className: 'fleet-muted', style: { fontSize: 12 } }, t('brainMcpHint')),
-            h(Button, {
-              key: 'cp', small: true,
-              testid: 'fleet-brain-copy-mcp',
-              onClick: async () => {
-                const snippet = JSON.stringify({
-                  mcpServers: {
-                    'fleet-brain': {
-                      command: 'fleet-brain-mcp',
-                      args: ['--control-root', settings?.controlRoot ?? home?.controlRoot ?? '~/superagent-fleet'],
-                    },
-                  },
-                }, null, 2);
-                try {
-                  if (!navigator.clipboard?.writeText) {
-                    throw new Error('clipboard unavailable');
-                  }
-                  await navigator.clipboard.writeText(snippet);
-                  showMessage(t('brainMcpCopied'), 'ok');
-                } catch {
-                  showMessage(snippet, 'ok');
-                }
-              },
-            }, t('brainCopyMcpBtn')),
-          ]),
-        ]),
-
         editPathsOpen ? h(EditPathsModal, {
           key: 'ep-modal', t, home, onClose: () => setEditPathsOpen(false),
           onSaved: async () => { setEditPathsOpen(false); await load(); onChanged?.(); },
@@ -2931,29 +2774,24 @@ window.__ModuleLoader__.load({
         }
       }
 
-      async function launch({ overrideTarget = null, draftOnly = false, forceSelect = false, scout = false } = {}) {
-        // 重入守卫：任何重复触发（含 pending 期间「直接进沙箱」逃逸按钮、候选按钮、草稿按钮、探路按钮）一律吞掉，
+      async function launch({ overrideTarget = null, draftOnly = false, forceSelect = false } = {}) {
+        // 重入守卫：任何重复触发（含 pending 期间「直接进沙箱」逃逸按钮、候选按钮、草稿按钮）一律吞掉，
         // 杜绝两个会话 + 双跳转。
         if (launchInFlightRef.current) return;
         launchInFlightRef.current = true;
         try {
-          return await launchOnce({ overrideTarget, draftOnly, forceSelect, scout });
+          return await launchOnce({ overrideTarget, draftOnly, forceSelect });
         } finally {
           launchInFlightRef.current = false;
         }
       }
 
-      async function launchOnce({ overrideTarget = null, draftOnly = false, forceSelect = false, scout = false } = {}) {
+      async function launchOnce({ overrideTarget = null, draftOnly = false, forceSelect = false } = {}) {
         const target = overrideTarget ?? selectedTarget;
         const clean = text.trim();
 
-        if (scout && !clean) {
-          showMessage(t('scoutNeedGoal'), 'warn');
-          return;
-        }
-
         // 选定了具体工作区且输入框为空 → 0ms 直接切进该工作区空白会话
-        if (!scout && !clean && target !== 'smart' && target !== 'sandbox') {
+        if (!clean && target !== 'smart' && target !== 'sandbox') {
           navigateToWorkspaceBlank(target, '', showMessage);
           return;
         }
@@ -3011,8 +2849,7 @@ window.__ModuleLoader__.load({
             tier: chosenTier,
             routeSuggestion,
             preRouted,
-            draftOnly: scout ? false : draftOnly,
-            scout: Boolean(scout),
+            draftOnly,
             forceSelect,
           };
           const res = await api('launch', { method: 'POST', body });
@@ -3025,11 +2862,6 @@ window.__ModuleLoader__.load({
           setLlmPreview(null);
           setTierOverride(null);
           lastLlmSuggestionRef.current = null;
-          if (res?.mode === 'scout') {
-            showMessage(t('scoutDispatched').replace('{name}', res.workspaceName || t('headerSandboxLabel')), 'ok');
-            onLaunched?.();
-            return;
-          }
           if (target === 'smart' || res?.isSandbox) {
             recordRoutedJump({
               sessionId: res?.sessionId ?? null,
@@ -3228,11 +3060,6 @@ window.__ModuleLoader__.load({
               onClick: () => launch({ draftOnly: true }),
             }, t('launcherDraft')),
             h(Button, {
-              key: 'scout', small: true, disabled: pending || cleanText.length === 0,
-              testid: 'fleet-launcher-scout',
-              onClick: () => launch({ scout: true }),
-            }, t('launcherScoutBtn')),
-            h(Button, {
               key: 'go', primary: true, pending,
               testid: 'fleet-launcher-submit',
               onClick: () => launch(),
@@ -3251,472 +3078,6 @@ window.__ModuleLoader__.load({
             onClick: () => launch({ overrideTarget: c.workspaceId, forceSelect: true }),
           }, c.workspaceName))),
         ]) : null,
-      ]);
-    }
-
-    // ---- 1.5 统一呈批台（Scout 呈批卡 + 完工接力卡 Relay + ME 品味/Bot 升维提案 + 记忆补丁与建 Bot 提案）----
-    function ApprovalInboxSection({ t, home, onChanged, showMessage }) {
-      const scoutRuns = Array.isArray(home?.scoutRuns) ? home.scoutRuns : [];
-      const relays = Array.isArray(home?.relays) ? home.relays : [];
-      const memoryPatches = Array.isArray(home?.pendingInbox?.memoryPatches) ? home.pendingInbox.memoryPatches : [];
-      const botProposals = Array.isArray(home?.pendingInbox?.botCreationProposals) ? home.pendingInbox.botCreationProposals : [];
-      const meProposals = Array.isArray(home?.pendingInbox?.meProposals) ? home.pendingInbox.meProposals : [];
-      const [selectedOptions, setSelectedOptions] = React.useState({});
-      const [diffOpenMap, setDiffOpenMap] = React.useState({});
-      const [busyKey, setBusyKey] = React.useState(null);
-
-      const totalCount = scoutRuns.length + relays.length + meProposals.length + memoryPatches.length + botProposals.length;
-      if (totalCount === 0) return null;
-
-      async function handleApproveScout(run) {
-        const options = Array.isArray(run?.report?.options) ? run.report.options : [];
-        const defaultOpt = options.find((o) => o.recommended) ?? options[0] ?? null;
-        const chosenOptionId = selectedOptions[run.id] ?? defaultOpt?.id ?? null;
-        setBusyKey(`scout-approve:${run.id}`);
-        try {
-          const res = await api('scouts/approve', {
-            method: 'POST',
-            body: { runId: run.id, optionId: chosenOptionId },
-          });
-          showMessage(t('scoutApprovedToast').replace('{name}', run.workspaceName || ''), 'ok');
-          onChanged?.();
-          if (res?.sessionId) {
-            navigateToSession(res.sessionId, {
-              workspaceId: res.workspaceId,
-              workspaceName: res.workspaceName,
-              title: run.goal,
-            }, showMessage);
-          }
-        } catch (e) {
-          showMessage(`${e.code ?? 'ERR'}: ${e.message}`, 'error');
-        } finally {
-          setBusyKey(null);
-        }
-      }
-
-      async function handleDismissScout(run) {
-        setBusyKey(`scout-dismiss:${run.id}`);
-        try {
-          await api('scouts/dismiss', { method: 'POST', body: { runId: run.id } });
-          showMessage(t('scoutDismissedToast'), 'ok');
-          onChanged?.();
-        } catch (e) {
-          showMessage(`${e.code ?? 'ERR'}: ${e.message}`, 'error');
-        } finally {
-          setBusyKey(null);
-        }
-      }
-
-      async function handleRelayAction(relay, action) {
-        setBusyKey(`relay:${action}:${relay.id}`);
-        try {
-          await api(`relays/${action}`, { method: 'POST', body: { relayId: relay.id } });
-          const toastKey = action === 'undo'
-            ? 'relayUndoneToast'
-            : (action === 'apply-now' ? 'relayAppliedToast' : 'relayDismissedToast');
-          showMessage(t(toastKey), 'ok');
-          onChanged?.();
-        } catch (e) {
-          showMessage(`${e.code ?? 'ERR'}: ${e.message}`, 'error');
-        } finally {
-          setBusyKey(null);
-        }
-      }
-
-      async function handleMeProposal(prop, action) {
-        setBusyKey(`meprop:${prop.id}`);
-        try {
-          await api(`me/proposals/${action}`, { method: 'POST', body: { proposalId: prop.id } });
-          showMessage(action === 'apply' ? t('meProposalAppliedToast') : t('meProposalRejectedToast'), 'ok');
-          onChanged?.();
-        } catch (e) {
-          showMessage(`${e.code ?? 'ERR'}: ${e.message}`, 'error');
-        } finally {
-          setBusyKey(null);
-        }
-      }
-
-      async function handleMemoryPatch(item, action) {
-        const pid = item.patch?.patchId ?? item.patch?.id;
-        const key = `patch:${item.botId}:${pid}`;
-        setBusyKey(key);
-        try {
-          await api(`fleet-bot/memory-patch/${action}`, {
-            method: 'POST',
-            body: action === 'apply'
-              ? { botId: item.botId, patchId: pid, userConfirmed: true }
-              : { botId: item.botId, patchId: pid },
-          });
-          showMessage(action === 'apply' ? t('inboxPatchApplied') : t('inboxPatchRejected'), 'ok');
-          onChanged?.();
-        } catch (e) {
-          showMessage(`${e.code ?? 'ERR'}: ${e.message}`, 'error');
-        } finally {
-          setBusyKey(null);
-        }
-      }
-
-      async function handleBotProposal(prop, action) {
-        const pid = prop.proposalId ?? prop.id;
-        const key = `botprop:${pid}`;
-        setBusyKey(key);
-        try {
-          await api(`fleet-bot/create/${action}`, {
-            method: 'POST',
-            body: action === 'confirm' ? { proposalId: pid, userConfirmed: true } : { proposalId: pid },
-          });
-          showMessage(action === 'confirm' ? t('inboxBotConfirmed') : t('inboxBotRejected'), 'ok');
-          onChanged?.();
-        } catch (e) {
-          showMessage(`${e.code ?? 'ERR'}: ${e.message}`, 'error');
-        } finally {
-          setBusyKey(null);
-        }
-      }
-
-      function statusBadge(status) {
-        if (status === 'ready') return h(Chip, { key: 'st', tone: 'warn' }, t('scoutStatusReady'));
-        if (status === 'scouting') return h(Chip, { key: 'st', tone: 'active' }, t('scoutStatusRunning'));
-        if (status === 'timeout') return h(Chip, { key: 'st', tone: 'error' }, t('scoutStatusTimeout'));
-        return h(Chip, { key: 'st', tone: 'error' }, t('scoutStatusError'));
-      }
-
-      function relayNowBadge(st) {
-        if (st === 'auto_applied') return h(Chip, { key: 'nst', tone: 'active' }, t('relayStatusAutoApplied'));
-        if (st === 'manual_applied') return h(Chip, { key: 'nst', tone: 'active' }, t('relayStatusManualApplied'));
-        if (st === 'pending_confirm') return h(Chip, { key: 'nst', tone: 'warn' }, t('relayStatusPending'));
-        if (st === 'reverted') return h(Chip, { key: 'nst', tone: 'neutral' }, t('relayStatusReverted'));
-        if (st === 'blocked_secret') return h(Chip, { key: 'nst', tone: 'error' }, t('relayStatusBlockedSecret'));
-        return h(Chip, { key: 'nst', tone: 'neutral' }, t('relayStatusSnapshotOnly'));
-      }
-
-      return h('section', {
-        className: 'fleet-section',
-        'data-testid': 'fleet-approval-inbox',
-        style: { marginTop: 14 },
-      }, [
-        h('div', { key: 'hd', className: 'fleet-section-hd' }, [
-          h('div', { key: 'l', className: 'fleet-row', style: { gap: 8 } }, [
-            h('span', { key: 't', className: 'fleet-section-title' }, t('inboxTitle')),
-            h(Chip, { key: 'c', tone: 'warn' }, String(totalCount)),
-          ]),
-          h('span', { key: 'sub', className: 'fleet-muted' }, t('inboxSubtitle')),
-        ]),
-
-        h('div', { key: 'list', className: 'fleet-col', style: { gap: 10 } }, [
-          ...scoutRuns.map((run) => {
-            const report = run.report ?? null;
-            const options = Array.isArray(report?.options) ? report.options : [];
-            const defaultOpt = options.find((o) => o.recommended) ?? options[0] ?? null;
-            const activeOptId = selectedOptions[run.id] ?? defaultOpt?.id ?? null;
-            const isApproving = busyKey === `scout-approve:${run.id}`;
-            const isDismissing = busyKey === `scout-dismiss:${run.id}`;
-            return h('div', {
-              key: run.id,
-              className: 'fleet-card',
-              'data-testid': `fleet-scout-card-${run.id}`,
-              style: { padding: 12 },
-            }, [
-              h('div', { key: 'top', className: 'fleet-between', style: { marginBottom: 6, gap: 8 } }, [
-                h('div', { key: 'meta', className: 'fleet-row', style: { gap: 6, flexWrap: 'wrap' } }, [
-                  h(Chip, { key: 'ws', tone: 'neutral' }, run.isSandbox ? `🧪 ${t('headerSandboxLabel')}` : `📁 ${run.workspaceName}`),
-                  statusBadge(run.status),
-                  run.stepCount > 0 ? h('span', { key: 'stp', className: 'fleet-muted' }, t('scoutStepsLabel').replace('{n}', String(run.stepCount))) : null,
-                ]),
-                h('span', { key: 'tm', className: 'fleet-muted' }, formatTime(run.updatedAt, t)),
-              ]),
-              h('div', { key: 'goal', style: { fontWeight: 600, fontSize: 13.5, marginBottom: 6 } }, run.goal),
-              run.status === 'scouting'
-                ? h('div', { key: 'ing', className: 'fleet-muted', style: { fontSize: 12.5, marginBottom: 8 } }, t('scoutRunningHint'))
-                : null,
-              run.errorMessage
-                ? h('div', { key: 'err', style: { color: T.error, fontSize: 12.5, marginBottom: 8 } }, run.errorMessage)
-                : null,
-              report ? h('div', { key: 'rep', className: 'fleet-col', style: { gap: 6, marginBottom: 10 } }, [
-                h('div', { key: 'sum', style: { fontSize: 13, lineHeight: 1.5 } }, report.summary),
-                Array.isArray(report.findings) && report.findings.length > 0 ? h('ul', {
-                  key: 'fnd',
-                  style: { margin: '2px 0 0 16px', padding: 0, fontSize: 12.5, color: T.label2 },
-                }, report.findings.slice(0, 4).map((f, idx) => h('li', { key: idx, style: { marginBottom: 2 } }, f))) : null,
-                Array.isArray(report.files) && report.files.length > 0 ? h('div', {
-                  key: 'files', className: 'fleet-row', style: { gap: 4, flexWrap: 'wrap' },
-                }, report.files.slice(0, 6).map((fp, idx) => h(Chip, { key: idx, tone: 'neutral' }, fp))) : null,
-                Array.isArray(report.risks) && report.risks.length > 0 ? h('div', {
-                  key: 'risks', style: { fontSize: 12, color: T.warn },
-                }, `${t('scoutRisksLabel')}：${report.risks.join('；')}`) : null,
-                options.length > 0 ? h('div', { key: 'opts', className: 'fleet-col', style: { gap: 5, marginTop: 4 } }, [
-                  h('div', { key: 'oh', className: 'fleet-muted', style: { fontSize: 12 } }, t('scoutOptionsLabel')),
-                  ...options.map((opt) => h('label', {
-                    key: opt.id,
-                    style: {
-                      display: 'flex', alignItems: 'flex-start', gap: 6, padding: '6px 8px', borderRadius: 6,
-                      border: `1px solid ${activeOptId === opt.id ? T.brand : T.border1}`,
-                      cursor: 'pointer', fontSize: 12.5,
-                    },
-                  }, [
-                    h('input', {
-                      key: 'r', type: 'radio', name: `scout-opt-${run.id}`,
-                      checked: activeOptId === opt.id,
-                      onChange: () => setSelectedOptions((prev) => ({ ...prev, [run.id]: opt.id })),
-                    }),
-                    h('div', { key: 'b' }, [
-                      h('div', { key: 't', style: { fontWeight: 500 } }, `${opt.title}${opt.recommended ? ` (${t('scoutRecommendedTag')})` : ''}`),
-                      opt.description ? h('div', { key: 'd', className: 'fleet-muted', style: { fontSize: 12 } }, opt.description) : null,
-                    ]),
-                  ])),
-                ]) : null,
-              ]) : null,
-              h('div', { key: 'acts', className: 'fleet-row', style: { gap: 6, flexWrap: 'wrap' } }, [
-                (run.status === 'ready' || run.status === 'timeout') ? h(Button, {
-                  key: 'ap', primary: true, small: true, pending: isApproving, disabled: Boolean(busyKey),
-                  testid: `fleet-scout-approve-${run.id}`,
-                  onClick: () => handleApproveScout(run),
-                }, t('scoutApproveBtn')) : null,
-                h(Button, {
-                  key: 'open', small: true,
-                  onClick: () => navigateToSession(run.sessionId, {
-                    workspaceId: run.workspaceId, workspaceName: run.workspaceName, title: run.goal,
-                  }, showMessage),
-                }, t('scoutOpenSessionBtn')),
-                h(Button, {
-                  key: 'dis', small: true, ghost: true, pending: isDismissing, disabled: Boolean(busyKey),
-                  testid: `fleet-scout-dismiss-${run.id}`,
-                  onClick: () => handleDismissScout(run),
-                }, t('scoutDismissBtn')),
-              ]),
-            ]);
-          }),
-
-          ...relays.map((relay) => {
-            const diffOpen = Boolean(diffOpenMap[relay.id]);
-            const canUndo = relay.nowUpdateStatus === 'auto_applied' || relay.nowUpdateStatus === 'manual_applied';
-            const canApply = relay.nowUpdateStatus === 'pending_confirm';
-            return h('div', {
-              key: relay.id,
-              className: 'fleet-card',
-              'data-testid': `fleet-relay-card-${relay.id}`,
-              style: { padding: 12 },
-            }, [
-              h('div', { key: 'top', className: 'fleet-between', style: { marginBottom: 6, gap: 8 } }, [
-                h('div', { key: 'l', className: 'fleet-row', style: { gap: 6, flexWrap: 'wrap' } }, [
-                  h(Chip, { key: 'tag', tone: 'active' }, t('relayTag')),
-                  h(Chip, { key: 'ws', tone: 'neutral' }, `📁 ${relay.workspaceName}`),
-                  relayNowBadge(relay.nowUpdateStatus),
-                ]),
-                h('span', { key: 'tm', className: 'fleet-muted' }, formatTime(relay.updatedAt, t)),
-              ]),
-              h('div', { key: 'sum', style: { fontSize: 13, marginBottom: 6, lineHeight: 1.5 } }, relay.summary),
-              relay.diffPreview ? h('div', { key: 'diff-wrap', style: { marginBottom: 8 } }, [
-                h('button', {
-                  key: 'dt', type: 'button', className: 'fleet-btn fleet-btn-ghost fleet-btn-sm',
-                  style: { paddingLeft: 0 },
-                  onClick: () => setDiffOpenMap((prev) => ({ ...prev, [relay.id]: !diffOpen })),
-                }, `${diffOpen ? '▾' : '▸'} ${t('relayDiffBtn')}`),
-                diffOpen ? h('pre', {
-                  key: 'dp', className: 'fleet-mono',
-                  style: {
-                    margin: '4px 0 0', padding: 8, borderRadius: 6, fontSize: 11.5,
-                    background: T.bgPlatform, border: `1px solid ${T.border1}`,
-                    whiteSpace: 'pre-wrap', overflowX: 'auto',
-                  },
-                }, relay.diffPreview) : null,
-              ]) : null,
-              h('div', { key: 'acts', className: 'fleet-row', style: { gap: 6, flexWrap: 'wrap' } }, [
-                canApply ? h(Button, {
-                  key: 'ap', primary: true, small: true, disabled: Boolean(busyKey),
-                  onClick: () => handleRelayAction(relay, 'apply-now'),
-                }, t('relayApplyNowBtn')) : null,
-                canUndo ? h(Button, {
-                  key: 'un', small: true, disabled: Boolean(busyKey),
-                  onClick: () => handleRelayAction(relay, 'undo'),
-                }, t('relayUndoBtn')) : null,
-                relay.nextStep?.prompt ? h(Button, {
-                  key: 'nx', primary: !canApply, small: true,
-                  onClick: () => navigateToWorkspaceBlank(relay.workspaceId, relay.nextStep.prompt, showMessage),
-                }, relay.nextStep.label || t('relayNextBtn')) : null,
-                h(Button, {
-                  key: 'dis', small: true, ghost: true, disabled: Boolean(busyKey),
-                  onClick: () => handleRelayAction(relay, 'dismiss'),
-                }, t('dismiss')),
-              ]),
-            ]);
-          }),
-
-          ...meProposals.map((prop) => {
-            const key = `meprop:${prop.id}`;
-            const isBusy = busyKey === key;
-            return h('div', {
-              key, className: 'fleet-card', 'data-testid': `fleet-inbox-meprop-${prop.id}`,
-              style: { padding: 10 },
-            }, [
-              h('div', { key: 'top', className: 'fleet-between', style: { marginBottom: 4 } }, [
-                h('div', { key: 'l', className: 'fleet-row', style: { gap: 6 } }, [
-                  h(Chip, { key: 'k', tone: 'warn' }, prop.kind === 'bot_upgrade' ? t('inboxBotUpgradeTag') : t('inboxMePatchTag')),
-                  h('span', { key: 't', style: { fontWeight: 600, fontSize: 13 } }, prop.title),
-                ]),
-                h('span', { key: 'tm', className: 'fleet-muted' }, formatTime(prop.createdAt, t)),
-              ]),
-              prop.evidence ? h('div', { key: 'ev', className: 'fleet-muted', style: { fontSize: 12, marginBottom: 4 } }, prop.evidence) : null,
-              prop.proposedRule ? h('div', { key: 'pr', style: { fontSize: 12.5, marginBottom: 8 } }, prop.proposedRule) : null,
-              prop.botDraft ? h('div', { key: 'bd', style: { fontSize: 12.5, marginBottom: 8 } }, `@${prop.botDraft.name}：${prop.botDraft.description}`) : null,
-              h('div', { key: 'acts', className: 'fleet-row', style: { gap: 6 } }, [
-                h(Button, {
-                  key: 'ok', primary: true, small: true, pending: isBusy, disabled: Boolean(busyKey),
-                  onClick: () => handleMeProposal(prop, 'apply'),
-                }, prop.kind === 'bot_upgrade' ? t('inboxApproveCreateBtn') : t('inboxApproveMeBtn')),
-                h(Button, {
-                  key: 'no', small: true, ghost: true, disabled: Boolean(busyKey),
-                  onClick: () => handleMeProposal(prop, 'reject'),
-                }, t('inboxRejectBtn')),
-              ]),
-            ]);
-          }),
-
-          ...memoryPatches.map((item) => {
-            const pid = item.patch?.patchId ?? item.patch?.id;
-            const key = `patch:${item.botId}:${pid}`;
-            const isBusy = busyKey === key;
-            const summaryText = item.patch?.proposals?.[0]?.content
-              || item.patch?.entry?.content
-              || item.patch?.reason
-              || item.patch?.summary
-              || t('inboxMemoryPatchFallback');
-            return h('div', {
-              key, className: 'fleet-card', 'data-testid': `fleet-inbox-patch-${pid}`,
-              style: { padding: 10 },
-            }, [
-              h('div', { key: 'top', className: 'fleet-between', style: { marginBottom: 4 } }, [
-                h('div', { key: 'l', className: 'fleet-row', style: { gap: 6 } }, [
-                  h(Chip, { key: 'k', tone: 'warn' }, t('inboxMemoryPatchTag')),
-                  h('span', { key: 'b', style: { fontWeight: 600, fontSize: 13 } }, `@${item.botName}`),
-                ]),
-                h('span', { key: 'tm', className: 'fleet-muted' }, formatTime(item.patch?.createdAt, t)),
-              ]),
-              h('div', { key: 'txt', style: { fontSize: 12.5, marginBottom: 8, color: T.label2 } }, String(summaryText).slice(0, 260)),
-              h('div', { key: 'acts', className: 'fleet-row', style: { gap: 6 } }, [
-                h(Button, {
-                  key: 'ok', primary: true, small: true, pending: isBusy, disabled: Boolean(busyKey),
-                  onClick: () => handleMemoryPatch(item, 'apply'),
-                }, t('inboxApproveWriteBtn')),
-                h(Button, {
-                  key: 'no', small: true, ghost: true, disabled: Boolean(busyKey),
-                  onClick: () => handleMemoryPatch(item, 'reject'),
-                }, t('inboxRejectBtn')),
-              ]),
-            ]);
-          }),
-
-          ...botProposals.map((prop) => {
-            const pid = prop.proposalId ?? prop.id;
-            const key = `botprop:${pid}`;
-            const isBusy = busyKey === key;
-            return h('div', {
-              key, className: 'fleet-card', 'data-testid': `fleet-inbox-botprop-${pid}`,
-              style: { padding: 10 },
-            }, [
-              h('div', { key: 'top', className: 'fleet-between', style: { marginBottom: 4 } }, [
-                h('div', { key: 'l', className: 'fleet-row', style: { gap: 6 } }, [
-                  h(Chip, { key: 'k', tone: 'active' }, t('inboxBotProposalTag')),
-                  h('span', { key: 'n', style: { fontWeight: 600, fontSize: 13 } }, prop.name || pid),
-                ]),
-                h('span', { key: 'tm', className: 'fleet-muted' }, formatTime(prop.createdAt, t)),
-              ]),
-              prop.description ? h('div', { key: 'd', style: { fontSize: 12.5, marginBottom: 8, color: T.label2 } }, prop.description) : null,
-              h('div', { key: 'acts', className: 'fleet-row', style: { gap: 6 } }, [
-                h(Button, {
-                  key: 'ok', primary: true, small: true, pending: isBusy, disabled: Boolean(busyKey),
-                  onClick: () => handleBotProposal(prop, 'confirm'),
-                }, t('inboxApproveCreateBtn')),
-                h(Button, {
-                  key: 'no', small: true, ghost: true, disabled: Boolean(busyKey),
-                  onClick: () => handleBotProposal(prop, 'reject'),
-                }, t('inboxRejectBtn')),
-              ]),
-            ]);
-          }),
-        ]),
-      ]);
-    }
-
-    // ---- 1.8 高增量参谋信号（4 类零 Token 信号，无信号时不渲染）----
-    function ChiefSignalsSection({ t, home, onChanged, showMessage }) {
-      const signals = Array.isArray(home?.chiefSignals) ? home.chiefSignals : [];
-      const [busyId, setBusyId] = React.useState(null);
-      if (signals.length === 0) return null;
-
-      function kindLabel(kind) {
-        if (kind === 'stale_dirty') return t('chiefKindStaleDirty');
-        if (kind === 'stalled_todo') return t('chiefKindStalledTodo');
-        if (kind === 'cross_repo_link') return t('chiefKindCrossRepo');
-        return t('chiefKindMultiFront');
-      }
-
-      async function launchSignalScout(sig) {
-        setBusyId(`scout:${sig.id}`);
-        try {
-          await api('launch', {
-            method: 'POST',
-            body: { workspaceId: sig.workspaceId, text: sig.prompt, scout: true },
-          });
-          showMessage(t('scoutDispatched').replace('{name}', sig.workspaceName || ''), 'ok');
-          onChanged?.();
-        } catch (e) {
-          showMessage(`${e.code ?? 'ERR'}: ${e.message}`, 'error');
-        } finally {
-          setBusyId(null);
-        }
-      }
-
-      async function dismissSignal(sig) {
-        setBusyId(`dis:${sig.id}`);
-        try {
-          await api('chief/signals/dismiss', { method: 'POST', body: { signalId: sig.id } });
-          onChanged?.();
-        } catch (e) {
-          showMessage(`${e.code ?? 'ERR'}: ${e.message}`, 'error');
-        } finally {
-          setBusyId(null);
-        }
-      }
-
-      return h('section', {
-        className: 'fleet-section',
-        'data-testid': 'fleet-chief-signals',
-        style: { marginTop: 14 },
-      }, [
-        h('div', { key: 'hd', className: 'fleet-section-hd' }, [
-          h('div', { key: 'l', className: 'fleet-row', style: { gap: 8 } }, [
-            h('span', { key: 't', className: 'fleet-section-title' }, t('chiefSignalsTitle')),
-            h(Chip, { key: 'c', tone: 'active' }, String(signals.length)),
-          ]),
-          h('span', { key: 'sub', className: 'fleet-muted' }, t('chiefSignalsSubtitle')),
-        ]),
-        h('div', { key: 'list', className: 'fleet-col', style: { gap: 8 } }, signals.map((sig) => h('div', {
-          key: sig.id, className: 'fleet-card', 'data-testid': `fleet-chief-signal-${sig.id}`,
-          style: { padding: 10 },
-        }, [
-          h('div', { key: 'top', className: 'fleet-row', style: { gap: 6, marginBottom: 4, flexWrap: 'wrap' } }, [
-            h(Chip, { key: 'k', tone: sig.priority === 'high' ? 'warn' : 'neutral' }, kindLabel(sig.kind)),
-            h('span', { key: 'ws', className: 'fleet-muted' }, sig.workspaceName),
-          ]),
-          h('div', { key: 't', style: { fontWeight: 600, fontSize: 13, marginBottom: 4 } }, sig.title),
-          h('div', { key: 'r', className: 'fleet-muted', style: { fontSize: 12, marginBottom: 8 } }, sig.reason),
-          h('div', { key: 'acts', className: 'fleet-row', style: { gap: 6 } }, [
-            sig.actionType === 'scout'
-              ? h(Button, {
-                key: 'sc', primary: true, small: true, pending: busyId === `scout:${sig.id}`, disabled: Boolean(busyId),
-                onClick: () => launchSignalScout(sig),
-              }, t('chiefActionScoutBtn'))
-              : h(Button, {
-                key: 'dr', small: true,
-                onClick: () => navigateToWorkspaceBlank(sig.workspaceId, sig.prompt || '', showMessage),
-              }, t('chiefActionDraftBtn')),
-            h(Button, {
-              key: 'dis', small: true, ghost: true, disabled: Boolean(busyId),
-              onClick: () => dismissSignal(sig),
-            }, t('chiefDismissBtn')),
-          ]),
-        ]))),
       ]);
     }
 
@@ -4099,16 +3460,6 @@ window.__ModuleLoader__.load({
         }, 5000);
       }
 
-      const hasActiveScouts = Array.isArray(home?.scoutRuns) && home.scoutRuns.some((r) => r.status === 'scouting');
-      React.useEffect(() => {
-        if (!hasActiveScouts) return undefined;
-        const timer = setInterval(() => {
-          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-          load();
-        }, 4000);
-        return () => clearInterval(timer);
-      }, [hasActiveScouts]);
-
       function refresh() {
         setLoading(true);
         load();
@@ -4164,20 +3515,6 @@ window.__ModuleLoader__.load({
           }) : null,
           h(OmniLauncher, {
             key: 'omni', t, projects, bots, experts, modelRouting: home?.modelRouting ?? null, showMessage, onLaunched: () => load(),
-          }),
-          h(ApprovalInboxSection, {
-            key: 'inbox',
-            t,
-            home,
-            onChanged: () => load(),
-            showMessage,
-          }),
-          h(ChiefSignalsSection, {
-            key: 'chief-signals',
-            t,
-            home,
-            onChanged: () => load(),
-            showMessage,
           }),
           h(LiveFocusSection, {
             key: 'live',
@@ -4806,83 +4143,6 @@ window.__ModuleLoader__.load({
         memArchivesExpand: 'Browse archive',
         memArchiveEmptyHint: 'No archived docs or episodes yet; retired docs move here automatically.',
         memLegacyDrawerTitle: 'Legacy entries ({count})',
-        launcherScoutBtn: '🛸 Scout first',
-        scoutNeedGoal: 'Enter a task goal before launching read-only scouting.',
-        scoutDispatched: 'Scout dispatched ({name}). Card will appear in Approval Inbox once ready.',
-        scoutApprovedToast: 'Scout approved ({name}) — continuing in warm session.',
-        scoutDismissedToast: 'Scout card dismissed.',
-        inboxTitle: 'Approval Inbox',
-        inboxSubtitle: 'Ready scout briefs & pending proposals awaiting your decision',
-        scoutStatusRunning: 'Scouting…',
-        scoutStatusReady: 'Ready for review',
-        scoutStatusTimeout: 'Timed out',
-        scoutStatusError: 'Error',
-        scoutStepsLabel: '{n} read-only steps',
-        scoutRunningHint: 'Read-only scout is investigating in the background. You can keep working here.',
-        scoutRisksLabel: 'Risks',
-        scoutOptionsLabel: 'Choose an option before approving:',
-        scoutRecommendedTag: 'Recommended',
-        scoutApproveBtn: '🚀 Approve & Execute',
-        scoutOpenSessionBtn: 'Open session',
-        scoutDismissBtn: 'Dismiss',
-        inboxMemoryPatchTag: 'Memory patch',
-        inboxMemoryPatchFallback: 'Pending memory update proposal',
-        inboxApproveWriteBtn: 'Approve write',
-        inboxBotProposalTag: 'New Bot proposal',
-        inboxApproveCreateBtn: 'Approve & Create',
-        inboxRejectBtn: 'Reject',
-        inboxPatchApplied: 'Memory patch approved and written.',
-        inboxPatchRejected: 'Memory patch rejected.',
-        inboxBotConfirmed: 'Bot created.',
-        inboxBotRejected: 'Bot proposal rejected.',
-        relayTag: 'Post-Turn Relay',
-        relayStatusAutoApplied: 'NOW.md auto-updated',
-        relayStatusManualApplied: 'NOW.md updated',
-        relayStatusPending: 'NOW.md pending approval',
-        relayStatusReverted: 'Reverted',
-        relayStatusBlockedSecret: 'Blocked (secret detected)',
-        relayStatusSnapshotOnly: 'Delivery snapshot',
-        relayDiffBtn: 'View NOW.md diff',
-        relayApplyNowBtn: 'Apply NOW.md',
-        relayUndoBtn: '↩ Undo NOW.md',
-        relayNextBtn: 'Next step →',
-        relayUndoneToast: 'Reverted NOW.md to previous backup.',
-        relayAppliedToast: 'NOW.md update applied.',
-        relayDismissedToast: 'Relay card dismissed.',
-        inboxMePatchTag: 'ME.md Taste Patch',
-        inboxBotUpgradeTag: 'Upgrade to @Bot',
-        inboxApproveMeBtn: 'Approve into ME.md',
-        meProposalAppliedToast: 'Approved and applied.',
-        meProposalRejectedToast: 'Proposal rejected.',
-        chiefSignalsTitle: 'Chief of Staff Signals',
-        chiefSignalsSubtitle: 'Zero-token high-signal alerts across your workspaces',
-        chiefKindStaleDirty: 'Stale dirty >24h',
-        chiefKindStalledTodo: 'Stalled TODO >5d',
-        chiefKindCrossRepo: 'Cross-repo link',
-        chiefKindMultiFront: 'Multi-front entropy',
-        chiefActionScoutBtn: '🛸 Dispatch Scout',
-        chiefActionDraftBtn: '↗ Open with draft',
-        chiefDismissBtn: 'Ignore',
-        settingAutoUpdateNow: 'Auto-update .memory/NOW.md after turns',
-        settingAutoUpdateNowHint: 'Includes secret guard, 60-line cap, optimistic lock, and 1-click undo.',
-        meSectionTitle: 'Commander Profile (ME.md)',
-        meObserveBtn: '🔍 Observe & distill taste',
-        meObserveDoneToast: 'Generated {n} new taste/Bot proposals.',
-        meInjectLabel: 'Inject ME.md into every session',
-        meInjectHint: 'Applies your concise cross-project preferences (<=60 lines) to new prompts.',
-        meSavedToast: 'ME.md saved (previous version backed up).',
-        brainSectionTitle: 'Cross-Tool Brain (MCP & Search)',
-        brainReindexBtn: 'Reindex FTS5',
-        brainReindexedToast: 'Indexed {n} documents into local SQLite FTS5.',
-        brainIndexDocsLabel: 'Indexed documents',
-        brainQmdLabel: 'qmd CLI',
-        brainQmdReady: 'Detected (optional)',
-        brainQmdMissing: 'Not installed (using built-in FTS5)',
-        brainBackendLabel: 'Search backend',
-        brainBackendHint: 'Zero-dep SQLite FTS5 by default; falls back gracefully if qmd is unavailable.',
-        brainMcpHint: 'Share ME.md, .memory/ & @Bots with Claude Code / Antigravity / Cursor via stdio MCP.',
-        brainCopyMcpBtn: 'Copy MCP config',
-        brainMcpCopied: 'MCP config JSON copied to clipboard.',
       },
       zh: {
         meta: { title: 'Superagent Fleet', description: '统一多工作区发射台：一句话极速直达工作区、拇指胶囊横跳与全局记忆智能参谋' },
@@ -5231,83 +4491,6 @@ window.__ModuleLoader__.load({
         memArchivesExpand: '浏览归档',
         memArchiveEmptyHint: '暂无归档或原片；过时文档和长讨论原片后续会收到这里，平时不占上下文。',
         memLegacyDrawerTitle: '旧版兼容条目（{count}）',
-        launcherScoutBtn: '🛸 先帮我探路',
-        scoutNeedGoal: '请先输入想调研的任务目标，再派出只读先遣探路。',
-        scoutDispatched: '已派出只读先遣探路（{name}），完成后将在此呈批。',
-        scoutApprovedToast: '已批准开干（{name}），正在热上下文会话中继续执行。',
-        scoutDismissedToast: '已关闭该探路呈批卡。',
-        inboxTitle: '统一呈批台',
-        inboxSubtitle: '先遣探路结论与待确认提案，一键拍板',
-        scoutStatusRunning: '探路中…',
-        scoutStatusReady: '待拍板',
-        scoutStatusTimeout: '已超时',
-        scoutStatusError: '异常结束',
-        scoutStepsLabel: '已探路 {n} 步',
-        scoutRunningHint: '后台只读探路正在调研现状，期间绝不修改文件，你可继续处理其他任务。',
-        scoutRisksLabel: '风险提示',
-        scoutOptionsLabel: '选择要落地的方案：',
-        scoutRecommendedTag: '推荐',
-        scoutApproveBtn: '🚀 批准开干',
-        scoutOpenSessionBtn: '查看会话',
-        scoutDismissBtn: '驳回',
-        inboxMemoryPatchTag: '记忆更新提案',
-        inboxMemoryPatchFallback: '待确认记忆补丁',
-        inboxApproveWriteBtn: '确认写入',
-        inboxBotProposalTag: '新建 Bot 提案',
-        inboxApproveCreateBtn: '确认创建',
-        inboxRejectBtn: '拒绝',
-        inboxPatchApplied: '记忆提案已确认写入。',
-        inboxPatchRejected: '已拒绝该记忆提案。',
-        inboxBotConfirmed: '已确认创建 Bot。',
-        inboxBotRejected: '已拒绝新建 Bot 提案。',
-        relayTag: '完工接力',
-        relayStatusAutoApplied: '已自动刷新 NOW.md',
-        relayStatusManualApplied: '已写入 NOW.md',
-        relayStatusPending: '待确认更新 NOW.md',
-        relayStatusReverted: '已一键撤回',
-        relayStatusBlockedSecret: '已拦截（含密钥）',
-        relayStatusSnapshotOnly: '交付快照',
-        relayDiffBtn: '查看 NOW.md 变更对比',
-        relayApplyNowBtn: '确认写入 NOW.md',
-        relayUndoBtn: '↩ 一键撤回 NOW.md',
-        relayNextBtn: '接力下一步 →',
-        relayUndoneToast: '已从备份恢复 NOW.md。',
-        relayAppliedToast: '已写入 NOW.md 更新。',
-        relayDismissedToast: '已关闭该接力卡。',
-        inboxMePatchTag: 'ME.md 品味提案',
-        inboxBotUpgradeTag: '升维为 @Bot',
-        inboxApproveMeBtn: '写入 ME.md',
-        meProposalAppliedToast: '已批准采纳。',
-        meProposalRejectedToast: '已拒绝该提案。',
-        chiefSignalsTitle: '参谋长高增量信号',
-        chiefSignalsSubtitle: '零 Token 探测跨仓联动、静置现场与拖延待办',
-        chiefKindStaleDirty: '静置脏现场 >24h',
-        chiefKindStalledTodo: '挂起待办 >5天',
-        chiefKindCrossRepo: '跨仓线索联动',
-        chiefKindMultiFront: '多战线熵增预警',
-        chiefActionScoutBtn: '🛸 派 Scout 破冰',
-        chiefActionDraftBtn: '↗ 带草稿进入',
-        chiefDismissBtn: '忽略',
-        settingAutoUpdateNow: '会话完工后自动刷新 .memory/NOW.md',
-        settingAutoUpdateNowHint: '开启后自动更新（含 8 类密钥拦截、60 行上限、并发保护与一键撤回）；关闭则转为呈批卡。',
-        meSectionTitle: '主理人活画像（ME.md）',
-        meObserveBtn: '🔍 扫描提炼品味',
-        meObserveDoneToast: '已提炼生成 {n} 条新提案至统一呈批台。',
-        meInjectLabel: '全会话注入 ME.md',
-        meInjectHint: '将不超过 60 行的白盒偏好注入会话系统提示，让所有项目更懂你。',
-        meSavedToast: 'ME.md 已保存（旧版已自动备份）。',
-        brainSectionTitle: '跨工具脑桥（MCP 与全文检索）',
-        brainReindexBtn: '重建 FTS5 索引',
-        brainReindexedToast: '已完成索引重建，共收录 {n} 篇文档。',
-        brainIndexDocsLabel: '已索引文档数',
-        brainQmdLabel: 'qmd 检索插件',
-        brainQmdReady: '已就绪（可选开启）',
-        brainQmdMissing: '未安装（使用内置 FTS5）',
-        brainBackendLabel: '检索后端',
-        brainBackendHint: '默认零依赖 SQLite FTS5，切换 qmd 且不可用时自动无损回退。',
-        brainMcpHint: '通过本地 stdio MCP 把 ME.md、.memory/ 与 @Bot 带入 Claude Code / Antigravity / Cursor。',
-        brainCopyMcpBtn: '复制 MCP 配置',
-        brainMcpCopied: '已复制 MCP 配置 JSON。',
       },
     };
 

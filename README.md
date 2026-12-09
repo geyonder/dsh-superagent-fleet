@@ -4,7 +4,7 @@
 
 [English README](README_EN.md) ｜ 中文文档
 
-[![Version](https://img.shields.io/badge/version-v0.8.0-blue)](#快速开始)
+[![Version](https://img.shields.io/badge/version-v0.4.2-blue)](#快速开始)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![DSH](https://img.shields.io/badge/DSH-%3E%3D0.2.2--rc.5-informational)](#快速开始)
 [![Runtime Dependencies](https://img.shields.io/badge/dependencies-zero-brightgreen)](#文档导航)
@@ -58,13 +58,6 @@
 
 ### 4. `@Bot` 按需跨项目借脑
 把日常通用经验整理成独立目录的**专家 Bot**，每个已接管项目本身也是可召唤的**项目 Bot**。在任意对话打 `@` 只注入**百字目录索引**，模型真正需要哪篇再调只读工具去翻；跨会话写回经验先出提案，确认后才落盘。
-
-### 5. Agent 本位「个人参谋长 + 先遣侦察舰队」（v0.5–v0.8）
-确立「**只读探路与备料全自动，落盘修改呈批制**」范式：
-- **先遣只读探路（Scout Mode）**：发射台点击 `[🛸 先帮我探路]`，后台用精确白名单只读调查并提交结构化呈批卡（含 2–3 个备选方案），批准后在**同一热上下文会话**原地解除锁定转正开干。
-- **完工自动接力（Post-Turn Auto-Relay）**：会话完工经 20s 防抖自动整理交付快照并按开关刷新 `.memory/NOW.md`（带 8 类密钥拦截、60 行预算、乐观并发检查与 `[↩ 一键撤回]`）。
-- **零 Token 参谋信号大脑**：自动探测静置 >24h 脏现场、挂起 >5 天待办、跨仓共享线索与多战线熵增预警，无增量不消耗 Token。
-- **主理人活画像（`ME.md`）与跨工具本地 MCP（`fleet-brain-mcp`）**：基于纠偏日志与跨仓讨论原片提炼 <= 60 行白盒品味偏好；通过零依赖本地 SQLite FTS5 索引（可选接入 `qmd`）与 `fleet-brain-mcp` stdio 服务，将 `ME.md`、`.memory/` 与 `@Bot` 共享给 Claude Code / Antigravity / Cursor。
 
 > **为什么这套机制在 DSH 上特别顺手？** 闭源客户端用起来虽顺滑，但上下文塞了什么、工具怎么调、记忆何时触发全是黑盒。DSH 是完全开放的 Harness，上下文和运行机制全透明可调，才能把本地小模型路由、按需 `@Bot` 读取和 `.memory/` 揉成贴合自己习惯的工作流（详见 [灵感来源与设计取舍](docs/guides/landscape-and-philosophy.md)）。
 

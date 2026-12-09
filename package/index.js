@@ -8,8 +8,6 @@ import { registerCommands } from './host/commands.js';
 import { registerTools } from './host/tools.js';
 import { resolveLlm } from './host/llm-router.js';
 import { createBotPreStepHandler } from './host/bot-mentions.js';
-import { createScoutPreExecuteHandler } from './host/scout.js';
-import { createUnifiedAgentStatusHandler } from './host/relay.js';
 
 export const name = 'dsh-superagent-fleet';
 export const inject = ['commands', 'connection', 'tools', 'sessionController', 'workspaceRegistry', 'systemPrompt'];
@@ -40,25 +38,14 @@ export function apply(ctx, config = {}) {
     registerTools(ctx, service);
   }
 
-  // @Bot 按需召唤拦截器 + Scout Mode 只读守卫与 Post-Turn Auto-Relay 统一监听。
-  service.scout.ensureLoaded().catch(() => {});
-  service.relay.ensureLoaded().catch(() => {});
-  if (typeof ctx.effect === 'function') {
-    ctx.effect(() => () => {
-      service.scout.dispose();
-      service.relay.dispose();
-    });
-  }
+  // @Bot 按需召唤拦截器：剥离规范标记还原纯净用户气泡，注入 L0 轻指针并登记会话级 Bot 授权。
   if (typeof ctx.on === 'function') {
     ctx.effect(() => ctx.on('agent/pre-step', createBotPreStepHandler(service), { prepend: true }));
-    ctx.effect(() => ctx.on('tools/pre-execute', createScoutPreExecuteHandler(service.scout), { prepend: true }));
-    ctx.effect(() => ctx.on('agent/status', createUnifiedAgentStatusHandler(service)));
   }
 
-  // 主工作区极简路由名录（仅对主工作区会话注入）+ 主理人活画像 ME.md（全会话按开关注入）。
+  // 主工作区极简路由名录（仅对主工作区会话注入，绝不污染其他工作区会话）。
   if (ctx.systemPrompt && (typeof ctx.systemPrompt.section === 'function' || typeof ctx.systemPrompt.context === 'function')) {
     service.refreshRouterDirectoryCache().catch(() => {});
-    service.refreshMePromptCache().catch(() => {});
     const registerDirectory = typeof ctx.systemPrompt.context === 'function'
       ? ctx.systemPrompt.context.bind(ctx.systemPrompt)
       : ctx.systemPrompt.section.bind(ctx.systemPrompt);
@@ -67,18 +54,5 @@ export function apply(ctx, config = {}) {
       order: 3140,
       text: (context) => service.readRouterDirectorySection(context),
     }));
-    if (typeof ctx.systemPrompt.section === 'function') {
-      ctx.effect(() => ctx.systemPrompt.section({
-        name: 'fleet-commander-me',
-        order: 3145,
-        text: (context) => service.readCommanderMeSection(context),
-      }));
-    } else {
-      ctx.effect(() => registerDirectory({
-        name: 'fleet-commander-me',
-        order: 3145,
-        text: (context) => service.readCommanderMeSection(context),
-      }));
-    }
   }
 }

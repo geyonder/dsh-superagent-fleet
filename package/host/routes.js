@@ -99,50 +99,6 @@ export const ROUTES = [
   // 项目事实脉搏
   { method: 'POST', path: '/api/superagent-fleet/pulse/refresh', handler: (s) => s.pulseRefresh() },
   { method: 'GET', path: '/api/superagent-fleet/pulse', handler: (s) => s.pulseSnapshot() },
-
-  // 先遣只读探路（Scout Mode）呈批台
-  {
-    method: 'GET',
-    path: '/api/superagent-fleet/scouts',
-    handler: (s, _b, r) => s.listScoutRuns({
-      includeClosed: new URL(r.url).searchParams.get('includeClosed') === '1',
-    }),
-  },
-  { method: 'POST', path: '/api/superagent-fleet/scouts/approve', handler: (s, b) => s.approveScoutRun(b) },
-  { method: 'POST', path: '/api/superagent-fleet/scouts/dismiss', handler: (s, b) => s.dismissScoutRun(b) },
-
-  // 完工自动接力（Post-Turn Auto-Relay）
-  {
-    method: 'GET',
-    path: '/api/superagent-fleet/relays',
-    handler: (s, _b, r) => s.listRelays({
-      includeClosed: new URL(r.url).searchParams.get('includeClosed') === '1',
-    }),
-  },
-  { method: 'POST', path: '/api/superagent-fleet/relays/undo', handler: (s, b) => s.undoRelayNow(b) },
-  { method: 'POST', path: '/api/superagent-fleet/relays/apply-now', handler: (s, b) => s.applyRelayNow(b) },
-  { method: 'POST', path: '/api/superagent-fleet/relays/dismiss', handler: (s, b) => s.dismissRelay(b) },
-
-  // 高增量参谋信号大脑（v0.6.0）
-  { method: 'GET', path: '/api/superagent-fleet/chief/signals', handler: (s) => s.listChiefSignals() },
-  { method: 'POST', path: '/api/superagent-fleet/chief/signals/dismiss', handler: (s, b) => s.dismissChiefSignal(b) },
-
-  // 主理人活画像 ME.md 与品味观察（v0.7.0）
-  { method: 'GET', path: '/api/superagent-fleet/me', handler: (s) => s.getMeProfile() },
-  { method: 'POST', path: '/api/superagent-fleet/me', handler: (s, b) => s.updateMeProfile(b) },
-  { method: 'POST', path: '/api/superagent-fleet/me/observe', handler: (s) => s.observeCommanderTaste() },
-  {
-    method: 'GET',
-    path: '/api/superagent-fleet/me/proposals',
-    handler: (s, _b, r) => s.listMeProposals({ status: new URL(r.url).searchParams.get('status') ?? 'pending' }),
-  },
-  { method: 'POST', path: '/api/superagent-fleet/me/proposals/apply', handler: (s, b) => s.applyMeProposal(b) },
-  { method: 'POST', path: '/api/superagent-fleet/me/proposals/reject', handler: (s, b) => s.rejectMeProposal(b) },
-
-  // 跨工具本地 Brain 索引与检索（v0.8.0）
-  { method: 'GET', path: '/api/superagent-fleet/brain/status', handler: (s) => s.getBrainStatus() },
-  { method: 'POST', path: '/api/superagent-fleet/brain/reindex', handler: (s) => s.reindexBrain() },
-  { method: 'POST', path: '/api/superagent-fleet/brain/search', handler: (s, b) => s.searchBrain(b) },
 ];
 
 export function buildRouteTable(service) {
@@ -236,9 +192,6 @@ export function mapError(error) {
     case 'PATCH_NOT_FOUND':
     case 'MEMORY_NOT_FOUND':
     case 'PROPOSAL_NOT_FOUND':
-    case 'SCOUT_NOT_FOUND':
-    case 'RELAY_NOT_FOUND':
-    case 'BACKUP_NOT_FOUND':
       return { status: 404, code, message };
     case 'INVALID_INPUT':
     case 'INVALID_JSON_BODY':
@@ -247,7 +200,6 @@ export function mapError(error) {
     case 'PROMPT_TOO_LARGE':
     case 'WORKSPACE_PATH_MISSING':
     case 'SECRET_DETECTED':
-    case 'ME_LINE_LIMIT_EXCEEDED':
       return { status: 400, code, message };
     case 'ROUTER_ONLY':
     case 'CONSERVATIVE_WRITE_REQUIRED':
@@ -256,12 +208,6 @@ export function mapError(error) {
     case 'MEMORY_FULL':
     case 'PROPOSAL_NOT_PENDING':
     case 'PROPOSAL_EXPIRED':
-    case 'PROPOSAL_ALREADY_CLOSED':
-    case 'SCOUT_ALREADY_CLOSED':
-    case 'SCOUT_ALREADY_APPROVED':
-    case 'RELAY_NOT_UNDOABLE':
-    case 'RELAY_NOT_APPLICABLE':
-    case 'CONFLICT':
     case 'CHAT_UNSUPPORTED':
     case 'BOT_EXISTS':
     case 'NO_PROJECT_BOT':

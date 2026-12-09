@@ -277,31 +277,6 @@ export async function callRouterModel(llm, {
   }
 }
 
-/**
- * 通用低开销单轮文本 LLM 调用辅助（复用 DSH `llm.prepareCall` + `call.stream`，不新建临时会话）。
- */
-export async function callSimpleLlm({
-  llm,
-  selection,
-  systemPrompt = '',
-  userPrompt = '',
-  timeoutMs = 15000,
-  maxTokens = 1200,
-  signal = null,
-} = {}) {
-  const provider = selection?.provider;
-  const model = selection?.model;
-  return callRouterModel(llm, {
-    provider,
-    model,
-    system: systemPrompt,
-    input: userPrompt,
-    maxTokens,
-    timeoutMs,
-    signal,
-  });
-}
-
 function normRouterSlug(value) {
   return String(value ?? '').toLowerCase().replace(/[\s_-]+/g, '');
 }

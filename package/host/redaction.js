@@ -28,14 +28,13 @@ export class RedactionRules {
   }
 
   // 对一段文本应用全部规则，再截断超长行并附省略标记。
-  apply(text, { maxChars } = {}) {
+  apply(text) {
     let out = String(text ?? '');
     for (const { regex, replace } of this.compiled) {
       out = out.replace(regex, replace);
     }
-    const limit = Number.isFinite(maxChars) ? maxChars : this.maxChars;
-    if (out.length > limit) {
-      out = `${out.slice(0, limit)}…[已截断 ${out.length - limit} 字符]`;
+    if (out.length > this.maxChars) {
+      out = `${out.slice(0, this.maxChars)}…[已截断 ${out.length - this.maxChars} 字符]`;
     }
     return out;
   }

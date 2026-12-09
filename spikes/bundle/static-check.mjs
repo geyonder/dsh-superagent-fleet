@@ -49,12 +49,6 @@ for (const hostFile of [
   'host/service-pulse.js',
   'host/service-shared.js',
   'host/bot-mentions.js',
-  'host/scout.js',
-  'host/relay.js',
-  'host/chief-signals.js',
-  'host/commander-observer.js',
-  'host/brain-index.js',
-  'mcp/fleet-brain-server.mjs',
 ]) {
   await readFile(new URL(`package/${hostFile}`, root), 'utf8');
 }

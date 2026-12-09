@@ -17,8 +17,6 @@ import {
   workspaceTitleMap,
 } from './service-shared.js';
 import { readWorkspaceNowDigest } from './workspace-memory.js';
-import { callSimpleLlm } from './llm-router.js';
-import { detectChiefSignals } from './chief-signals.js';
 
 function isSystemWorkspacePath(wsPath, { controlCanon, sandboxCanon, expertsBase }) {
   if (!wsPath) return true;
@@ -29,35 +27,17 @@ function isSystemWorkspacePath(wsPath, { controlCanon, sandboxCanon, expertsBase
   return false;
 }
 
-async function collectPendingInbox(svc) {
-  const botCreationProposals = [];
-  const memoryPatches = [];
+async function countPendingConfirmations(svc) {
+  let count = 0;
   try {
-    const res = await svc.listBotCreationProposals();
-    for (const p of res?.proposals ?? []) {
-      if (!p?.expired) botCreationProposals.push(p);
-    }
+    count += (await svc.listBotCreationProposals()).proposals.filter((p) => !p.expired).length;
   } catch { /* 忽略 */ }
   try {
     for (const bot of await svc.home.listBots()) {
-      const patches = await svc.home.listMemoryPatches(bot.id, { status: 'pending' });
-      for (const patch of patches ?? []) {
-        if (!patch?.expired) {
-          memoryPatches.push({
-            botId: bot.id,
-            botName: bot.name,
-            botKind: bot.kind,
-            patch,
-          });
-        }
-      }
+      count += (await svc.home.listMemoryPatches(bot.id, { status: 'pending' })).filter((p) => !p.expired).length;
     }
   } catch { /* 忽略 */ }
-  return {
-    botCreationProposals,
-    memoryPatches,
-    count: botCreationProposals.length + memoryPatches.length,
-  };
+  return count;
 }
 
 function extractAssistantText(data) {
@@ -87,19 +67,7 @@ export async function panelHome(svc) {
   const settings = await svc.home.readSettings();
   const router = await svc.routerStatus();
   const bots = await svc.home.listBots().catch(() => []);
-  const pendingInbox = await collectPendingInbox(svc);
-  const meProposals = typeof svc.listMeProposals === 'function'
-    ? ((await svc.listMeProposals({ status: 'pending' }).catch(() => null))?.proposals ?? []).filter((p) => !p.expired)
-    : [];
-  const scoutRuns = typeof svc.listScoutRuns === 'function'
-    ? await svc.listScoutRuns({ includeClosed: false }).catch(() => [])
-    : [];
-  const relays = typeof svc.listRelays === 'function'
-    ? await svc.listRelays({ includeClosed: false }).catch(() => [])
-    : [];
-  const readyScoutCount = scoutRuns.filter((r) => r.status === 'ready').length;
-  const pendingRelayCount = relays.filter((r) => r.nowUpdateStatus === 'pending_confirm').length;
-  const pendingConfirmations = pendingInbox.count + meProposals.length + readyScoutCount + pendingRelayCount;
+  const pendingConfirmations = await countPendingConfirmations(svc);
   const controlCanon = path.resolve(svc.controlRoot);
   const sandboxCanon = path.resolve(svc.home.effectiveSandboxPath(settings));
   const expertsBase = path.resolve(svc.home.effectiveGlobalMemoryRoot(settings), 'experts');
@@ -313,15 +281,6 @@ export async function panelHome(svc) {
   }
 
   const advisor = await readAdvisorSnapshot(svc.controlRoot);
-  const dismissedIds = typeof svc.getDismissedChiefSignals === 'function'
-    ? await svc.getDismissedChiefSignals().catch(() => new Set())
-    : new Set();
-  const chief = await detectChiefSignals({
-    projects,
-    activeSessions,
-    dismissedIds,
-    now: svc.now,
-  }).catch(() => ({ signals: [], fingerprint: '' }));
 
   return {
     ok: true,
@@ -329,24 +288,12 @@ export async function panelHome(svc) {
     initializedConfirmed: settings.initializedConfirmed === true,
     initializedAt: settings.initializedAt ?? null,
     defaultHomeScreen: settings.defaultHomeScreen !== false,
-    autoUpdateNowEnabled: settings.autoUpdateNowEnabled !== false,
-    meProfileInjectEnabled: settings.meProfileInjectEnabled !== false,
-    brainSearchBackend: settings.brainSearchBackend ?? 'fts5',
     controlRoot: svc.controlRoot,
     globalMemoryRoot: svc.home.effectiveGlobalMemoryRoot(settings),
     sandboxWorkspacePath: svc.home.effectiveSandboxPath(settings),
     router,
     botCount: bots.length,
     pendingConfirmations,
-    scoutRuns,
-    relays,
-    chiefSignals: chief.signals,
-    chiefFingerprint: chief.fingerprint,
-    pendingInbox: {
-      memoryPatches: pendingInbox.memoryPatches,
-      botCreationProposals: pendingInbox.botCreationProposals,
-      meProposals,
-    },
     activeSessions: activeSessions.slice(0, 12).map(({ updatedAtMs: _ignore, ...rest }) => rest),
     projects,
     suggestions: suggestions.slice(0, 12),
@@ -356,58 +303,31 @@ export async function panelHome(svc) {
   };
 }
 
-function buildDeterministicBriefing(home, chiefSignals, nowIso) {
+function buildDeterministicBriefing(home, nowIso) {
   const waitingCount = home.activeSessions.filter((s) => s.waitingUser).length;
-  const signals = Array.isArray(chiefSignals) ? chiefSignals : [];
+  const dirtyCount = home.projects.filter((p) => p.adopted && (p.pulse?.dirtyCount ?? 0) > 0).length;
+  const todoCount = home.suggestions.filter((s) => s.kind === 'memory-todo').length;
 
-  if (waitingCount === 0 && signals.length === 0) {
-    return {
-      generatedAt: nowIso,
-      source: 'deterministic',
-      silent: true,
-      fingerprint: home.chiefFingerprint ?? '',
-      headline: '各工作区暂无需要参谋长介入的阻塞、静置或跨仓增量信号。',
-      items: [],
-    };
-  }
-
-  let headline = `发现 ${signals.length} 条高增量参谋信号，建议优先处理高优先级项。`;
+  let headline = '当前工作区整体干净，可直接从顶部发射框开启新对话。';
   if (waitingCount > 0) {
-    headline = `有 ${waitingCount} 个会话正在等你拍板，另有 ${signals.length} 条跨仓/静置信号待处理。`;
-  }
-
-  const items = [];
-  for (const s of home.activeSessions.filter((x) => x.waitingUser).slice(0, 2)) {
-    items.push({
-      priority: 'high',
-      workspaceId: s.workspaceId,
-      workspaceName: s.workspaceName,
-      sessionId: s.sessionId ?? null,
-      title: `${s.workspaceName} 正在等你拍板`,
-      reason: s.pendingQuestion || s.lastSummary || '会话挂起等待回答或审批',
-      prompt: null,
-    });
-  }
-  for (const sig of signals.slice(0, 5 - items.length)) {
-    items.push({
-      priority: sig.priority,
-      workspaceId: sig.workspaceId,
-      workspaceName: sig.workspaceName,
-      sessionId: null,
-      actionType: sig.actionType,
-      title: sig.title,
-      reason: sig.reason,
-      prompt: sig.prompt,
-    });
+    headline = `有 ${waitingCount} 个会话正在等你拍板，建议优先拉起处理。`;
+  } else if (dirtyCount > 0 || todoCount > 0) {
+    headline = `共有 ${dirtyCount} 个项目存在未提交改动、${todoCount} 项近期记忆待办，建议按优先级逐个推进。`;
   }
 
   return {
     generatedAt: nowIso,
     source: 'deterministic',
-    silent: false,
-    fingerprint: home.chiefFingerprint ?? '',
     headline,
-    items,
+    items: home.suggestions.slice(0, 5).map((s) => ({
+      priority: s.priority,
+      workspaceId: s.workspaceId,
+      workspaceName: s.workspaceName,
+      sessionId: s.sessionId ?? null,
+      title: s.title,
+      reason: s.detail,
+      prompt: s.prompt,
+    })),
   };
 }
 
@@ -427,97 +347,93 @@ function tryParseAdvisorJson(text) {
   }
 }
 
-export async function generateSmartBriefing(svc, { timeoutMs = 15000, force = false } = {}) {
+export async function generateSmartBriefing(svc, { timeoutMs = 20000 } = {}) {
   const home = await panelHome(svc);
   const nowIso = svc.now().toISOString();
-  const signals = Array.isArray(home.chiefSignals) ? home.chiefSignals : [];
-  const fingerprint = home.chiefFingerprint ?? '';
-
-  // 0-Token 指纹命中：信号未变化且非强制刷新时直接返回缓存快照
-  if (!force && home.advisor && typeof home.advisor.fingerprint === 'string' && home.advisor.fingerprint === fingerprint) {
-    return { ok: true, cached: true, ...home.advisor };
-  }
-
-  // 无真实信号且无等待会话且非强制调用时，静默不浪费 Token
-  const waitingCount = home.activeSessions.filter((s) => s.waitingUser).length;
-  if (signals.length === 0 && waitingCount === 0) {
-    const silentBriefing = buildDeterministicBriefing(home, signals, nowIso);
-    const advisorFile = path.join(svc.controlRoot, '.fleet', 'advisor-latest.json');
-    await atomicWriteAbs(advisorFile, `${canonicalize(silentBriefing)}\n`);
-    return { ok: true, ...silentBriefing };
-  }
-
   const adoptedProjects = home.projects.filter((p) => p.adopted);
-  const signalLines = signals.map((s) => `- [${s.kind}|${s.workspaceId}] ${s.title}｜依据：${s.reason}`);
-  const projectDigestLines = adoptedProjects.slice(0, 10).map((p) => {
+
+  const projectDigestLines = adoptedProjects.slice(0, 12).map((p) => {
     const dirty = p.pulse?.dirtyCount != null ? `未提交=${p.pulse.dirtyCount}` : '脉搏未知';
-    const summary = p.nowDigest?.summaryItems?.slice(0, 2).join('；') || p.routingProfile || '无摘要';
-    return `- [${p.id}] ${p.title}（${dirty}）｜${summary}`;
+    const summary = p.nowDigest?.summaryItems?.join('；') || p.routingProfile || '无摘要';
+    const todos = p.nowDigest?.todoItems?.join('；') || '无';
+    return `- [${p.id}] ${p.title}（${dirty}）｜现状：${summary}｜待办：${todos}`;
   });
+  const sessionLines = home.activeSessions.slice(0, 6).map((s) =>
+    `- ${s.workspaceName}（${s.runtime}）：${s.pendingQuestion || s.lastSummary || s.title}`);
 
   const rawInput = [
-    '你是用户的个人多项目参谋长（Chief of Staff）。严禁逐条复读单项目待办！只基于下方的跨仓线索、静置现场与全局信号提炼高增量建议，输出严格 JSON：',
-    '{"headline":"一句话全局判断(<=50字)","items":[{"priority":"high|medium|normal","workspaceId":"项目id","title":"建议标题(<=30字)","reason":"跨项目或现场增量依据(<=70字)","prompt":"点击后可直接发给目标工作区或Scout的指令"}]}',
-    '最多输出 4 条建议，只输出 JSON。',
+    '你是用户的个人多项目参谋（Chief of Staff）。请从全局跨项目视角梳理优先级、瓶颈与联动建议，避免逐条复读单项目待办，输出严格 JSON：',
+    '{"headline":"一句话全局判断(<=50字)","items":[{"priority":"high|medium|normal","workspaceId":"项目id","title":"建议标题(<=30字)","reason":"跨项目依据(<=60字)","prompt":"点击后预填进目标工作区输入框的建议草稿"}]}',
+    '最多输出 4 条按优先级排列的建议，只输出 JSON，不要多余解释。',
     '',
-    '## 零 Token 探测到的高增量信号',
-    signalLines.length > 0 ? signalLines.join('\n') : '（暂无跨仓/静置信号）',
-    '',
-    '## 已接管项目概览',
+    '## 已接管项目（.memory/NOW.md 与脉搏）',
     projectDigestLines.length > 0 ? projectDigestLines.join('\n') : '（暂无已接管项目）',
+    '',
+    '## 近期会话',
+    sessionLines.length > 0 ? sessionLines.join('\n') : '（暂无活跃会话）',
   ].join('\n');
 
   const redactedPrompt = await svc.redactText(rawInput.slice(0, 6000));
   let briefing = null;
 
-  // 彻底废除创建 [fleet-internal] 会话，改为复用 DSH llm.prepareCall 轻量直调
-  const llm = typeof svc.getLlm === 'function' ? svc.getLlm() : null;
-  if (llm) {
+  if (svc.sessions && typeof svc.sessions.create === 'function' && typeof svc.sessions.prompt === 'function') {
+    let internalSessionId = null;
     try {
-      const settings = await svc.home.readSettings();
-      let modelSel = settings.modelRouting?.routerModel ?? null;
-      if (!modelSel && typeof svc.sessions?.modelCatalog === 'function') {
-        const cat = await svc.sessions.modelCatalog().catch(() => null);
-        modelSel = cat?.default ?? null;
-      }
-      if (modelSel?.provider && modelSel?.model) {
-        const res = await callSimpleLlm({
-          llm,
-          selection: modelSel,
-          systemPrompt: '你是个人参谋长，只输出严格 JSON，不要多余解释。',
-          userPrompt: redactedPrompt,
-          timeoutMs,
-          maxTokens: 1024,
-        });
-        const parsed = tryParseAdvisorJson(res?.text);
-        if (parsed) {
-          const projMap = new Map(home.projects.map((p) => [p.id, p]));
-          briefing = {
-            generatedAt: nowIso,
-            source: 'llm',
-            silent: false,
-            fingerprint,
-            headline: String(parsed.headline).slice(0, 120),
-            items: parsed.items.slice(0, 5).map((item) => {
-              const proj = projMap.get(item.workspaceId) ?? null;
-              return {
-                priority: ['high', 'medium', 'normal'].includes(item.priority) ? item.priority : 'normal',
-                workspaceId: proj?.id ?? item.workspaceId ?? null,
-                workspaceName: proj?.title ?? item.workspaceName ?? item.workspaceId ?? '工作区',
-                sessionId: null,
-                title: String(item.title ?? '').slice(0, 80),
-                reason: String(item.reason ?? '').slice(0, 160),
-                prompt: typeof item.prompt === 'string' && item.prompt.trim() ? item.prompt.trim() : null,
-              };
-            }).filter((x) => x.title),
-          };
+      const wsId = home.router?.workspaceId ?? null;
+      if (wsId) {
+        const created = await svc.sessions.create({ workspaceId: wsId });
+        internalSessionId = created?.sessionId ?? null;
+        if (internalSessionId) {
+          svc.markInternalSession?.(internalSessionId);
+          await svc.sessions.rename({ sessionId: internalSessionId, title: '[fleet-internal] advisor' }).catch(() => {});
+          await svc.sessions.prompt({
+            sessionId: internalSessionId,
+            requestId: newRequestId(),
+            mode: 'queue',
+            text: redactedPrompt,
+          });
+          const maxPolls = Math.max(1, Math.ceil(timeoutMs / 250));
+          for (let i = 0; i < maxPolls; i += 1) {
+            const rt = await svc.sessions.runtimeOf(internalSessionId).catch(() => null);
+            if (!rt?.running) break;
+            await new Promise((r) => setTimeout(r, 250));
+          }
+          const evRes = await svc.sessions.events({ sessionId: internalSessionId, maxMessages: 20 }).catch(() => null);
+          const records = (evRes?.records ?? []).slice().reverse();
+          for (const r of records) {
+            if (r?.event?.type === 'assistant/message') {
+              const text = extractAssistantText(r.event.data);
+              const parsed = tryParseAdvisorJson(text);
+              if (parsed) {
+                const projMap = new Map(home.projects.map((p) => [p.id, p]));
+                briefing = {
+                  generatedAt: nowIso,
+                  source: 'llm',
+                  headline: String(parsed.headline).slice(0, 120),
+                  items: parsed.items.slice(0, 5).map((item) => {
+                    const proj = projMap.get(item.workspaceId) ?? null;
+                    return {
+                      priority: ['high', 'medium', 'normal'].includes(item.priority) ? item.priority : 'normal',
+                      workspaceId: proj?.id ?? item.workspaceId ?? null,
+                      workspaceName: proj?.title ?? item.workspaceName ?? item.workspaceId ?? '工作区',
+                      sessionId: null,
+                      title: String(item.title ?? '').slice(0, 80),
+                      reason: String(item.reason ?? '').slice(0, 160),
+                      prompt: typeof item.prompt === 'string' && item.prompt.trim() ? item.prompt.trim() : null,
+                    };
+                  }).filter((x) => x.title),
+                };
+              }
+              break;
+            }
+          }
         }
       }
-    } catch { /* 参谋模型调用失败：诚实降级到确定性高增量建议 */ }
+    } catch { /* 参谋模型调用失败：诚实降级到确定性建议 */ }
   }
 
   if (!briefing) {
-    briefing = buildDeterministicBriefing(home, signals, nowIso);
+    briefing = buildDeterministicBriefing(home, nowIso);
   }
 
   const advisorFile = path.join(svc.controlRoot, '.fleet', 'advisor-latest.json');

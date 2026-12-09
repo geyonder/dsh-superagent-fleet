@@ -1,6 +1,6 @@
 {
   "name": "dsh-superagent-fleet",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Unified multi-workspace console, smart semantic routing, on-demand @Bot knowledge agents, and cross-tool .memory/ workspace memory for DeepSeek Harness (DSH).",
   "keywords": [
     "dsh-plugin",
@@ -28,13 +28,9 @@
   },
   "type": "module",
   "main": "./index.js",
-  "bin": {
-    "fleet-brain-mcp": "./mcp/fleet-brain-server.mjs"
-  },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
-    "./mcp": "./mcp/fleet-brain-server.mjs",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
     "./package.json": "./package.json"
@@ -43,7 +39,6 @@
     "index.js",
     "client.js",
     "host/*.js",
-    "mcp/*.mjs",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
