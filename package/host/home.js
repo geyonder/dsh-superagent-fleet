@@ -121,6 +121,45 @@ function isRecord(value) {
 
 const VALID_TIERS = new Set(['fast', 'standard', 'deep']);
 
+export const LEGACY_TIER_TO_PROFILE = Object.freeze({
+  fast: 'quick',
+  standard: 'standard',
+  deep: 'deep',
+});
+
+export const PROFILE_TO_LEGACY_TIER = Object.freeze({
+  quick: 'fast',
+  standard: 'standard',
+  deep: 'deep',
+});
+
+export const DEFAULT_MODEL_PROFILES = Object.freeze([
+  Object.freeze({
+    id: 'quick',
+    name: '轻量速答',
+    icon: '⚡',
+    whenToUse: '简单问答、查资料、翻译改写、解释概念、简单命令或单行小改',
+  }),
+  Object.freeze({
+    id: 'standard',
+    name: '日常主力',
+    icon: '🛠️',
+    whenToUse: '常规开发编码、修 bug、写测试、整理文档与绝大多数日常任务',
+  }),
+  Object.freeze({
+    id: 'deep',
+    name: '深度攻坚',
+    icon: '🧠',
+    whenToUse: '复杂架构设计、疑难根因排查、多文件大重构、深度推理与严格评审',
+  }),
+  Object.freeze({
+    id: 'writing',
+    name: '写作与调研',
+    icon: '📝',
+    whenToUse: '长文档阅读总结、方案撰写、文章与文案创作、多资料对比调研',
+  }),
+]);
+
 export function normalizeRoutingRules(raw) {
   if (!Array.isArray(raw)) return [];
   return raw
@@ -129,7 +168,7 @@ export function normalizeRoutingRules(raw) {
     .slice(0, 20);
 }
 
-function normalizeModelSlot(raw) {
+export function normalizeModelSlot(raw) {
   if (!isRecord(raw)) return null;
   const provider = typeof raw.provider === 'string' ? raw.provider.trim() : '';
   const model = typeof raw.model === 'string' ? raw.model.trim() : '';
@@ -138,6 +177,132 @@ function normalizeModelSlot(raw) {
     ? raw.reasoningEffort.trim()
     : undefined;
   return reasoningEffort ? { provider, model, reasoningEffort } : { provider, model };
+}
+
+function sanitizeProfileId(raw, fallbackIdx) {
+  const base = String(raw ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32);
+  return base || `profile-${fallbackIdx + 1}`;
+}
+
+export function normalizeModelProfiles(rawProfiles, legacyTiers = null) {
+  const hasExplicit = Array.isArray(rawProfiles);
+  const sourceList = hasExplicit
+    ? rawProfiles
+    : DEFAULT_MODEL_PROFILES.map((tpl) => {
+      const legacyTier = PROFILE_TO_LEGACY_TIER[tpl.id];
+      const slot = legacyTier && isRecord(legacyTiers) ? normalizeModelSlot(legacyTiers[legacyTier]) : null;
+      return {
+        ...tpl,
+        provider: slot?.provider ?? null,
+        model: slot?.model ?? null,
+        ...(slot?.reasoningEffort ? { reasoningEffort: slot.reasoningEffort } : {}),
+        enabled: true,
+        fallbacks: [],
+      };
+    });
+
+  const out = [];
+  const seen = new Set();
+  for (let i = 0; i < sourceList.length && out.length < 24; i += 1) {
+    const item = sourceList[i];
+    if (!isRecord(item)) continue;
+    const baseId = sanitizeProfileId(item.id, i);
+    let id = baseId;
+    let suffix = 2;
+    while (seen.has(id)) {
+      const tag = `-${suffix}`;
+      id = `${baseId.slice(0, 32 - tag.length)}${tag}`;
+      suffix += 1;
+    }
+    seen.add(id);
+
+    const slot = normalizeModelSlot(item);
+    const fallbackDef = DEFAULT_MODEL_PROFILES.find((d) => d.id === id);
+    const name = String(item.name ?? fallbackDef?.name ?? id).replace(/\s+/g, ' ').trim().slice(0, 32) || id;
+    const icon = String(item.icon ?? fallbackDef?.icon ?? '✨').trim().slice(0, 8) || '✨';
+    const whenToUse = String(item.whenToUse ?? fallbackDef?.whenToUse ?? '').replace(/\s+/g, ' ').trim().slice(0, 160);
+    const fallbacks = Array.isArray(item.fallbacks)
+      ? item.fallbacks.map(normalizeModelSlot).filter(Boolean).slice(0, 5)
+      : [];
+
+    out.push({
+      id,
+      name,
+      icon,
+      provider: slot?.provider ?? null,
+      model: slot?.model ?? null,
+      ...(slot?.reasoningEffort ? { reasoningEffort: slot.reasoningEffort } : {}),
+      whenToUse,
+      enabled: item.enabled !== false,
+      fallbacks,
+    });
+  }
+  return out;
+}
+
+export function normalizeDefaultModel(raw, profiles = []) {
+  if (!isRecord(raw)) return { mode: 'dsh' };
+  const mode = typeof raw.mode === 'string' ? raw.mode.trim() : '';
+  if (mode === 'profile') {
+    const profileId = typeof raw.profileId === 'string' ? raw.profileId.trim() : '';
+    if (profileId && profiles.some((p) => p.id === profileId)) {
+      return { mode: 'profile', profileId };
+    }
+    return { mode: 'dsh' };
+  }
+  if (mode === 'model') {
+    const slot = normalizeModelSlot(raw.model ?? raw);
+    if (slot) return { mode: 'model', model: slot };
+    return { mode: 'dsh' };
+  }
+  return { mode: 'dsh' };
+}
+
+export function normalizeWorkspaceModels(rawWsModels, legacyWsTiers = null, profiles = []) {
+  const out = {};
+  const validProfileIds = new Set((profiles ?? []).map((p) => p.id));
+
+  if (isRecord(legacyWsTiers)) {
+    for (const [wsId, tier] of Object.entries(legacyWsTiers)) {
+      const cleanId = String(wsId ?? '').trim();
+      const mapped = LEGACY_TIER_TO_PROFILE[tier];
+      if (cleanId && mapped && validProfileIds.has(mapped)) {
+        out[cleanId] = { mode: 'profile', profileId: mapped };
+      }
+    }
+  }
+
+  if (isRecord(rawWsModels)) {
+    for (const [wsId, entry] of Object.entries(rawWsModels)) {
+      const cleanId = String(wsId ?? '').trim();
+      if (!cleanId) continue;
+      if (!isRecord(entry) || entry.mode === 'auto' || entry.mode === '' || entry.mode == null) {
+        delete out[cleanId];
+        continue;
+      }
+      if (entry.mode === 'profile') {
+        const pid = typeof entry.profileId === 'string' ? entry.profileId.trim() : '';
+        if (pid && validProfileIds.has(pid)) {
+          out[cleanId] = { mode: 'profile', profileId: pid };
+        } else {
+          delete out[cleanId];
+        }
+      } else if (entry.mode === 'model') {
+        const slot = normalizeModelSlot(entry.model ?? entry);
+        if (slot) {
+          out[cleanId] = { mode: 'model', model: slot };
+        } else {
+          delete out[cleanId];
+        }
+      }
+    }
+  }
+  return out;
 }
 
 export function normalizeTagList(raw, { maxItems = 12, maxChars = 32 } = {}) {
@@ -176,35 +341,53 @@ export function normalizeWorkspaceRouting(raw) {
 export function normalizeModelRouting(raw) {
   const obj = isRecord(raw) ? raw : {};
   const tiersRaw = isRecord(obj.tiers) ? obj.tiers : {};
-  const fast = normalizeModelSlot(tiersRaw.fast);
-  const standard = normalizeModelSlot(tiersRaw.standard);
-  const deep = normalizeModelSlot(tiersRaw.deep);
-  const hasAnyTierSlot = Boolean(fast || standard || deep);
+  const profiles = normalizeModelProfiles(obj.profiles, tiersRaw);
+  const byId = new Map(profiles.map((p) => [p.id, p]));
+  const slotOf = (p) => (p && p.provider && p.model
+    ? { provider: p.provider, model: p.model, ...(p.reasoningEffort ? { reasoningEffort: p.reasoningEffort } : {}) }
+    : null);
+
+  const hasExplicitProfiles = Array.isArray(obj.profiles);
+  const fast = hasExplicitProfiles ? slotOf(byId.get('quick')) : (slotOf(byId.get('quick')) ?? normalizeModelSlot(tiersRaw.fast));
+  const standard = hasExplicitProfiles ? slotOf(byId.get('standard')) : (slotOf(byId.get('standard')) ?? normalizeModelSlot(tiersRaw.standard));
+  const deep = hasExplicitProfiles ? slotOf(byId.get('deep')) : (slotOf(byId.get('deep')) ?? normalizeModelSlot(tiersRaw.deep));
+  const hasAnyActiveProfile = profiles.some((p) => p.enabled !== false && p.provider && p.model);
+
   const routerModel = obj.routerModel !== undefined
     ? normalizeModelSlot(obj.routerModel)
     : (obj.tieringEnabled === undefined && fast ? fast : null);
   const tieringEnabled = typeof obj.tieringEnabled === 'boolean'
     ? obj.tieringEnabled
-    : hasAnyTierSlot;
+    : hasAnyActiveProfile;
   const rawMinChars = Number(obj.minChars);
   const minChars = Number.isFinite(rawMinChars)
     ? Math.max(2, Math.min(40, Math.round(rawMinChars)))
     : 6;
-  const wsTiersRaw = isRecord(obj.workspaceTiers) ? obj.workspaceTiers : {};
+
+  const defaultModel = normalizeDefaultModel(obj.defaultModel, profiles);
+  const workspaceModels = normalizeWorkspaceModels(
+    obj.workspaceModels,
+    obj.workspaceModels === undefined ? obj.workspaceTiers : null,
+    profiles,
+  );
+
   const workspaceTiers = {};
-  for (const [wsId, tier] of Object.entries(wsTiersRaw)) {
-    const cleanId = String(wsId ?? '').trim();
-    if (cleanId && VALID_TIERS.has(tier)) {
-      workspaceTiers[cleanId] = tier;
+  for (const [wsId, wm] of Object.entries(workspaceModels)) {
+    if (wm.mode === 'profile' && PROFILE_TO_LEGACY_TIER[wm.profileId]) {
+      workspaceTiers[wsId] = PROFILE_TO_LEGACY_TIER[wm.profileId];
     }
   }
+
   const workspaceRouting = normalizeWorkspaceRouting(obj.workspaceRouting);
   return {
     routerEnabled: obj.routerEnabled !== false,
     routerModel,
     minChars,
     tieringEnabled,
+    defaultModel,
+    profiles,
     tiers: { fast, standard, deep },
+    workspaceModels,
     workspaceTiers,
     workspaceRouting,
   };

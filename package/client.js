@@ -500,6 +500,306 @@ window.__ModuleLoader__.load({
         transition: background-color 0.14s ease, border-color 0.14s ease;
       }
       .fleet-route-chip-btn:hover { background: ${T.hoverBg}; border-color: ${T.borderSelected}; }
+      .fleet-model-picker-btn {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        width: 100%;
+        min-height: 36px;
+        padding: 6px 10px;
+        border-radius: 9px;
+        border: 1px solid ${T.border2};
+        background: ${T.bgBase};
+        color: ${T.label};
+        font: inherit;
+        font-size: 12.5px;
+        cursor: pointer;
+        text-align: left;
+        box-sizing: border-box;
+        transition: border-color 0.14s ease, background-color 0.14s ease;
+      }
+      .fleet-model-picker-btn:hover:not(:disabled) { border-color: ${T.borderSelected}; background: ${T.hoverBg}; }
+      .fleet-model-picker-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+      .fleet-mp-provider-tag {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 6px;
+        border-radius: 5px;
+        background: ${T.bgPlatform};
+        border: 1px solid ${T.border1};
+        color: ${T.label3};
+        font-size: 11px;
+        font-weight: 500;
+        flex-shrink: 0;
+      }
+      .fleet-mp-effort-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 7px;
+        border-radius: 999px;
+        background: ${T.brandSoft};
+        color: ${T.brand};
+        font-size: 11px;
+        font-weight: 500;
+        flex-shrink: 0;
+      }
+      .fleet-mp-list {
+        max-height: 340px;
+        overflow-y: auto;
+        border: 1px solid ${T.border1};
+        border-radius: 10px;
+        background: ${T.bgBase};
+      }
+      .fleet-mp-group-hd {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 6px 12px;
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.03em;
+        color: ${T.label3};
+        background: ${T.bgPlatform};
+        border-bottom: 1px solid ${T.border1};
+        position: sticky;
+        top: 0;
+        z-index: 1;
+      }
+      .fleet-mp-item {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 8px 12px;
+        border-bottom: 1px solid ${T.border1};
+        cursor: pointer;
+        transition: background-color 0.12s ease;
+      }
+      .fleet-mp-item:last-child { border-bottom: none; }
+      .fleet-mp-item:hover { background: ${T.hoverBg}; }
+      .fleet-mp-item[data-selected='true'] { background: ${T.brandSoft}; }
+      .fleet-effort-bar {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        flex-wrap: wrap;
+        margin-top: 2px;
+      }
+      .fleet-effort-chip {
+        padding: 2px 9px;
+        border-radius: 999px;
+        border: 1px solid ${T.border2};
+        background: ${T.bgLayer1};
+        color: ${T.label2};
+        font: inherit;
+        font-size: 11.5px;
+        cursor: pointer;
+        transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+      }
+      .fleet-effort-chip:hover { border-color: ${T.border3}; color: ${T.label}; }
+      .fleet-effort-chip[data-active='true'] {
+        background: ${T.btnPrimary};
+        color: ${T.labelPrimaryFg};
+        border-color: transparent;
+      }
+      .fleet-routing-top-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+        margin-bottom: 14px;
+      }
+      @media (max-width: 680px) {
+        .fleet-routing-top-grid { grid-template-columns: 1fr; }
+      }
+      .fleet-routing-box {
+        padding: 11px 12px;
+        border-radius: 10px;
+        background: ${T.bgPlatform};
+        border: 1px solid ${T.border1};
+      }
+      .fleet-profile-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+        margin-bottom: 14px;
+      }
+      @media (max-width: 680px) {
+        .fleet-profile-grid { grid-template-columns: 1fr; }
+      }
+      .fleet-profile-card {
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+        padding: 13px 14px;
+        border-radius: 12px;
+        border: 1px solid ${T.border2};
+        background: ${T.cardFill};
+        transition: border-color 0.15s ease, background-color 0.15s ease;
+        min-width: 0;
+      }
+      .fleet-profile-card:hover { border-color: ${T.border3}; }
+      .fleet-profile-card[data-default='true'] {
+        border-color: ${T.borderSelected};
+        background: ${T.bgLayer1};
+      }
+      .fleet-profile-card[data-empty='true'] {
+        border-style: dashed;
+        background: ${T.bgPlatform};
+      }
+      .fleet-profile-model-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        width: 100%;
+        padding: 7px 10px;
+        border-radius: 8px;
+        border: 1px solid ${T.border1};
+        background: ${T.bgBase};
+        color: ${T.label};
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+        text-align: left;
+        box-sizing: border-box;
+        transition: border-color 0.14s ease, background-color 0.14s ease;
+      }
+      .fleet-profile-model-bar:hover { border-color: ${T.borderSelected}; background: ${T.hoverBg}; }
+      .fleet-profile-desc {
+        font-size: 12px;
+        line-height: 1.48;
+        color: ${T.label2};
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        min-height: 34px;
+      }
+      .fleet-profile-foot {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        padding-top: 6px;
+        border-top: 1px solid ${T.border1};
+      }
+      .fleet-tpl-section { margin-bottom: 10px; }
+      .fleet-tpl-section-title {
+        font-size: 11px;
+        font-weight: 600;
+        color: ${T.label3};
+        margin-bottom: 6px;
+        letter-spacing: 0.02em;
+      }
+      .fleet-tpl-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 7px;
+      }
+      @media (max-width: 520px) {
+        .fleet-tpl-grid { grid-template-columns: 1fr; }
+      }
+      .fleet-tpl-btn {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        padding: 8px 10px;
+        border-radius: 9px;
+        border: 1px solid ${T.border2};
+        background: ${T.bgBase};
+        color: ${T.label};
+        font: inherit;
+        cursor: pointer;
+        text-align: left;
+        transition: border-color 0.14s ease, background-color 0.14s ease;
+      }
+      .fleet-tpl-btn:hover { border-color: ${T.borderSelected}; background: ${T.hoverBg}; }
+      .fleet-tpl-btn[data-active='true'] { border-color: ${T.borderSelected}; background: ${T.brandSoft}; }
+      .fleet-icon-row {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        flex-wrap: wrap;
+      }
+      .fleet-icon-opt {
+        width: 32px;
+        height: 32px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 8px;
+        border: 1px solid ${T.border2};
+        background: ${T.bgBase};
+        font-size: 15px;
+        cursor: pointer;
+        transition: border-color 0.12s ease, background-color 0.12s ease;
+      }
+      .fleet-icon-opt:hover { border-color: ${T.border3}; background: ${T.hoverBg}; }
+      .fleet-icon-opt[data-active='true'] { border-color: ${T.borderSelected}; background: ${T.brandSoft}; }
+      .fleet-priority-strip {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+        padding: 7px 10px;
+        border-radius: 8px;
+        background: ${T.bgPlatform};
+        border: 1px solid ${T.border1};
+        font-size: 11.5px;
+        color: ${T.label2};
+        margin-bottom: 14px;
+      }
+      .fleet-model-popover-wrap { position: relative; display: inline-flex; }
+      .fleet-model-popover {
+        position: absolute;
+        left: 0;
+        bottom: calc(100% + 6px);
+        z-index: 40;
+        width: 280px;
+        max-width: min(320px, 86vw);
+        border-radius: 12px;
+        border: 1px solid ${T.border2};
+        background: ${T.bgLayer1};
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22);
+        padding: 6px;
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+      }
+      .fleet-model-pop-item {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        width: 100%;
+        padding: 7px 9px;
+        border-radius: 8px;
+        border: 1px solid transparent;
+        background: transparent;
+        color: ${T.label};
+        font: inherit;
+        font-size: 12.5px;
+        text-align: left;
+        cursor: pointer;
+        transition: background-color 0.12s ease, border-color 0.12s ease;
+      }
+      .fleet-model-pop-item:hover { background: ${T.hoverBg}; }
+      .fleet-model-pop-item[data-active='true'] {
+        background: ${T.brandSoft};
+        border-color: ${T.borderSelected};
+        color: ${T.brand};
+      }
+      .fleet-test-card {
+        margin-bottom: 12px;
+        padding: 10px 12px;
+        border-radius: 10px;
+        background: ${T.bgPlatform};
+        border: 1px solid ${T.border2};
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        font-size: 12.5px;
+      }
       .fleet-chip-btn {
         cursor: pointer;
         font: inherit;
@@ -920,19 +1220,38 @@ window.__ModuleLoader__.load({
       ]);
     }
 
+    const openModalStack = [];
+
     function ModalDialog({ title, small, pending, onClose, footer, testid, children }) {
       React.useEffect(() => {
-        if (typeof window === 'undefined') return undefined;
+        const token = Symbol('fleet-modal');
+        openModalStack.push(token);
         const onKey = (e) => {
-          if (e.key === 'Escape' && !pending) onClose?.();
+          if (e.key === 'Escape' && !pending && openModalStack[openModalStack.length - 1] === token) {
+            e.stopPropagation();
+            onClose?.();
+          }
         };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
+        if (typeof window !== 'undefined') {
+          window.addEventListener('keydown', onKey);
+        }
+        return () => {
+          const idx = openModalStack.lastIndexOf(token);
+          if (idx >= 0) openModalStack.splice(idx, 1);
+          if (typeof window !== 'undefined') {
+            window.removeEventListener('keydown', onKey);
+          }
+        };
       }, [pending, onClose]);
 
       return h('div', {
         className: 'fleet-overlay',
-        onClick: (e) => { if (e.target === e.currentTarget && !pending) onClose?.(); },
+        onClick: (e) => {
+          if (e.target === e.currentTarget && !pending) {
+            e.stopPropagation();
+            onClose?.();
+          }
+        },
       }, [
         h('div', {
           key: 'dlg',
@@ -1160,15 +1479,488 @@ window.__ModuleLoader__.load({
       ]);
     }
 
-    // ---- 工作区路由配置弹窗（名片、常用别名、负责话题与固定档位）----
-    function WorkspaceRoutingModal({ t, target, tieringEnabled, onClose, onSaved, showMessage }) {
+    // ---- 公共模型选择器（可搜索 + 供应商分组 + 独立思考强度药丸）& 档案预填模板库 ----
+    const PROFILE_ICON_CHOICES = ['⚡', '🛠️', '🧠', '📝', '🎨', '🔍', '🚀', '📊', '📚', '🌐', '💡', '👁️', '🔒', '🪙', '🤖', '🎯'];
+
+    const PROFILE_PRESET_GROUPS = [
+      {
+        groupKey: 'profileTplGroupCore',
+        items: [
+          { id: 'quick', icon: '⚡', nameKey: 'profileTplQuickName', descKey: 'profileTplQuickDesc' },
+          { id: 'standard', icon: '🛠️', nameKey: 'profileTplStandardName', descKey: 'profileTplStandardDesc' },
+          { id: 'deep', icon: '🧠', nameKey: 'profileTplDeepName', descKey: 'profileTplDeepDesc' },
+          { id: 'writing', icon: '📝', nameKey: 'profileTplWritingName', descKey: 'profileTplWritingDesc' },
+        ],
+      },
+      {
+        groupKey: 'profileTplGroupEng',
+        items: [
+          { id: 'frontend', icon: '🎨', nameKey: 'profileTplFrontendName', descKey: 'profileTplFrontendDesc' },
+          { id: 'review', icon: '🔍', nameKey: 'profileTplReviewName', descKey: 'profileTplReviewDesc' },
+          { id: 'devops', icon: '🚀', nameKey: 'profileTplDevopsName', descKey: 'profileTplDevopsDesc' },
+          { id: 'sql-data', icon: '📊', nameKey: 'profileTplDataName', descKey: 'profileTplDataDesc' },
+        ],
+      },
+      {
+        groupKey: 'profileTplGroupContent',
+        items: [
+          { id: 'long-context', icon: '📚', nameKey: 'profileTplLongCtxName', descKey: 'profileTplLongCtxDesc' },
+          { id: 'translation', icon: '🌐', nameKey: 'profileTplTranslateName', descKey: 'profileTplTranslateDesc' },
+          { id: 'brainstorm', icon: '💡', nameKey: 'profileTplBrainstormName', descKey: 'profileTplBrainstormDesc' },
+        ],
+      },
+      {
+        groupKey: 'profileTplGroupSpec',
+        items: [
+          { id: 'vision', icon: '👁️', nameKey: 'profileTplVisionName', descKey: 'profileTplVisionDesc' },
+          { id: 'privacy', icon: '🔒', nameKey: 'profileTplPrivacyName', descKey: 'profileTplPrivacyDesc' },
+          { id: 'economy', icon: '🪙', nameKey: 'profileTplEconomyName', descKey: 'profileTplEconomyDesc' },
+        ],
+      },
+    ];
+
+    function findCatalogModel(catalog, provider, model) {
+      if (!provider || !model) return null;
+      const groups = Array.isArray(catalog?.groups) ? catalog.groups : [];
+      for (const g of groups) {
+        if (g.provider !== provider) continue;
+        const found = (g.models ?? []).find((m) => m.model === model);
+        if (found) return { group: g, modelInfo: found };
+      }
+      return null;
+    }
+
+    function formatModelDisplay(slot, catalog) {
+      if (!slot || !slot.provider || !slot.model) return null;
+      const found = findCatalogModel(catalog, slot.provider, slot.model);
+      const displayName = found?.modelInfo?.name || slot.model;
+      return {
+        provider: slot.provider,
+        providerName: found?.group?.name || slot.provider,
+        model: slot.model,
+        displayName,
+        effort: slot.reasoningEffort || null,
+      };
+    }
+
+    function ModelPickerModal({
+      t,
+      title,
+      catalog,
+      value,
+      allowClear = true,
+      clearLabel,
+      onSelect,
+      onClose,
+    }) {
+      const [query, setQuery] = React.useState('');
+      const [draft, setDraft] = React.useState(() => (
+        value && value.provider && value.model
+          ? {
+            provider: value.provider,
+            model: value.model,
+            ...(value.reasoningEffort ? { reasoningEffort: value.reasoningEffort } : {}),
+          }
+          : null
+      ));
+
+      const groups = Array.isArray(catalog?.groups) ? catalog.groups : [];
+      const q = query.trim().toLowerCase();
+      const filteredGroups = React.useMemo(() => {
+        const out = [];
+        for (const g of groups) {
+          const models = (g.models ?? []).filter((m) => {
+            if (!q) return true;
+            const hay = `${g.provider} ${g.name || ''} ${m.model} ${m.name || ''}`.toLowerCase();
+            return hay.includes(q);
+          });
+          if (models.length > 0) out.push({ ...g, models });
+        }
+        return out;
+      }, [groups, q]);
+
+      const selectedMeta = draft ? findCatalogModel(catalog, draft.provider, draft.model) : null;
+      const selectedEfforts = Array.isArray(selectedMeta?.modelInfo?.efforts)
+        ? selectedMeta.modelInfo.efforts
+        : [];
+
+      return h(ModalDialog, {
+        title: title || t('modelPickerTitle'),
+        small: true,
+        onClose,
+        testid: 'fleet-model-picker-modal',
+        footer: [
+          allowClear ? h(Button, {
+            key: 'clr',
+            ghost: true,
+            testid: 'fleet-model-picker-clear',
+            onClick: () => onSelect?.(null),
+          }, clearLabel || t('modelPickerClearBtn')) : null,
+          h(Button, { key: 'cx', onClick: onClose }, t('cancel')),
+          h(Button, {
+            key: 'ok',
+            primary: true,
+            disabled: !draft,
+            testid: 'fleet-model-picker-confirm',
+            onClick: () => { if (draft) onSelect?.(draft); },
+          }, t('confirm')),
+        ],
+      }, [
+        h('input', {
+          key: 'q',
+          className: 'fleet-input',
+          'data-testid': 'fleet-model-picker-search',
+          style: { marginBottom: 10 },
+          placeholder: t('modelPickerSearchPlaceholder'),
+          value: query,
+          autoFocus: true,
+          onChange: (e) => setQuery(e.target.value),
+        }),
+
+        draft ? h('div', {
+          key: 'cur',
+          style: {
+            marginBottom: 10,
+            padding: '9px 11px',
+            borderRadius: 9,
+            background: T.bgPlatform,
+            border: `1px solid ${T.borderSelected}`,
+          },
+        }, [
+          h('div', { key: 'row', className: 'fleet-between', style: { gap: 6 } }, [
+            h('div', { key: 'l', className: 'fleet-row', style: { gap: 6 } }, [
+              h('span', { key: 'p', className: 'fleet-mp-provider-tag' }, draft.provider),
+              h('span', { key: 'm', style: { fontWeight: 600, fontSize: 13 } }, selectedMeta?.modelInfo?.name || draft.model),
+            ]),
+            draft.reasoningEffort ? h('span', { key: 'ef', className: 'fleet-mp-effort-pill' }, draft.reasoningEffort) : null,
+          ]),
+          selectedEfforts.length > 0 ? h('div', { key: 'eff', style: { marginTop: 8 } }, [
+            h('div', { key: 'el', className: 'fleet-muted', style: { fontSize: 11.5, marginBottom: 5 } }, t('modelPickerEffortLabel')),
+            h('div', { key: 'eb', className: 'fleet-effort-bar' }, [
+              h('button', {
+                key: '__def',
+                type: 'button',
+                className: 'fleet-effort-chip',
+                'data-active': !draft.reasoningEffort ? 'true' : 'false',
+                onClick: () => setDraft((prev) => (prev ? { provider: prev.provider, model: prev.model } : null)),
+              }, t('modelPickerEffortDefault')),
+              ...selectedEfforts.map((eff) => h('button', {
+                key: eff,
+                type: 'button',
+                className: 'fleet-effort-chip',
+                'data-active': draft.reasoningEffort === eff ? 'true' : 'false',
+                onClick: () => setDraft((prev) => (prev ? { provider: prev.provider, model: prev.model, reasoningEffort: eff } : null)),
+              }, eff)),
+            ]),
+          ]) : null,
+        ]) : null,
+
+        filteredGroups.length === 0
+          ? h('div', { key: 'empty', className: 'fleet-empty' }, groups.length === 0 ? t('modelPickerNoCatalog') : t('modelPickerNoMatch'))
+          : h('div', { key: 'list', className: 'fleet-mp-list' }, filteredGroups.map((g) => h('div', { key: g.provider }, [
+            h('div', { key: 'hd', className: 'fleet-mp-group-hd' }, [
+              h('span', { key: 'n' }, g.name && g.name !== g.provider ? `${g.name} (${g.provider})` : g.provider),
+              h('span', { key: 'c' }, String(g.models.length)),
+            ]),
+            ...g.models.map((m) => {
+              const isSelected = Boolean(draft && draft.provider === g.provider && draft.model === m.model);
+              const efforts = Array.isArray(m.efforts) ? m.efforts : [];
+              return h('div', {
+                key: m.model,
+                className: 'fleet-mp-item',
+                'data-selected': isSelected ? 'true' : 'false',
+                onClick: () => {
+                  const keepEffort = isSelected && draft?.reasoningEffort && efforts.includes(draft.reasoningEffort)
+                    ? draft.reasoningEffort
+                    : undefined;
+                  setDraft({
+                    provider: g.provider,
+                    model: m.model,
+                    ...(keepEffort ? { reasoningEffort: keepEffort } : {}),
+                  });
+                },
+              }, [
+                h('div', { key: 'top', className: 'fleet-between', style: { gap: 8 } }, [
+                  h('div', { key: 'nm', style: { minWidth: 0 } }, [
+                    h('div', { key: 't', style: { fontSize: 13, fontWeight: isSelected ? 600 : 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, m.name || m.model),
+                    m.name && m.name !== m.model ? h('div', { key: 'id', className: 'fleet-mono fleet-muted', style: { fontSize: 11 } }, m.model) : null,
+                  ]),
+                  h('div', { key: 'rt', className: 'fleet-row', style: { gap: 5, flexShrink: 0 } }, [
+                    efforts.length > 0 ? h('span', { key: 'ec', className: 'fleet-chip' }, `${efforts.length} ${t('modelPickerEffortsUnit')}`) : null,
+                    isSelected ? h('span', { key: 'ck', style: { color: T.brand, fontWeight: 700, fontSize: 13 } }, '✓') : null,
+                  ]),
+                ]),
+              ]);
+            }),
+          ]))),
+      ]);
+    }
+
+    function ModelPickerTrigger({
+      t,
+      catalog,
+      value,
+      placeholder,
+      disabled,
+      testid,
+      pickerTitle,
+      allowClear = true,
+      clearLabel,
+      onChange,
+    }) {
+      const [open, setOpen] = React.useState(false);
+      const info = formatModelDisplay(value, catalog);
+      return h(React.Fragment, null, [
+        h('button', {
+          key: 'btn',
+          type: 'button',
+          className: 'fleet-model-picker-btn',
+          'data-testid': testid,
+          disabled,
+          onClick: () => setOpen(true),
+        }, [
+          info
+            ? h('div', { key: 'val', className: 'fleet-row', style: { gap: 6, minWidth: 0, flexWrap: 'nowrap', overflow: 'hidden' } }, [
+              h('span', { key: 'p', className: 'fleet-mp-provider-tag' }, info.provider),
+              h('span', { key: 'm', style: { fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, info.displayName),
+              info.effort ? h('span', { key: 'e', className: 'fleet-mp-effort-pill' }, info.effort) : null,
+            ])
+            : h('span', { key: 'ph', className: 'fleet-muted', style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, placeholder || t('modelPickerPlaceholder')),
+          h('span', { key: 'ar', className: 'fleet-muted', style: { flexShrink: 0, fontSize: 11 } }, '▾'),
+        ]),
+        open ? h(ModelPickerModal, {
+          key: 'modal',
+          t,
+          title: pickerTitle,
+          catalog,
+          value,
+          allowClear,
+          clearLabel,
+          onClose: () => setOpen(false),
+          onSelect: (nextSlot) => {
+            setOpen(false);
+            onChange?.(nextSlot);
+          },
+        }) : null,
+      ]);
+    }
+
+    // ---- 模型档案新建/编辑弹窗（含 14 项分类一键预填模板）----
+    function ProfileEditorModal({
+      t,
+      catalog,
+      profile,
+      existingIds,
+      isDefault,
+      onSave,
+      onClose,
+    }) {
+      const isNew = !profile;
+      const [selectedTplId, setSelectedTplId] = React.useState(null);
+      const [icon, setIcon] = React.useState(profile?.icon || '✨');
+      const [name, setName] = React.useState(profile?.name || '');
+      const [whenToUse, setWhenToUse] = React.useState(profile?.whenToUse || '');
+      const [slot, setSlot] = React.useState(() => (
+        profile?.provider && profile?.model
+          ? {
+            provider: profile.provider,
+            model: profile.model,
+            ...(profile.reasoningEffort ? { reasoningEffort: profile.reasoningEffort } : {}),
+          }
+          : null
+      ));
+      const [setAsDefault, setSetAsDefault] = React.useState(Boolean(isDefault));
+      const [showTemplates, setShowTemplates] = React.useState(isNew);
+
+      function applyTemplate(tpl) {
+        setSelectedTplId(tpl.id);
+        setIcon(tpl.icon);
+        setName(t(tpl.nameKey));
+        setWhenToUse(t(tpl.descKey));
+      }
+
+      function handleSubmit() {
+        const cleanName = name.trim();
+        if (!cleanName) return;
+        let finalId = profile?.id;
+        if (!finalId) {
+          const base = selectedTplId || cleanName.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'custom';
+          finalId = base;
+          let seq = 2;
+          while (existingIds?.has(finalId)) {
+            finalId = `${base}-${seq}`;
+            seq += 1;
+          }
+        }
+        onSave?.({
+          profile: {
+            id: finalId,
+            name: cleanName,
+            icon: icon || '✨',
+            provider: slot?.provider ?? null,
+            model: slot?.model ?? null,
+            ...(slot?.reasoningEffort ? { reasoningEffort: slot.reasoningEffort } : {}),
+            whenToUse: whenToUse.trim(),
+            enabled: profile ? profile.enabled !== false : true,
+            fallbacks: Array.isArray(profile?.fallbacks) ? profile.fallbacks : [],
+          },
+          setAsDefault: setAsDefault && Boolean(slot?.provider && slot?.model),
+        });
+      }
+
+      return h(ModalDialog, {
+        title: isNew ? t('profileModalAddTitle') : t('profileModalEditTitle').replace('{name}', profile.name || profile.id),
+        onClose,
+        testid: 'fleet-profile-editor-modal',
+        footer: [
+          h(Button, { key: 'cx', onClick: onClose }, t('cancel')),
+          h(Button, {
+            key: 'ok',
+            primary: true,
+            disabled: !name.trim(),
+            testid: 'fleet-profile-editor-save',
+            onClick: handleSubmit,
+          }, t('profileModalSaveBtn')),
+        ],
+      }, [
+        // 分类一键预填模板画廊（新建默认展开，编辑时可折叠打开套用）
+        h('div', { key: 'tpl-wrap', style: { marginBottom: 14 } }, [
+          h('div', { key: 'thd', className: 'fleet-between', style: { marginBottom: showTemplates ? 8 : 0 } }, [
+            h('span', { key: 'tl', style: { fontSize: 12.5, fontWeight: 600, color: T.label2 } }, t('profileTplSectionTitle')),
+            h(Button, {
+              key: 'tg',
+              small: true,
+              ghost: true,
+              testid: 'fleet-profile-tpl-toggle',
+              onClick: () => setShowTemplates((v) => !v),
+            }, showTemplates ? t('advisorCollapseBtn') : t('profileTplExpandBtn')),
+          ]),
+          showTemplates ? h('div', {
+            key: 'tbody',
+            'data-testid': 'fleet-profile-templates',
+            style: {
+              maxHeight: 230,
+              overflowY: 'auto',
+              padding: '8px 10px',
+              borderRadius: 10,
+              background: T.bgPlatform,
+              border: `1px solid ${T.border1}`,
+            },
+          }, PROFILE_PRESET_GROUPS.map((grp) => {
+            // 核心组在新建时仅优先展示尚未存在的，或全部展示并标「已存在」方便恢复/建变体
+            return h('div', { key: grp.groupKey, className: 'fleet-tpl-section' }, [
+              h('div', { key: 'gt', className: 'fleet-tpl-section-title' }, t(grp.groupKey)),
+              h('div', { key: 'gg', className: 'fleet-tpl-grid' }, grp.items.map((tpl) => {
+                const exists = existingIds?.has(tpl.id);
+                const active = selectedTplId === tpl.id;
+                return h('button', {
+                  key: tpl.id,
+                  type: 'button',
+                  className: 'fleet-tpl-btn',
+                  'data-active': active ? 'true' : 'false',
+                  'data-testid': `fleet-profile-tpl-${tpl.id}`,
+                  onClick: () => applyTemplate(tpl),
+                }, [
+                  h('span', { key: 'i', style: { fontSize: 16, lineHeight: 1.2, flexShrink: 0 } }, tpl.icon),
+                  h('div', { key: 'c', style: { minWidth: 0, flex: 1 } }, [
+                    h('div', { key: 'r', className: 'fleet-between', style: { gap: 4 } }, [
+                      h('span', { key: 'n', style: { fontSize: 12.5, fontWeight: 600 } }, t(tpl.nameKey)),
+                      exists ? h('span', { key: 'ex', className: 'fleet-chip', style: { fontSize: 10, padding: '0 5px' } }, t('profileTplAddedBadge')) : null,
+                    ]),
+                    h('div', { key: 'd', className: 'fleet-muted', style: { fontSize: 11, marginTop: 2, lineHeight: 1.35, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, t(tpl.descKey)),
+                  ]),
+                ]);
+              })),
+            ]);
+          })) : null,
+        ]),
+
+        h('div', { key: 'f-ico', style: { marginBottom: 12 } }, [
+          h('label', { key: 'l', className: 'fleet-kv-label', style: { display: 'block', marginBottom: 5 } }, t('profileIconLabel')),
+          h('div', { key: 'row', className: 'fleet-icon-row' }, PROFILE_ICON_CHOICES.map((ic) => h('button', {
+            key: ic,
+            type: 'button',
+            className: 'fleet-icon-opt',
+            'data-active': icon === ic ? 'true' : 'false',
+            onClick: () => setIcon(ic),
+          }, ic))),
+        ]),
+
+        h('div', { key: 'f-name', style: { marginBottom: 12 } }, [
+          h('label', { key: 'l', className: 'fleet-kv-label', style: { display: 'block', marginBottom: 4 } }, t('profileNameLabel')),
+          h('input', {
+            key: 'in',
+            className: 'fleet-input',
+            'data-testid': 'fleet-profile-name-input',
+            placeholder: t('profileNamePlaceholder'),
+            value: name,
+            maxLength: 32,
+            onChange: (e) => setName(e.target.value),
+          }),
+        ]),
+
+        h('div', { key: 'f-model', style: { marginBottom: 12 } }, [
+          h('label', { key: 'l', className: 'fleet-kv-label', style: { display: 'block', marginBottom: 4 } }, t('profileModelLabel')),
+          h(ModelPickerTrigger, {
+            key: 'mp',
+            t,
+            catalog,
+            value: slot,
+            placeholder: t('profileModelUnboundPlaceholder'),
+            pickerTitle: t('profileModelPickerTitle'),
+            clearLabel: t('profileModelUnbindBtn'),
+            testid: 'fleet-profile-model-trigger',
+            onChange: setSlot,
+          }),
+        ]),
+
+        h('div', { key: 'f-desc', style: { marginBottom: 12 } }, [
+          h('label', { key: 'l', className: 'fleet-kv-label', style: { display: 'block', marginBottom: 4 } }, t('profileWhenToUseLabel')),
+          h('textarea', {
+            key: 'ta',
+            className: 'fleet-textarea',
+            'data-testid': 'fleet-profile-desc-input',
+            style: { minHeight: 62 },
+            placeholder: t('profileWhenToUsePlaceholder'),
+            value: whenToUse,
+            maxLength: 160,
+            onChange: (e) => setWhenToUse(e.target.value),
+          }),
+          h('div', { key: 'h', className: 'fleet-muted', style: { marginTop: 4 } }, t('profileWhenToUseHint')),
+        ]),
+
+        slot?.provider && slot?.model ? h('label', {
+          key: 'f-def',
+          className: 'fleet-row',
+          style: { gap: 8, cursor: 'pointer', fontSize: 13, padding: '6px 2px' },
+        }, [
+          h('input', {
+            key: 'cb',
+            type: 'checkbox',
+            checked: setAsDefault,
+            onChange: (e) => setSetAsDefault(e.target.checked),
+          }),
+          h('span', { key: 'tx' }, t('profileSetAsDefaultCheck')),
+        ]) : null,
+      ]);
+    }
+
+    // ---- 工作区路由配置弹窗（名片、常用别名、负责话题与固定模型策略）----
+    function WorkspaceRoutingModal({ t, target, modelRouting, catalog, onClose, onSaved, showMessage }) {
       const [profile, setProfile] = React.useState(target?.routingProfile ?? '');
       const [aliases, setAliases] = React.useState((target?.routingAliases ?? []).join(', '));
       const [topics, setTopics] = React.useState((target?.routingTopics ?? []).join(', '));
-      const [tier, setTier] = React.useState(target?.routingTier ?? '');
+      const initWsModel = target?.routingModel
+        ?? (target?.routingTier ? { mode: 'profile', profileId: ({ fast: 'quick', standard: 'standard', deep: 'deep' })[target.routingTier] } : null);
+      const [modelMode, setModelMode] = React.useState(initWsModel?.mode || 'auto');
+      const [pinnedProfileId, setPinnedProfileId] = React.useState(initWsModel?.mode === 'profile' ? (initWsModel.profileId || '') : '');
+      const [pinnedModel, setPinnedModel] = React.useState(initWsModel?.mode === 'model' ? (initWsModel.model || null) : null);
       const [refreshing, setRefreshing] = React.useState(false);
       const [pending, setPending] = React.useState(false);
       const [error, setError] = React.useState(null);
+
+      const allProfiles = Array.isArray(modelRouting?.profiles) ? modelRouting.profiles : [];
+      const activeProfiles = allProfiles.filter((p) => p.provider && p.model);
 
       async function refreshFromReadme() {
         setRefreshing(true);
@@ -1192,6 +1984,12 @@ window.__ModuleLoader__.load({
         setPending(true);
         setError(null);
         try {
+          let workspaceModel = { mode: 'auto' };
+          if (modelMode === 'profile' && pinnedProfileId) {
+            workspaceModel = { mode: 'profile', profileId: pinnedProfileId };
+          } else if (modelMode === 'model' && pinnedModel?.provider && pinnedModel?.model) {
+            workspaceModel = { mode: 'model', model: pinnedModel };
+          }
           await api('workspaces/routing', {
             method: 'POST',
             body: {
@@ -1199,7 +1997,7 @@ window.__ModuleLoader__.load({
               routingProfile: profile,
               aliases,
               topics,
-              ...(tieringEnabled ? { tier } : {}),
+              workspaceModel,
             },
           });
           showMessage(t('wsRoutingSaved'), 'ok');
@@ -1248,7 +2046,7 @@ window.__ModuleLoader__.load({
           }),
           h('div', { key: 'h', className: 'fleet-muted', style: { marginTop: 4 } }, t('wsRoutingAliasesHint')),
         ]),
-        h('div', { key: 'f3', style: { marginBottom: tieringEnabled ? 12 : 0 } }, [
+        h('div', { key: 'f3', style: { marginBottom: 12 } }, [
           h('label', { key: 'l', className: 'fleet-kv-label', style: { display: 'block', marginBottom: 4 } }, t('wsRoutingTopicsLabel')),
           h('input', {
             key: 'in',
@@ -1260,21 +2058,48 @@ window.__ModuleLoader__.load({
           }),
           h('div', { key: 'h', className: 'fleet-muted', style: { marginTop: 4 } }, t('wsRoutingTopicsHint')),
         ]),
-        tieringEnabled ? h('div', { key: 'f4' }, [
-          h('label', { key: 'l', className: 'fleet-kv-label', style: { display: 'block', marginBottom: 4 } }, t('wsRoutingTierLabel')),
-          h('select', {
-            key: 'sel',
+        h('div', { key: 'f4' }, [
+          h('label', { key: 'l', className: 'fleet-kv-label', style: { display: 'block', marginBottom: 6 } }, t('wsRoutingModelPolicyLabel')),
+          h('div', { key: 'seg', className: 'fleet-pill-group', style: { marginBottom: 8 } }, [
+            ['auto', t('wsRoutingModelAuto')],
+            ['profile', t('wsRoutingModelProfile')],
+            ['model', t('wsRoutingModelSpecific')],
+          ].map(([mKey, label]) => h('button', {
+            key: mKey,
+            type: 'button',
+            className: 'fleet-pill',
+            'data-active': modelMode === mKey ? 'true' : 'false',
+            onClick: () => {
+              setModelMode(mKey);
+              if (mKey === 'profile' && !pinnedProfileId && activeProfiles[0]) {
+                setPinnedProfileId(activeProfiles[0].id);
+              }
+            },
+          }, label))),
+          modelMode === 'profile' ? h('select', {
+            key: 'psel',
             className: 'fleet-select',
             'data-testid': 'fleet-ws-routing-tier',
-            value: tier,
-            onChange: (e) => setTier(e.target.value),
+            value: pinnedProfileId,
+            onChange: (e) => setPinnedProfileId(e.target.value),
           }, [
-            h('option', { key: 'auto', value: '' }, t('tierAutoFollow')),
-            h('option', { key: 'fast', value: 'fast' }, t('tierFast')),
-            h('option', { key: 'standard', value: 'standard' }, t('tierStandard')),
-            h('option', { key: 'deep', value: 'deep' }, t('tierDeep')),
-          ]),
-        ]) : null,
+            h('option', { key: '__none', value: '' }, t('wsRoutingSelectProfilePlaceholder')),
+            ...allProfiles.map((p) => h('option', {
+              key: p.id,
+              value: p.id,
+              disabled: !p.provider || !p.model,
+            }, `${p.icon || '✨'} ${p.name}${p.model ? ` · ${p.model}` : ` (${t('profileUnboundTag')})`}`)),
+          ]) : null,
+          modelMode === 'model' ? h(ModelPickerTrigger, {
+            key: 'mp',
+            t,
+            catalog,
+            value: pinnedModel,
+            placeholder: t('modelPickerPlaceholder'),
+            pickerTitle: t('wsRoutingModelPolicyLabel'),
+            onChange: setPinnedModel,
+          }) : null,
+        ]),
       ]);
     }
 
@@ -1485,12 +2310,24 @@ window.__ModuleLoader__.load({
                     ]),
                     h('div', { key: 'p', className: 'fleet-ws-path', title: ws.path }, `${ws.path} · ${ws.sessionCount} ${t('wsSessions')}`),
                     ws.routingProfile ? h('div', { key: 'rp', className: 'fleet-muted', style: { marginTop: 2 } }, `${t('wsProfilePrefix')}: ${ws.routingProfile}`) : null,
-                    (ws.routingAliases?.length > 0 || ws.routingTopics?.length > 0 || ws.routingTier)
-                      ? h('div', { key: 'rt-meta', className: 'fleet-muted', style: { marginTop: 2 } }, [
-                        ws.routingAliases?.length > 0 ? `${t('wsAliasesPrefix')}: ${ws.routingAliases.join('、')}` : null,
-                        ws.routingTopics?.length > 0 ? `${t('wsTopicsPrefix')}: ${ws.routingTopics.join('、')}` : null,
-                        ws.routingTier ? `${t('wsRoutingTierLabel')}: ${ws.routingTier}` : null,
-                      ].filter(Boolean).join(' · '))
+                    (ws.routingAliases?.length > 0 || ws.routingTopics?.length > 0 || ws.routingModel || ws.routingTier)
+                      ? h('div', { key: 'rt-meta', className: 'fleet-muted', style: { marginTop: 2 } }, (() => {
+                        const wm = ws.routingModel;
+                        let modelBadge = null;
+                        if (wm?.mode === 'model' && wm.model?.model) {
+                          modelBadge = `${t('wsRoutingModelPolicyLabel')}: ${wm.model.provider}/${wm.model.model}${wm.model.reasoningEffort ? ` (${wm.model.reasoningEffort})` : ''}`;
+                        } else if (wm?.mode === 'profile' && wm.profileId) {
+                          const pObj = (home?.modelRouting?.profiles ?? []).find((p) => p.id === wm.profileId);
+                          modelBadge = `${t('wsRoutingModelPolicyLabel')}: ${pObj ? `${pObj.icon || '✨'} ${pObj.name}` : wm.profileId}`;
+                        } else if (ws.routingTier) {
+                          modelBadge = `${t('wsRoutingTierLabel')}: ${ws.routingTier}`;
+                        }
+                        return [
+                          ws.routingAliases?.length > 0 ? `${t('wsAliasesPrefix')}: ${ws.routingAliases.join('、')}` : null,
+                          ws.routingTopics?.length > 0 ? `${t('wsTopicsPrefix')}: ${ws.routingTopics.join('、')}` : null,
+                          modelBadge,
+                        ].filter(Boolean).join(' · ');
+                      })())
                       : null,
                   ]),
                   h('div', { key: 'act', className: 'fleet-row', style: { flexShrink: 0 } }, [
@@ -1531,7 +2368,8 @@ window.__ModuleLoader__.load({
 
         routingTarget ? h(WorkspaceRoutingModal, {
           key: 'rt-modal', t, target: routingTarget,
-          tieringEnabled: home?.modelRouting?.tieringEnabled === true,
+          modelRouting: home?.modelRouting ?? null,
+          catalog: home?.modelCatalog ?? null,
           onClose: () => setRoutingTarget(null),
           onSaved: async () => {
             setRoutingTarget(null);
@@ -2168,6 +3006,8 @@ window.__ModuleLoader__.load({
       const [testInput, setTestInput] = React.useState('');
       const [testResult, setTestResult] = React.useState(null);
       const [editPathsOpen, setEditPathsOpen] = React.useState(false);
+      const [editingProfile, setEditingProfile] = React.useState(null); // null | { mode: 'new' } | { mode: 'edit', profile }
+      const [quickPickProfile, setQuickPickProfile] = React.useState(null); // profile object for 2-second model swap
       const [sensitiveDraft, setSensitiveDraft] = React.useState('');
       const [ignoredDraft, setIgnoredDraft] = React.useState('');
       const [rulesDraft, setRulesDraft] = React.useState('');
@@ -2177,7 +3017,10 @@ window.__ModuleLoader__.load({
         routerModel: null,
         minChars: 6,
         tieringEnabled: false,
+        defaultModel: { mode: 'dsh' },
+        profiles: [],
         tiers: { fast: null, standard: null, deep: null },
+        workspaceModels: {},
         workspaceTiers: {},
         workspaceRouting: {},
       });
@@ -2207,7 +3050,10 @@ window.__ModuleLoader__.load({
         routerModel: null,
         minChars: 6,
         tieringEnabled: false,
+        defaultModel: { mode: 'dsh' },
+        profiles: [],
         tiers: { fast: null, standard: null, deep: null },
+        workspaceModels: {},
         workspaceTiers: {},
         workspaceRouting: {},
       };
@@ -2250,6 +3096,15 @@ window.__ModuleLoader__.load({
         t('settingSaved'),
       );
 
+      // 档案卡片快捷改动直接落盘，避免点完弹窗保存还要再拉到底部点一次保存
+      const persistModelRoutingPatch = (nextMr, okText = t('settingSaved')) => {
+        setMrDraft(nextMr);
+        return run(
+          () => api('settings', { method: 'POST', body: { routingRules: splitLines(rulesDraft), modelRouting: nextMr } }),
+          okText,
+        );
+      };
+
       async function runTestRouter() {
         setTestingRoute(true);
         setTestResult(null);
@@ -2263,12 +3118,88 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const catalog = routingStatus?.catalog ?? null;
-      const defaultModelLabel = catalog?.default
-        ? `${t('routingTierUseDefault')} (${catalog.default.provider}/${catalog.default.model})`
-        : t('routingTierUseDefault');
+      const catalog = routingStatus?.catalog ?? home?.modelCatalog ?? null;
       const effectiveRouter = routingStatus?.effectiveRouterModel ?? null;
       const lastDiag = routingStatus?.lastDiagnostic ?? null;
+      const profiles = Array.isArray(mrDraft.profiles) ? mrDraft.profiles : [];
+      const activeProfiles = profiles.filter((p) => p && p.enabled !== false && p.provider && p.model);
+      const defaultModelCfg = mrDraft.defaultModel ?? { mode: 'dsh' };
+
+      function handleSaveProfile({ profile: nextProfile, setAsDefault }) {
+        const list = profiles.slice();
+        const idx = list.findIndex((p) => p.id === nextProfile.id);
+        if (idx >= 0) list[idx] = nextProfile;
+        else list.push(nextProfile);
+
+        let nextDefault = defaultModelCfg;
+        if (setAsDefault && nextProfile.provider && nextProfile.model) {
+          nextDefault = { mode: 'profile', profileId: nextProfile.id };
+        } else if (nextDefault.mode === 'profile' && nextDefault.profileId === nextProfile.id && (!setAsDefault || !nextProfile.provider || !nextProfile.model)) {
+          nextDefault = { mode: 'dsh' };
+        }
+        const hadAnyActive = activeProfiles.length > 0;
+        const nowHasActive = list.some((p) => p.enabled !== false && p.provider && p.model);
+        const nextMr = {
+          ...mrDraft,
+          profiles: list,
+          defaultModel: nextDefault,
+          tieringEnabled: (!hadAnyActive && nowHasActive) ? true : mrDraft.tieringEnabled,
+        };
+        setEditingProfile(null);
+        persistModelRoutingPatch(nextMr, t('profileSavedToast'));
+      }
+
+      function handleQuickModelSwap(targetProfile, nextSlot) {
+        const list = profiles.map((p) => (p.id === targetProfile.id
+          ? {
+            ...p,
+            provider: nextSlot?.provider ?? null,
+            model: nextSlot?.model ?? null,
+            ...(nextSlot?.reasoningEffort ? { reasoningEffort: nextSlot.reasoningEffort } : { reasoningEffort: undefined }),
+          }
+          : p));
+        let nextDefault = defaultModelCfg;
+        if (nextDefault.mode === 'profile' && nextDefault.profileId === targetProfile.id && !nextSlot) {
+          nextDefault = { mode: 'dsh' };
+        }
+        const hadAnyActive = activeProfiles.length > 0;
+        const nowHasActive = list.some((p) => p.enabled !== false && p.provider && p.model);
+        const nextMr = {
+          ...mrDraft,
+          profiles: list,
+          defaultModel: nextDefault,
+          tieringEnabled: (!hadAnyActive && nowHasActive) ? true : mrDraft.tieringEnabled,
+        };
+        setQuickPickProfile(null);
+        persistModelRoutingPatch(nextMr, t('profileSavedToast'));
+      }
+
+      function handleSetDefaultProfile(profileId) {
+        const nextMr = {
+          ...mrDraft,
+          defaultModel: { mode: 'profile', profileId },
+        };
+        persistModelRoutingPatch(nextMr, t('defaultModelLockedToast'));
+      }
+
+      function handleDeleteProfile(profileId) {
+        const list = profiles.filter((p) => p.id !== profileId);
+        let nextDefault = defaultModelCfg;
+        if (nextDefault.mode === 'profile' && nextDefault.profileId === profileId) {
+          nextDefault = { mode: 'dsh' };
+        }
+        const nextWsModels = { ...(mrDraft.workspaceModels ?? {}) };
+        for (const [wsId, wm] of Object.entries(nextWsModels)) {
+          if (wm?.mode === 'profile' && wm.profileId === profileId) delete nextWsModels[wsId];
+        }
+        const nextMr = {
+          ...mrDraft,
+          profiles: list,
+          defaultModel: nextDefault,
+          workspaceModels: nextWsModels,
+        };
+        persistModelRoutingPatch(nextMr, t('profileDeletedToast'));
+      }
 
       const agentsStateText = router == null
         ? '—'
@@ -2316,15 +3247,22 @@ window.__ModuleLoader__.load({
         ]),
         h('div', { key: 'mr-card', className: 'fleet-card', 'data-testid': 'fleet-routing-settings' }, (() => {
           const routerSlot = mrDraft.routerModel ?? null;
-          const routerOpts = buildModelSlotOptions(catalog, routerSlot, defaultModelLabel);
           const tieringOn = mrDraft.tieringEnabled === true;
-          const advCount = splitLines(rulesDraft).length
-            + (tieringOn ? Object.keys(mrDraft.workspaceTiers ?? {}).length : 0);
+          const wsPinnedCount = Object.keys(mrDraft.workspaceModels ?? {}).length;
+          const advCount = splitLines(rulesDraft).length + wsPinnedCount;
+
+          const defMode = defaultModelCfg?.mode || 'dsh';
+          const defProfile = defMode === 'profile' ? profiles.find((p) => p.id === defaultModelCfg.profileId) : null;
+          const isFallbackLocked = Boolean(
+            (defMode === 'profile' && defProfile?.provider && defProfile?.model)
+            || (defMode === 'model' && defaultModelCfg.model?.provider && defaultModelCfg.model?.model),
+          );
 
           return [
+            // 1. 总开关
             h('div', { key: 'en-row', className: 'fleet-setting-row', style: { marginBottom: 12 } }, [
               h('div', { key: 'l' }, [
-                h('div', { key: 't', style: { fontSize: 13.5, fontWeight: 500 } }, t('routingEnabledLabel')),
+                h('div', { key: 't', style: { fontSize: 13.5, fontWeight: 600 } }, t('routingEnabledLabel')),
                 h('div', { key: 'h', className: 'fleet-muted' },
                   routingStatus?.llmAvailable === false ? t('routingLlmUnavailableHint') : t('routingEnabledHint')),
               ]),
@@ -2337,97 +3275,234 @@ window.__ModuleLoader__.load({
               }),
             ]),
 
-            h('div', { key: 'router-model-wrap', style: { marginBottom: 12 } }, [
-              h('div', { key: 'l', style: { fontSize: 13, fontWeight: 500, marginBottom: 2 } }, t('routingRouterModelLabel')),
-              h('div', { key: 'h', className: 'fleet-muted', style: { marginBottom: 4 } }, t('routingRouterModelHint')),
-              h('select', {
-                key: 'sel',
-                className: 'fleet-select',
-                'data-testid': 'fleet-setting-router-model',
-                value: encodeModelSlot(routerSlot),
-                onChange: (e) => {
-                  const decoded = decodeModelSlot(e.target.value);
-                  setMrDraft((prev) => ({ ...prev, routerModel: decoded }));
-                },
-              }, routerOpts.map((o) => h('option', { key: o.value || '__def', value: o.value }, o.label))),
-              effectiveRouter ? h('div', { key: 'eff', className: 'fleet-muted', style: { marginTop: 4 } },
-                `${t('routingEffectiveModel')}: ${effectiveRouter.provider}/${effectiveRouter.model}`) : null,
-              lastDiag && lastDiag.ok === false ? h('div', { key: 'diag', className: 'fleet-muted', style: { marginTop: 2, color: T.warnLabel } },
-                t('routingLastErrorNote').replace('{err}', String(lastDiag.code || lastDiag.error || 'error'))) : null,
-            ]),
-
-            h('div', { key: 'min-chars-wrap', className: 'fleet-setting-row', style: { marginBottom: 12, paddingTop: 10, borderTop: `1px solid ${T.border1}` } }, [
-              h('div', { key: 'l' }, [
-                h('div', { key: 't', style: { fontSize: 13, fontWeight: 500 } }, t('routingMinCharsLabel')),
-                h('div', { key: 'h', className: 'fleet-muted' }, t('routingMinCharsHint')),
+            // 2. 顶部双列核心配置：路由判断模型 + Fleet 兜底默认模型
+            h('div', { key: 'top-grid', className: 'fleet-routing-top-grid' }, [
+              // 左盒：路由判断模型
+              h('div', { key: 'rt-box', className: 'fleet-routing-box' }, [
+                h('div', { key: 'l', style: { fontSize: 13, fontWeight: 600, marginBottom: 2 } }, t('routingRouterModelLabel')),
+                h('div', { key: 'h', className: 'fleet-muted', style: { marginBottom: 8, fontSize: 11.5 } }, t('routingRouterModelHint')),
+                h(ModelPickerTrigger, {
+                  key: 'mp',
+                  t,
+                  catalog,
+                  value: routerSlot,
+                  disabled: pending,
+                  testid: 'fleet-setting-router-model',
+                  pickerTitle: t('routingRouterModelLabel'),
+                  placeholder: catalog?.default
+                    ? `${t('routingTierUseDefault')} (${catalog.default.model})`
+                    : t('routingTierUseDefault'),
+                  clearLabel: t('routingTierUseDefault'),
+                  onChange: (slot) => setMrDraft((prev) => ({ ...prev, routerModel: slot })),
+                }),
+                effectiveRouter ? h('div', { key: 'eff', className: 'fleet-muted', style: { marginTop: 6, fontSize: 11.5 } },
+                  `${t('routingEffectiveModel')}: ${effectiveRouter.provider}/${effectiveRouter.model}`) : null,
+                lastDiag && lastDiag.ok === false ? h('div', { key: 'diag', className: 'fleet-muted', style: { marginTop: 3, fontSize: 11.5, color: T.warnLabel } },
+                  t('routingLastErrorNote').replace('{err}', String(lastDiag.code || lastDiag.error || 'error'))) : null,
               ]),
-              h('input', {
-                key: 'in',
-                type: 'number',
-                min: 2,
-                max: 40,
-                className: 'fleet-input',
-                'data-testid': 'fleet-setting-router-min-chars',
-                style: { width: 76, textAlign: 'center', minHeight: 32 },
-                value: String(mrDraft.minChars ?? 6),
-                onChange: (e) => {
-                  const n = Number(e.target.value);
-                  setMrDraft((prev) => ({
-                    ...prev,
-                    minChars: Number.isFinite(n) ? Math.max(2, Math.min(40, Math.round(n))) : 6,
-                  }));
-                },
-              }),
-            ]),
 
-            h('div', {
-              key: 'tier-en-row',
-              className: 'fleet-setting-row',
-              style: { marginBottom: tieringOn ? 10 : 12, paddingTop: 10, borderTop: `1px solid ${T.border1}` },
-            }, [
-              h('div', { key: 'l' }, [
-                h('div', { key: 't', style: { fontSize: 13.5, fontWeight: 500 } }, t('routingTieringEnabledLabel')),
-                h('div', { key: 'h', className: 'fleet-muted' }, t('routingTieringEnabledHint')),
-              ]),
-              h(Switch, {
-                key: 'sw',
-                checked: tieringOn,
-                disabled: pending,
-                testid: 'fleet-setting-tiering-enabled',
-                onChange: (checked) => setMrDraft((prev) => ({ ...prev, tieringEnabled: checked })),
-              }),
-            ]),
-
-            tieringOn ? h('div', {
-              key: 'tiers',
-              'data-testid': 'fleet-setting-tiers-group',
-              style: { display: 'grid', gap: 10, marginBottom: 12, paddingLeft: 12, borderLeft: `2px solid ${T.border2}` },
-            }, [
-              ['fast', t('routingTierFastLabel'), t('routingTierFastHint')],
-              ['standard', t('routingTierStandardLabel'), t('routingTierStandardHint')],
-              ['deep', t('routingTierDeepLabel'), t('routingTierDeepHint')],
-            ].map(([tierKey, label, hint]) => {
-              const slot = mrDraft.tiers?.[tierKey] ?? null;
-              const opts = buildModelSlotOptions(catalog, slot, defaultModelLabel);
-              return h('div', { key: tierKey }, [
-                h('div', { key: 'l', style: { fontSize: 13, fontWeight: 500, marginBottom: 2 } }, label),
-                h('div', { key: 'h', className: 'fleet-muted', style: { marginBottom: 4 } }, hint),
-                h('select', {
-                  key: 'sel',
+              // 右盒：Fleet 兜底默认模型（彻底消灭 DSH 上一个模型盲盒）
+              h('div', { key: 'def-box', className: 'fleet-routing-box', 'data-testid': 'fleet-setting-default-model' }, [
+                h('div', { key: 'hd', className: 'fleet-between', style: { marginBottom: 2, gap: 6 } }, [
+                  h('span', { key: 'l', style: { fontSize: 13, fontWeight: 600 } }, t('defaultModelLabel')),
+                  isFallbackLocked
+                    ? h(Chip, { key: 'st', tone: 'active' }, t('defaultModelLockedBadge'))
+                    : h(Chip, { key: 'st', tone: 'warn' }, t('defaultModelDshBadge')),
+                ]),
+                h('div', { key: 'h', className: 'fleet-muted', style: { marginBottom: 8, fontSize: 11.5 } }, t('defaultModelHint')),
+                h('div', { key: 'seg', className: 'fleet-pill-group', style: { marginBottom: 8 } }, [
+                  ['profile', t('defaultModelModeProfile')],
+                  ['model', t('defaultModelModeSpecific')],
+                  ['dsh', t('defaultModelModeDsh')],
+                ].map(([mKey, label]) => h('button', {
+                  key: mKey,
+                  type: 'button',
+                  className: 'fleet-pill',
+                  style: { fontSize: 11.5, padding: '3px 8px' },
+                  'data-active': defMode === mKey ? 'true' : 'false',
+                  onClick: () => {
+                    if (mKey === 'dsh') {
+                      setMrDraft((prev) => ({ ...prev, defaultModel: { mode: 'dsh' } }));
+                    } else if (mKey === 'profile') {
+                      const firstActive = activeProfiles[0] ?? null;
+                      setMrDraft((prev) => ({
+                        ...prev,
+                        defaultModel: { mode: 'profile', profileId: firstActive ? firstActive.id : '' },
+                      }));
+                    } else {
+                      setMrDraft((prev) => ({
+                        ...prev,
+                        defaultModel: { mode: 'model', model: prev.defaultModel?.model ?? (catalog?.default ?? null) },
+                      }));
+                    }
+                  },
+                }, label))),
+                defMode === 'profile' ? h('select', {
+                  key: 'psel',
                   className: 'fleet-select',
-                  'data-testid': `fleet-setting-tier-${tierKey}`,
-                  value: encodeModelSlot(slot),
+                  'data-testid': 'fleet-default-profile-select',
+                  value: defaultModelCfg.profileId || '',
                   onChange: (e) => {
-                    const decoded = decodeModelSlot(e.target.value);
+                    const pid = e.target.value;
                     setMrDraft((prev) => ({
                       ...prev,
-                      tiers: { ...(prev.tiers ?? {}), [tierKey]: decoded },
+                      defaultModel: pid ? { mode: 'profile', profileId: pid } : { mode: 'dsh' },
                     }));
                   },
-                }, opts.map((o) => h('option', { key: o.value || '__def', value: o.value }, o.label))),
-              ]);
-            })) : null,
+                }, [
+                  h('option', { key: '__none', value: '' }, t('wsRoutingSelectProfilePlaceholder')),
+                  ...profiles.map((p) => h('option', {
+                    key: p.id,
+                    value: p.id,
+                    disabled: !p.provider || !p.model,
+                  }, `${p.icon || '✨'} ${p.name}${p.model ? ` · ${p.model}${p.reasoningEffort ? ` (${p.reasoningEffort})` : ''}` : ` (${t('profileUnboundTag')})`}`)),
+                ]) : null,
+                defMode === 'profile' && !isFallbackLocked ? h('div', {
+                  key: 'prof-dsh-note',
+                  className: 'fleet-muted',
+                  style: { marginTop: 6, fontSize: 11.5, lineHeight: 1.45 },
+                }, activeProfiles.length > 0 ? t('defaultModelDshWarnHasProfiles') : t('defaultModelDshWarnEmpty')) : null,
+                defMode === 'model' ? h(ModelPickerTrigger, {
+                  key: 'dmp',
+                  t,
+                  catalog,
+                  value: defaultModelCfg.model ?? null,
+                  disabled: pending,
+                  testid: 'fleet-default-model-picker',
+                  pickerTitle: t('defaultModelLabel'),
+                  placeholder: t('modelPickerPlaceholder'),
+                  clearLabel: t('defaultModelModeDsh'),
+                  onChange: (slot) => setMrDraft((prev) => ({
+                    ...prev,
+                    defaultModel: slot ? { mode: 'model', model: slot } : { mode: 'dsh' },
+                  })),
+                }) : null,
+                defMode === 'dsh' ? h('div', { key: 'dsh-note', className: 'fleet-muted', style: { fontSize: 11.5, lineHeight: 1.45 } },
+                  activeProfiles.length > 0 ? t('defaultModelDshWarnHasProfiles') : t('defaultModelDshWarnEmpty')) : null,
+              ]),
+            ]),
 
+            // 3. 四级优先级说明条
+            h('div', { key: 'prio', className: 'fleet-priority-strip' }, [
+              h('span', { key: 't', style: { fontWeight: 600, color: T.label } }, t('routingPriorityLabel')),
+              h('span', { key: 'v' }, t('routingPriorityChain')),
+            ]),
+
+            // 4. 模型档案画廊
+            h('div', { key: 'prof-hd', className: 'fleet-between', style: { marginBottom: 10, paddingTop: 4 } }, [
+              h('div', { key: 'l' }, [
+                h('div', { key: 't', className: 'fleet-row', style: { gap: 8 } }, [
+                  h('span', { key: 'nm', style: { fontSize: 14, fontWeight: 600 } }, t('profileGalleryTitle')),
+                  h(Chip, { key: 'cnt', tone: activeProfiles.length > 0 ? 'info' : 'neutral' },
+                    t('profileGalleryCount').replace('{active}', String(activeProfiles.length)).replace('{total}', String(profiles.length))),
+                ]),
+                h('div', { key: 'h', className: 'fleet-muted', style: { marginTop: 2 } }, t('routingTieringEnabledHint')),
+              ]),
+              h('div', { key: 'r', className: 'fleet-row', style: { gap: 10 } }, [
+                h('div', { key: 'sw-wrap', className: 'fleet-row', style: { gap: 6 } }, [
+                  h('span', { key: 'sl', className: 'fleet-muted', style: { fontSize: 12 } }, t('routingTieringShortLabel')),
+                  h(Switch, {
+                    key: 'sw',
+                    checked: tieringOn,
+                    disabled: pending,
+                    testid: 'fleet-setting-tiering-enabled',
+                    onChange: (checked) => setMrDraft((prev) => ({ ...prev, tieringEnabled: checked })),
+                  }),
+                ]),
+                h(Button, {
+                  key: 'add',
+                  small: true,
+                  primary: true,
+                  disabled: pending || profiles.length >= 24,
+                  testid: 'fleet-profile-add',
+                  onClick: () => setEditingProfile({ mode: 'new' }),
+                }, t('profileAddBtn')),
+              ]),
+            ]),
+
+            profiles.length === 0
+              ? h('div', { key: 'p-empty', className: 'fleet-empty', style: { marginBottom: 14 } }, t('profileGalleryEmpty'))
+              : h('div', { key: 'p-grid', className: 'fleet-profile-grid', 'data-testid': 'fleet-profile-gallery' }, profiles.map((p) => {
+                const boundSlot = p.provider && p.model
+                  ? { provider: p.provider, model: p.model, ...(p.reasoningEffort ? { reasoningEffort: p.reasoningEffort } : {}) }
+                  : null;
+                const modelInfo = formatModelDisplay(boundSlot, catalog);
+                const isDef = defMode === 'profile' && defaultModelCfg.profileId === p.id && Boolean(boundSlot);
+                const isEmpty = !boundSlot;
+                return h('div', {
+                  key: p.id,
+                  className: 'fleet-profile-card',
+                  'data-default': isDef ? 'true' : 'false',
+                  'data-empty': isEmpty ? 'true' : 'false',
+                  'data-testid': `fleet-profile-card-${p.id}`,
+                }, [
+                  h('div', { key: 'top', className: 'fleet-between', style: { gap: 6 } }, [
+                    h('div', { key: 'nm', className: 'fleet-row', style: { gap: 6, minWidth: 0, flexWrap: 'nowrap' } }, [
+                      h('span', { key: 'ic', style: { fontSize: 16, lineHeight: 1 } }, p.icon || '✨'),
+                      h('span', { key: 'tx', style: { fontSize: 13.5, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, p.name || p.id),
+                    ]),
+                    isDef
+                      ? h(Chip, { key: 'bg', tone: 'info' }, t('profileDefaultBadge'))
+                      : (isEmpty
+                        ? h(Chip, { key: 'bg', tone: 'neutral' }, t('profileUnboundTag'))
+                        : h(Chip, { key: 'bg', tone: 'active' }, t('profileReadyBadge'))),
+                  ]),
+
+                  // 直点 2 秒换模型条
+                  h('button', {
+                    key: 'mbar',
+                    type: 'button',
+                    className: 'fleet-profile-model-bar',
+                    'data-testid': `fleet-profile-quick-model-${p.id}`,
+                    title: t('profileQuickSwapHint'),
+                    disabled: pending,
+                    onClick: () => setQuickPickProfile(p),
+                  }, [
+                    modelInfo
+                      ? h('div', { key: 'v', className: 'fleet-row', style: { gap: 5, minWidth: 0, flexWrap: 'nowrap', overflow: 'hidden' } }, [
+                        h('span', { key: 'pr', className: 'fleet-mp-provider-tag' }, modelInfo.provider),
+                        h('span', { key: 'md', style: { fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, modelInfo.displayName),
+                        modelInfo.effort ? h('span', { key: 'ef', className: 'fleet-mp-effort-pill' }, modelInfo.effort) : null,
+                      ])
+                      : h('span', { key: 'ph', className: 'fleet-muted' }, t('profileClickBindModel')),
+                    h('span', { key: 'ed', className: 'fleet-muted', style: { fontSize: 11, flexShrink: 0 } }, '▾'),
+                  ]),
+
+                  h('div', { key: 'desc', className: 'fleet-profile-desc', title: p.whenToUse || '' },
+                    p.whenToUse || t('profileNoDescHint')),
+
+                  h('div', { key: 'ft', className: 'fleet-profile-foot' }, [
+                    !isDef && boundSlot ? h(Button, {
+                      key: 'mkdef',
+                      small: true,
+                      ghost: true,
+                      disabled: pending,
+                      testid: `fleet-profile-set-default-${p.id}`,
+                      onClick: () => handleSetDefaultProfile(p.id),
+                    }, t('profileSetDefaultBtn')) : h('span', { key: 'sp' }),
+                    h('div', { key: 'acts', className: 'fleet-row', style: { gap: 4 } }, [
+                      h(Button, {
+                        key: 'edit',
+                        small: true,
+                        ghost: true,
+                        disabled: pending,
+                        testid: `fleet-profile-edit-${p.id}`,
+                        onClick: () => setEditingProfile({ mode: 'edit', profile: p }),
+                      }, t('profileEditBtn')),
+                      profiles.length > 1 ? h(Button, {
+                        key: 'del',
+                        small: true,
+                        ghost: true,
+                        disabled: pending,
+                        testid: `fleet-profile-delete-${p.id}`,
+                        onClick: () => handleDeleteProfile(p.id),
+                      }, t('deleteBtn')) : null,
+                    ]),
+                  ]),
+                ]);
+              })),
+
+            // 5. 高级微调（折叠收起）
             h('div', { key: 'adv-wrap', style: { marginBottom: 12, paddingTop: 10, borderTop: `1px solid ${T.border1}` } }, [
               h('button', {
                 key: 'adv-btn',
@@ -2439,6 +3514,29 @@ window.__ModuleLoader__.load({
               }, `${advancedOpen ? '▾' : '▸'} ${t('routingAdvancedToggle')}${advCount > 0 ? `（${t('routingAdvancedCount').replace('{count}', String(advCount))}）` : ''}`),
 
               advancedOpen ? h('div', { key: 'adv-body', 'data-testid': 'fleet-routing-advanced-body', style: { marginTop: 10 } }, [
+                h('div', { key: 'min-chars-wrap', className: 'fleet-setting-row', style: { marginBottom: 10, paddingTop: 0 } }, [
+                  h('div', { key: 'l' }, [
+                    h('div', { key: 't', style: { fontSize: 13, fontWeight: 500 } }, t('routingMinCharsLabel')),
+                    h('div', { key: 'h', className: 'fleet-muted' }, t('routingMinCharsHint')),
+                  ]),
+                  h('input', {
+                    key: 'in',
+                    type: 'number',
+                    min: 2,
+                    max: 40,
+                    className: 'fleet-input',
+                    'data-testid': 'fleet-setting-router-min-chars',
+                    style: { width: 76, textAlign: 'center', minHeight: 32 },
+                    value: String(mrDraft.minChars ?? 6),
+                    onChange: (e) => {
+                      const n = Number(e.target.value);
+                      setMrDraft((prev) => ({
+                        ...prev,
+                        minChars: Number.isFinite(n) ? Math.max(2, Math.min(40, Math.round(n))) : 6,
+                      }));
+                    },
+                  }),
+                ]),
                 h('div', { key: 'ws-hint', className: 'fleet-between', style: { gap: 8, marginBottom: 12, padding: '8px 10px', borderRadius: 8, background: T.bgPlatform, border: `1px solid ${T.border1}` } }, [
                   h('span', { key: 't', className: 'fleet-muted' }, t('routingWorkspacesManageHint')),
                   h(Button, { key: 'go', small: true, ghost: true, onClick: () => onNavigate?.('workspaces') }, t('routingGoWorkspacesBtn')),
@@ -2459,6 +3557,7 @@ window.__ModuleLoader__.load({
               ]) : null,
             ]),
 
+            // 6. 升级版一句话试跑
             h('div', { key: 'test-row', className: 'fleet-row', style: { gap: 8, marginBottom: testResult ? 10 : 12, alignItems: 'center' } }, [
               h('input', {
                 key: 'tin',
@@ -2468,27 +3567,38 @@ window.__ModuleLoader__.load({
                 placeholder: t('routingTestInputPlaceholder'),
                 value: testInput,
                 onChange: (e) => setTestInput(e.target.value),
+                onKeyDown: (e) => {
+                  if (e.key === 'Enter' && !testingRoute && routingStatus?.llmAvailable !== false) {
+                    e.preventDefault();
+                    runTestRouter();
+                  }
+                },
               }),
             ]),
 
             testResult ? h('div', {
               key: 'tres',
               'data-testid': 'fleet-routing-test-result',
-              className: 'fleet-muted',
-              style: { marginBottom: 10, padding: '8px 10px', borderRadius: 6, background: T.bgPlatform, border: `1px solid ${T.border1}` },
-            }, [
-              h('div', { key: 'line1' }, testResult.ok
-                ? (testResult.result?.tier
-                  ? t('routingTestOk')
-                    .replace('{ms}', String(testResult.result?.latencyMs ?? '—'))
-                    .replace('{target}', testResult.result?.workspaceName ?? testResult.result?.workspaceId ?? 'sandbox')
-                    .replace('{tier}', testResult.result.tier)
-                  : t('routingTestOkNoTier')
-                    .replace('{ms}', String(testResult.result?.latencyMs ?? '—'))
-                    .replace('{target}', testResult.result?.workspaceName ?? testResult.result?.workspaceId ?? 'sandbox'))
-                : t('routingTestFail').replace('{err}', String(testResult.result?.routerError ?? testResult.result?.error ?? 'unavailable'))),
-              testResult.diagnosis ? h('div', { key: 'diag', style: { marginTop: 4, color: testResult.ok ? T.label2 : T.warnLabel } }, testResult.diagnosis) : null,
-            ]) : null,
+              className: 'fleet-test-card',
+            }, (() => {
+              const r = testResult.result ?? {};
+              const mInfo = formatModelDisplay(r.resolvedModel, catalog);
+              return [
+                h('div', { key: 'l1', className: 'fleet-between', style: { gap: 8 } }, [
+                  h('div', { key: 'tags', className: 'fleet-row', style: { gap: 6 } }, [
+                    h(Chip, { key: 'st', tone: testResult.ok ? 'active' : 'warn' }, testResult.ok ? t('routingTestPassBadge') : t('routingTestFailBadge')),
+                    h(Chip, { key: 'ws', tone: 'neutral' }, `📁 ${r.workspaceName ?? r.workspaceId ?? 'sandbox'}`),
+                    r.profileName ? h(Chip, { key: 'pf', tone: 'info' }, `${r.profileIcon || '✨'} ${r.profileName}`) : null,
+                    mInfo ? h(Chip, { key: 'md', tone: 'neutral' }, `${mInfo.provider}/${mInfo.displayName}${mInfo.effort ? ` (${mInfo.effort})` : ''}`) : null,
+                  ]),
+                  r.latencyMs != null ? h('span', { key: 'ms', className: 'fleet-muted', style: { fontSize: 11.5 } }, `${r.latencyMs}ms`) : null,
+                ]),
+                r.reason ? h('div', { key: 'rs', className: 'fleet-muted', style: { fontSize: 12 } }, `${t('routingTestReasonLabel')}: ${r.reason}`) : null,
+                !testResult.ok ? h('div', { key: 'err', style: { color: T.warnLabel, fontSize: 12 } },
+                  t('routingTestFail').replace('{err}', String(r.routerError ?? r.error ?? 'unavailable'))) : null,
+                testResult.diagnosis ? h('div', { key: 'diag', style: { color: testResult.ok ? T.label2 : T.warnLabel, fontSize: 12 } }, testResult.diagnosis) : null,
+              ];
+            })()) : null,
 
             h('div', { key: 'mr-save', className: 'fleet-row', style: { justifyContent: 'flex-end' } }, [
               h(Button, {
@@ -2557,6 +3667,39 @@ window.__ModuleLoader__.load({
           onSaved: async () => { setEditPathsOpen(false); await load(); onChanged?.(); },
           showMessage,
         }) : null,
+
+        editingProfile ? h(ProfileEditorModal, {
+          key: 'prof-modal',
+          t,
+          catalog,
+          profile: editingProfile.mode === 'edit' ? editingProfile.profile : null,
+          existingIds: new Set(profiles.map((p) => p.id)),
+          isDefault: Boolean(
+            editingProfile.mode === 'edit'
+            && defaultModelCfg?.mode === 'profile'
+            && defaultModelCfg.profileId === editingProfile.profile?.id,
+          ),
+          onClose: () => setEditingProfile(null),
+          onSave: handleSaveProfile,
+        }) : null,
+
+        quickPickProfile ? h(ModelPickerModal, {
+          key: 'qpick-modal',
+          t,
+          title: t('profileQuickSwapTitle').replace('{name}', quickPickProfile.name || quickPickProfile.id),
+          catalog,
+          value: quickPickProfile.provider && quickPickProfile.model
+            ? {
+              provider: quickPickProfile.provider,
+              model: quickPickProfile.model,
+              ...(quickPickProfile.reasoningEffort ? { reasoningEffort: quickPickProfile.reasoningEffort } : {}),
+            }
+            : null,
+          allowClear: true,
+          clearLabel: t('profileModelUnbindBtn'),
+          onClose: () => setQuickPickProfile(null),
+          onSelect: (slot) => handleQuickModelSwap(quickPickProfile, slot),
+        }) : null,
       ]);
     }
 
@@ -2567,23 +3710,47 @@ window.__ModuleLoader__.load({
       return tail.length > 22 ? `${tail.slice(0, 20)}…` : tail;
     }
 
-    function OmniLauncher({ t, projects, bots, experts, modelRouting, showMessage, onLaunched }) {
+    function OmniLauncher({ t, projects, bots, experts, modelRouting, modelCatalog, showMessage, onLaunched }) {
       const [selectedTarget, setSelectedTarget] = React.useState('smart'); // 'smart' | 'sandbox' | workspaceId
       const [attachedBotId, setAttachedBotId] = React.useState('');
       const [text, setText] = React.useState('');
       const [pending, setPending] = React.useState(false);
       const [candidates, setCandidates] = React.useState(null);
       const [llmPreview, setLlmPreview] = React.useState(null); // { text, data }
+      const [lockedModelPreview, setLockedModelPreview] = React.useState(null); // { target, text, data }
       const [previewLoading, setPreviewLoading] = React.useState(false);
-      const [tierOverride, setTierOverride] = React.useState(null); // null | 'fast' | 'standard' | 'deep' | 'default'
+      // null (auto) | { kind: 'profile', profileId } | { kind: 'model', model: Slot }
+      const [modelOverride, setModelOverride] = React.useState(null);
+      const [modelPopoverOpen, setModelPopoverOpen] = React.useState(false);
+      const [customModelPickerOpen, setCustomModelPickerOpen] = React.useState(false);
+      const popoverWrapRef = React.useRef(null);
 
       const latestTextRef = React.useRef('');
       latestTextRef.current = text.trim();
       const previewPromiseRef = React.useRef(null); // { text, promise }
-      const lastLlmSuggestionRef = React.useRef(null); // { text, workspaceId, tier }
+      const lockedPreviewPromiseRef = React.useRef(null); // { target, text, promise }
+      const lastLlmSuggestionRef = React.useRef(null); // { text, workspaceId, tier, profileId }
       const llmPreviewRef = React.useRef(null);
       llmPreviewRef.current = llmPreview;
       const launchInFlightRef = React.useRef(false); // launch() 重入守卫
+
+      React.useEffect(() => {
+        if (!modelPopoverOpen) return undefined;
+        const onDocClick = (ev) => {
+          if (popoverWrapRef.current && !popoverWrapRef.current.contains(ev.target)) {
+            setModelPopoverOpen(false);
+          }
+        };
+        const onKey = (ev) => {
+          if (ev.key === 'Escape') setModelPopoverOpen(false);
+        };
+        document.addEventListener('mousedown', onDocClick);
+        document.addEventListener('keydown', onKey);
+        return () => {
+          document.removeEventListener('mousedown', onDocClick);
+          document.removeEventListener('keydown', onKey);
+        };
+      }, [modelPopoverOpen]);
 
       const quickWorkspaces = React.useMemo(() => (projects ?? [])
         .slice()
@@ -2610,6 +3777,13 @@ window.__ModuleLoader__.load({
       const isPureNameShortcut = Boolean(
         selectedTarget === 'smart' && namePreview?.kind === 'workspace' && namePreview?.isPureNav,
       );
+
+      const allProfiles = Array.isArray(modelRouting?.profiles) ? modelRouting.profiles : [];
+      const activeProfiles = React.useMemo(
+        () => allProfiles.filter((p) => p && p.enabled !== false && p.provider && p.model),
+        [allProfiles],
+      );
+      const tieringActive = Boolean(modelRouting?.tieringEnabled && activeProfiles.length > 0);
 
       React.useEffect(() => {
         if (selectedTarget !== 'smart' || !cleanText || isPureNameShortcut || !routerEnabled || cleanText.length < minChars) {
@@ -2651,7 +3825,8 @@ window.__ModuleLoader__.load({
                 lastLlmSuggestionRef.current = {
                   text: cleanText,
                   workspaceId: data.workspaceId ?? 'sandbox',
-                  tier: data.tier ?? 'standard',
+                  tier: data.tier ?? null,
+                  profileId: data.profileId ?? null,
                 };
               }
               setPreviewLoading(false);
@@ -2682,6 +3857,72 @@ window.__ModuleLoader__.load({
         };
       }, [selectedTarget, cleanText, isPureNameShortcut, routerEnabled, minChars]);
 
+      // 工作区已锁定时：解耦工作区识别，自动运行纯模型档案预热
+      const lockedWorkspace = selectedTarget !== 'smart' && selectedTarget !== 'sandbox'
+        ? (projects ?? []).find((p) => p.id === selectedTarget) ?? null
+        : null;
+      const lockedHasFixedModel = Boolean(
+        lockedWorkspace
+        && (modelRouting?.workspaceModels?.[lockedWorkspace.id]?.mode === 'model'
+          || (tieringActive && modelRouting?.workspaceModels?.[lockedWorkspace.id]?.mode === 'profile')),
+      );
+
+      React.useEffect(() => {
+        if (
+          selectedTarget === 'smart'
+          || !cleanText
+          || !routerEnabled
+          || !tieringActive
+          || cleanText.length < minChars
+          || modelOverride !== null
+          || lockedHasFixedModel
+          || activeProfiles.length < 2
+        ) {
+          setPreviewLoading(false);
+          if (selectedTarget === 'smart' || !cleanText || !routerEnabled || !tieringActive || cleanText.length < minChars) {
+            setLockedModelPreview(null);
+            lockedPreviewPromiseRef.current = null;
+          }
+          return undefined;
+        }
+        const ac = new AbortController();
+        const timer = setTimeout(() => {
+          setPreviewLoading(true);
+          const body = selectedTarget === 'sandbox'
+            ? { text: cleanText, lockedSandbox: true }
+            : { text: cleanText, lockedWorkspaceId: selectedTarget };
+          const p = api('route-preview', {
+            method: 'POST',
+            body,
+            signal: ac.signal,
+          }).then((data) => {
+            if (latestTextRef.current === cleanText) {
+              setLockedModelPreview({ target: selectedTarget, text: cleanText, data });
+              if (data?.source === 'llm') {
+                lastLlmSuggestionRef.current = {
+                  text: cleanText,
+                  workspaceId: selectedTarget === 'sandbox' ? 'sandbox' : selectedTarget,
+                  tier: data.tier ?? null,
+                  profileId: data.profileId ?? null,
+                };
+              }
+              setPreviewLoading(false);
+            }
+            return data;
+          }).catch(() => {
+            if (!ac.signal.aborted && latestTextRef.current === cleanText) {
+              setPreviewLoading(false);
+            }
+            return null;
+          });
+          lockedPreviewPromiseRef.current = { target: selectedTarget, text: cleanText, promise: p };
+        }, 750);
+        return () => {
+          clearTimeout(timer);
+          ac.abort();
+        };
+      }, [selectedTarget, cleanText, routerEnabled, tieringActive, minChars, modelOverride, lockedHasFixedModel, activeProfiles.length]);
+
       const activeLlm = (() => {
         if (selectedTarget !== 'smart' || !llmPreview) return null;
         // 配置门槛：路由被关闭或文本低于 minChars 时旧预览不得再被采用。
@@ -2700,6 +3941,15 @@ window.__ModuleLoader__.load({
         return null;
       })();
 
+      const activeLockedModelLlm = (() => {
+        if (selectedTarget === 'smart' || !lockedModelPreview) return null;
+        if (!routerEnabled || !tieringActive || cleanText.length < minChars) return null;
+        if (modelOverride !== null || lockedHasFixedModel) return null;
+        if (lockedModelPreview.target !== selectedTarget) return null;
+        if (lockedModelPreview.text === cleanText) return lockedModelPreview.data;
+        return null;
+      })();
+
       const effectiveRoute = React.useMemo(() => {
         if (selectedTarget !== 'smart') return null;
         if (isPureNameShortcut) return namePreview;
@@ -2708,52 +3958,222 @@ window.__ModuleLoader__.load({
         return null;
       }, [selectedTarget, isPureNameShortcut, activeLlm, namePreview]);
 
-      const lockedWorkspace = selectedTarget !== 'smart' && selectedTarget !== 'sandbox'
-        ? (projects ?? []).find((p) => p.id === selectedTarget) ?? null
-        : null;
+      // 计算发射台「明牌将用模型」展示信息（严格对齐后端四级优先级链）
+      const displayedModelInfo = React.useMemo(() => {
+        const profileById = new Map(allProfiles.map((p) => [p.id, p]));
+        const slotOfP = (p) => (p?.provider && p?.model
+          ? { provider: p.provider, model: p.model, ...(p.reasoningEffort ? { reasoningEffort: p.reasoningEffort } : {}) }
+          : null);
 
-      const tieringActive = Boolean(
-        modelRouting?.tieringEnabled
-        && ['fast', 'standard', 'deep'].some((k) => modelRouting?.tiers?.[k]?.provider && modelRouting?.tiers?.[k]?.model),
-      );
+        // 1. 发射台临时手选具体模型
+        if (modelOverride?.kind === 'model' && modelOverride.model?.provider && modelOverride.model?.model) {
+          return {
+            source: 'explicit-model',
+            badge: '🎯',
+            profileName: null,
+            slot: modelOverride.model,
+          };
+        }
+        // 2. 发射台手动选档案
+        if (modelOverride?.kind === 'profile' && modelOverride.profileId) {
+          const p = profileById.get(modelOverride.profileId);
+          const slot = slotOfP(p);
+          if (slot) {
+            return {
+              source: 'explicit-profile',
+              badge: p.icon || '🎯',
+              profileName: p.name,
+              profileId: p.id,
+              slot,
+            };
+          }
+        }
 
-      const displayedTier = tieringActive
-        ? (tierOverride === 'default'
-          ? null
-          : (tierOverride ?? (activeLlm?.tier ?? null)))
-        : null;
+        // 确定当前目标工作区 ID（用于检测工作区固定模型）
+        const previewWsId = selectedTarget !== 'smart'
+          ? (selectedTarget === 'sandbox' ? null : selectedTarget)
+          : (effectiveRoute?.kind === 'workspace' ? (effectiveRoute.workspaceId ?? effectiveRoute.workspace?.id ?? null) : null);
 
-      function cycleTier() {
-        if (!tieringActive) return;
-        const cur = displayedTier ?? 'default';
-        const order = ['fast', 'standard', 'deep', 'default'];
-        const idx = order.indexOf(cur);
-        setTierOverride(order[(idx + 1) % order.length]);
-      }
+        // 3. 工作区固定策略
+        if (previewWsId) {
+          const wm = modelRouting?.workspaceModels?.[previewWsId];
+          if (wm?.mode === 'model' && wm.model?.provider && wm.model?.model) {
+            return {
+              source: 'workspace-model',
+              badge: '📁',
+              profileName: t('launcherModelWsFixed'),
+              slot: wm.model,
+            };
+          }
+          if (wm?.mode === 'profile' && wm.profileId && tieringActive) {
+            const p = profileById.get(wm.profileId);
+            const slot = slotOfP(p);
+            if (slot) {
+              return {
+                source: 'workspace-profile',
+                badge: p.icon || '📁',
+                profileName: p.name,
+                profileId: p.id,
+                slot,
+              };
+            }
+          }
+        }
 
-      function renderTierChip() {
-        if (!tieringActive) return null;
-        const baseLabel = displayedTier === 'fast'
-          ? t('tierFast')
-          : displayedTier === 'standard'
-            ? t('tierStandard')
-            : displayedTier === 'deep'
-              ? t('tierDeep')
-              : t('tierDefault');
-        const boundSlot = displayedTier ? modelRouting?.tiers?.[displayedTier] : null;
-        const shortModel = formatShortModelName(boundSlot);
-        const label = shortModel ? `${baseLabel} · ${shortModel}` : baseLabel;
-        const tip = boundSlot?.provider && boundSlot?.model
-          ? `${boundSlot.provider}/${boundSlot.model}${boundSlot.reasoningEffort ? ` (${boundSlot.reasoningEffort})` : ''}`
+        // 4. 智能路由命中档案（完整路由或纯模型路由）
+        const llmData = selectedTarget === 'smart' ? activeLlm : activeLockedModelLlm;
+        if (tieringActive && llmData?.profileId && (!llmData.modelSource || llmData.modelSource === 'router-profile')) {
+          const p = profileById.get(llmData.profileId);
+          const slot = slotOfP(p);
+          if (slot) {
+            return {
+              source: 'router-profile',
+              badge: p.icon || '✨',
+              profileName: p.name,
+              profileId: p.id,
+              slot,
+            };
+          }
+        }
+
+        // 5. Fleet 全局兜底默认
+        const def = modelRouting?.defaultModel;
+        if (def?.mode === 'profile' && def.profileId) {
+          const p = profileById.get(def.profileId);
+          const slot = slotOfP(p);
+          if (slot) {
+            return {
+              source: 'fleet-default',
+              badge: '📌',
+              profileName: p.name,
+              profileId: p.id,
+              slot,
+            };
+          }
+        } else if (def?.mode === 'model' && def.model?.provider && def.model?.model) {
+          return {
+            source: 'fleet-default',
+            badge: '📌',
+            profileName: t('launcherModelFleetDefault'),
+            slot: def.model,
+          };
+        }
+
+        // 6. 跟随 DSH 默认（仍明牌亮出当前 DSH 默认模型名）
+        return {
+          source: 'dsh-default',
+          badge: '○',
+          profileName: t('launcherModelDshDefault'),
+          slot: modelCatalog?.default ?? null,
+        };
+      }, [allProfiles, modelOverride, selectedTarget, effectiveRoute, modelRouting, tieringActive, activeLlm, activeLockedModelLlm, modelCatalog, t]);
+
+      function renderModelSelectorButton() {
+        const shortName = formatShortModelName(displayedModelInfo.slot);
+        const effSuffix = displayedModelInfo.slot?.reasoningEffort ? ` (${displayedModelInfo.slot.reasoningEffort})` : '';
+        const textLabel = displayedModelInfo.profileName && shortName
+          ? `${displayedModelInfo.badge} ${displayedModelInfo.profileName} · ${shortName}${effSuffix}`
+          : (shortName
+            ? `${displayedModelInfo.badge} ${shortName}${effSuffix}`
+            : `${displayedModelInfo.badge} ${displayedModelInfo.profileName || t('tierDefault')}`);
+        const tip = displayedModelInfo.slot?.provider && displayedModelInfo.slot?.model
+          ? `${displayedModelInfo.slot.provider}/${displayedModelInfo.slot.model}${effSuffix}`
           : t('routingTierUseDefault');
-        return h('button', {
-          key: 'tier-chip',
-          type: 'button',
-          className: 'fleet-route-chip-btn',
-          'data-testid': 'fleet-route-tier-chip',
-          title: tip,
-          onClick: cycleTier,
-        }, label);
+
+        const isExplicitOverride = displayedModelInfo.source === 'explicit-model' || displayedModelInfo.source === 'explicit-profile';
+        return h('div', {
+          key: 'model-pop-wrap',
+          className: 'fleet-model-popover-wrap',
+          ref: popoverWrapRef,
+        }, [
+          h('button', {
+            key: 'btn',
+            type: 'button',
+            className: 'fleet-route-chip-btn',
+            'data-testid': 'fleet-route-tier-chip',
+            style: {
+              minHeight: 30,
+              padding: '3px 10px',
+              borderColor: isExplicitOverride ? T.borderSelected : T.border2,
+              background: isExplicitOverride ? T.brandSoft : T.bgLayer1,
+              color: isExplicitOverride ? T.brand : T.label,
+            },
+            title: tip,
+            onClick: () => setModelPopoverOpen((v) => !v),
+          }, [
+            h('span', { key: 'tx', style: { maxWidth: 210, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+              previewLoading && !modelOverride && tieringActive ? `${textLabel} …` : textLabel),
+            h('span', { key: 'ar', style: { fontSize: 10, opacity: 0.7 } }, '▾'),
+          ]),
+
+          modelPopoverOpen ? h('div', {
+            key: 'pop',
+            className: 'fleet-model-popover',
+            'data-testid': 'fleet-launcher-model-popover',
+          }, [
+            h('button', {
+              key: '__auto',
+              type: 'button',
+              className: 'fleet-model-pop-item',
+              'data-active': modelOverride === null ? 'true' : 'false',
+              onClick: () => {
+                setModelOverride(null);
+                setModelPopoverOpen(false);
+              },
+            }, [
+              h('span', { key: 'l', style: { fontWeight: 500 } }, tieringActive ? t('launcherModelAutoSmart') : t('launcherModelAutoDefault')),
+              modelOverride === null ? h('span', { key: 'ck', style: { fontWeight: 700 } }, '✓') : null,
+            ]),
+
+            activeProfiles.length > 0 ? h('div', {
+              key: 'sep1',
+              style: { height: 1, background: T.border1, margin: '3px 4px' },
+            }) : null,
+
+            ...activeProfiles.map((p) => {
+              const isAct = modelOverride?.kind === 'profile' && modelOverride.profileId === p.id;
+              const shortM = formatShortModelName(p);
+              return h('button', {
+                key: p.id,
+                type: 'button',
+                className: 'fleet-model-pop-item',
+                'data-active': isAct ? 'true' : 'false',
+                'data-testid': `fleet-launcher-profile-opt-${p.id}`,
+                onClick: () => {
+                  setModelOverride({ kind: 'profile', profileId: p.id });
+                  setModelPopoverOpen(false);
+                },
+              }, [
+                h('div', { key: 'l', style: { minWidth: 0, flex: 1 } }, [
+                  h('div', { key: 'n', style: { fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `${p.icon || '✨'} ${p.name}`),
+                  h('div', { key: 'm', className: 'fleet-muted', style: { fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+                    `${shortM}${p.reasoningEffort ? ` (${p.reasoningEffort})` : ''}`),
+                ]),
+                isAct ? h('span', { key: 'ck', style: { fontWeight: 700, flexShrink: 0 } }, '✓') : null,
+              ]);
+            }),
+
+            h('div', {
+              key: 'sep2',
+              style: { height: 1, background: T.border1, margin: '3px 4px' },
+            }),
+
+            h('button', {
+              key: '__custom',
+              type: 'button',
+              className: 'fleet-model-pop-item',
+              'data-active': modelOverride?.kind === 'model' ? 'true' : 'false',
+              'data-testid': 'fleet-launcher-pick-any-model',
+              onClick: () => {
+                setModelPopoverOpen(false);
+                setCustomModelPickerOpen(true);
+              },
+            }, [
+              h('span', { key: 'l', style: { fontWeight: 500 } }, t('launcherModelPickAny')),
+              h('span', { key: 'r', className: 'fleet-muted', style: { fontSize: 11 } }, '→'),
+            ]),
+          ]) : null,
+        ]);
       }
 
       let submitLabel = t('launcherSubmit');
@@ -2798,6 +4218,7 @@ window.__ModuleLoader__.load({
 
         setPending(true);
         setCandidates(null);
+        setModelPopoverOpen(false);
         try {
           let resolvedLlm = activeLlm;
           if (target === 'smart' && clean && !resolvedLlm && !isPureNameShortcut) {
@@ -2813,18 +4234,39 @@ window.__ModuleLoader__.load({
             }
           }
 
+          let resolvedLockedLlm = activeLockedModelLlm;
+          if (target !== 'smart' && clean && !resolvedLockedLlm && !modelOverride) {
+            const inflightLocked = lockedPreviewPromiseRef.current;
+            if (inflightLocked && inflightLocked.target === target && inflightLocked.text === clean) {
+              const awaited = await Promise.race([
+                inflightLocked.promise.catch(() => null),
+                new Promise((r) => setTimeout(() => r(null), 3500)),
+              ]);
+              if (awaited && latestTextRef.current === clean) {
+                resolvedLockedLlm = awaited;
+              }
+            }
+          }
+
           const lastSug = lastLlmSuggestionRef.current;
+          const activeSugSrc = target === 'smart' ? resolvedLlm : resolvedLockedLlm;
           const routeSuggestion = (lastSug && lastSug.text === clean)
-            ? { workspaceId: lastSug.workspaceId, tier: lastSug.tier }
-            : (resolvedLlm && resolvedLlm.source === 'llm'
-              ? { workspaceId: resolvedLlm.workspaceId ?? 'sandbox', tier: resolvedLlm.tier ?? 'standard' }
+            ? { workspaceId: lastSug.workspaceId, tier: lastSug.tier ?? null, profileId: lastSug.profileId ?? null }
+            : (activeSugSrc && activeSugSrc.source === 'llm'
+              ? {
+                workspaceId: activeSugSrc.workspaceId ?? (target === 'smart' ? 'sandbox' : target),
+                tier: activeSugSrc.tier ?? null,
+                profileId: activeSugSrc.profileId ?? null,
+              }
               : null);
 
-          const chosenTier = !tieringActive
-            ? null
-            : (tierOverride === 'default'
-              ? null
-              : (tierOverride ?? resolvedLlm?.tier ?? null));
+          let explicitProfileId = null;
+          let explicitModel = null;
+          if (modelOverride?.kind === 'profile') {
+            explicitProfileId = modelOverride.profileId;
+          } else if (modelOverride?.kind === 'model') {
+            explicitModel = modelOverride.model;
+          }
 
           let finalWorkspaceId = target !== 'smart' && target !== 'sandbox' ? target : null;
           let finalUseSandbox = target === 'sandbox';
@@ -2833,11 +4275,26 @@ window.__ModuleLoader__.load({
           if (target === 'smart' && resolvedLlm && resolvedLlm.source !== 'fallback' && (resolvedLlm.kind === 'workspace' || resolvedLlm.kind === 'sandbox')) {
             finalUseSandbox = resolvedLlm.kind === 'sandbox' || resolvedLlm.workspaceId === 'sandbox';
             finalWorkspaceId = finalUseSandbox ? null : resolvedLlm.workspaceId;
+            const fromRouterProfile = !resolvedLlm.modelSource || resolvedLlm.modelSource === 'router-profile';
             preRouted = {
               matchReason: resolvedLlm.matchReason ?? (finalUseSandbox ? 'sandbox' : 'llm'),
               isPureNav: Boolean(resolvedLlm.isPureNav),
               source: resolvedLlm.source,
+              ...(resolvedLlm.modelSource ? { modelSource: resolvedLlm.modelSource } : {}),
+              ...(fromRouterProfile && resolvedLlm.tier ? { tier: resolvedLlm.tier } : {}),
+              ...(fromRouterProfile && resolvedLlm.profileId ? { profileId: resolvedLlm.profileId } : {}),
               ...(Number.isFinite(resolvedLlm.latencyMs) ? { latencyMs: resolvedLlm.latencyMs } : {}),
+            };
+          } else if (target !== 'smart' && resolvedLockedLlm && resolvedLockedLlm.source === 'llm') {
+            const fromRouterProfile = !resolvedLockedLlm.modelSource || resolvedLockedLlm.modelSource === 'router-profile';
+            preRouted = {
+              matchReason: target === 'sandbox' ? 'sandbox' : 'explicit',
+              isPureNav: false,
+              source: resolvedLockedLlm.source,
+              ...(resolvedLockedLlm.modelSource ? { modelSource: resolvedLockedLlm.modelSource } : {}),
+              ...(fromRouterProfile && resolvedLockedLlm.tier ? { tier: resolvedLockedLlm.tier } : {}),
+              ...(fromRouterProfile && resolvedLockedLlm.profileId ? { profileId: resolvedLockedLlm.profileId } : {}),
+              ...(Number.isFinite(resolvedLockedLlm.latencyMs) ? { latencyMs: resolvedLockedLlm.latencyMs } : {}),
             };
           }
 
@@ -2846,7 +4303,8 @@ window.__ModuleLoader__.load({
             workspaceId: finalWorkspaceId,
             useSandbox: finalUseSandbox,
             botIds: attachedBotId ? [attachedBotId] : [],
-            tier: chosenTier,
+            ...(explicitProfileId ? { profileId: explicitProfileId } : {}),
+            ...(explicitModel ? { model: explicitModel } : {}),
             routeSuggestion,
             preRouted,
             draftOnly,
@@ -2860,7 +4318,8 @@ window.__ModuleLoader__.load({
           setText('');
           setCandidates(null);
           setLlmPreview(null);
-          setTierOverride(null);
+          setLockedModelPreview(null);
+          setModelOverride(null);
           lastLlmSuggestionRef.current = null;
           if (target === 'smart' || res?.isSandbox) {
             recordRoutedJump({
@@ -2937,16 +4396,14 @@ window.__ModuleLoader__.load({
         showPreviewBar ? h('div', { key: 'preview', className: 'fleet-route-preview', 'data-testid': 'fleet-route-preview' }, (() => {
           if (selectedTarget === 'sandbox') {
             return [
-              h('span', { key: 'msg' }, t('routeLockedSandbox')),
-              renderTierChip(),
+              h('span', { key: 'msg' }, t('routeLockedSandbox') + (activeLockedModelLlm?.reason ? `（${activeLockedModelLlm.reason}）` : '')),
               h(Button, { key: 'rst', small: true, ghost: true, onClick: () => setSelectedTarget('smart') }, t('routeUnlockBtn')),
             ];
           }
           if (lockedWorkspace) {
             const wsName = lockedWorkspace.title || baseNameOfPathClient(lockedWorkspace.path) || lockedWorkspace.id;
             return [
-              h('span', { key: 'msg' }, t('routeLockedWorkspace').replace('{name}', wsName)),
-              renderTierChip(),
+              h('span', { key: 'msg' }, t('routeLockedWorkspace').replace('{name}', wsName) + (activeLockedModelLlm?.reason ? `（${activeLockedModelLlm.reason}）` : '')),
               h(Button, { key: 'rst', small: true, ghost: true, onClick: () => setSelectedTarget('smart') }, t('routeUnlockBtn')),
             ];
           }
@@ -2966,7 +4423,6 @@ window.__ModuleLoader__.load({
                 : t('routePreviewByLlm').replace('{name}', wsName).replace('{reason}', activeLlm.reason || 'AI'));
             return [
               h('span', { key: 'msg' }, msg),
-              renderTierChip(),
               h('span', { key: 'hint', className: 'fleet-muted' }, t('routePreviewOverrideHint')),
             ];
           }
@@ -2976,7 +4432,6 @@ window.__ModuleLoader__.load({
               activeLlm.routerDegraded
                 ? h('span', { key: 'deg', className: 'fleet-muted', title: activeLlm.routerError || '' }, `（${t('routePreviewDegradedTag')}）`)
                 : null,
-              renderTierChip(),
               h('span', { key: 'hint', className: 'fleet-muted' }, t('routePreviewOverrideHint')),
             ];
           }
@@ -2989,7 +4444,6 @@ window.__ModuleLoader__.load({
                 className: 'fleet-route-chip-btn',
                 onClick: () => { setSelectedTarget(c.workspaceId === 'sandbox' ? 'sandbox' : c.workspaceId); setCandidates(null); },
               }, c.isSandbox ? t('launcherSandbox') : c.workspaceName))),
-              renderTierChip(),
             ];
           }
           if (namePreview?.kind === 'workspace') {
@@ -2997,7 +4451,6 @@ window.__ModuleLoader__.load({
             return [
               h('span', { key: 'msg' }, t('routePreviewByName').replace('{name}', wsName)),
               previewLoading ? h('span', { key: 'th', className: 'fleet-muted' }, t('routePreviewThinking')) : null,
-              renderTierChip(),
               h('span', { key: 'hint', className: 'fleet-muted' }, t('routePreviewOverrideHint')),
             ];
           }
@@ -3010,42 +4463,42 @@ window.__ModuleLoader__.load({
                 className: 'fleet-route-chip-btn',
                 onClick: () => { setSelectedTarget(c.workspaceId === 'sandbox' ? 'sandbox' : c.workspaceId); setCandidates(null); },
               }, c.isSandbox ? t('launcherSandbox') : c.workspaceName))),
-              renderTierChip(),
             ];
           }
           if (previewLoading) {
             return [
               h('span', { key: 'msg' }, t('routePreviewThinking')),
-              renderTierChip(),
             ];
           }
           return [
             h('span', { key: 'msg', className: 'fleet-muted' }, routerEnabled ? t('routePreviewSmartReady') : t('routePreviewSandbox')),
-            renderTierChip(),
             h('span', { key: 'hint', className: 'fleet-muted' }, t('routePreviewOverrideHint')),
           ];
         })()) : null,
 
         h('div', { key: 'foot', className: 'fleet-between', style: { marginTop: 10 } }, [
           h('div', { key: 'left', className: 'fleet-row' }, (() => {
+            const items = [renderModelSelectorButton()];
             const allAttachable = Array.isArray(bots) && bots.length > 0 ? bots : (experts ?? []);
-            if (allAttachable.length === 0) return [];
-            const expertOpts = allAttachable.filter((b) => b.kind === 'expert');
-            const projectOpts = allAttachable.filter((b) => b.kind === 'project');
-            return [h('select', {
-              key: 'bot',
-              className: 'fleet-select',
-              'data-testid': 'fleet-launcher-bot',
-              style: { width: 'auto', minHeight: 30, fontSize: 12, padding: '3px 8px' },
-              value: attachedBotId,
-              onChange: (e) => setAttachedBotId(e.target.value),
-            }, [
-              h('option', { key: 'none', value: '' }, `${t('launcherExpertLabel')}：${t('launcherExpertNone')}`),
-              expertOpts.length > 0 ? h('optgroup', { key: 'og-exp', label: t('atCategoryExperts') },
-                expertOpts.map((b) => h('option', { key: b.id, value: b.id }, `@${b.name}`))) : null,
-              projectOpts.length > 0 ? h('optgroup', { key: 'og-proj', label: t('atCategoryProjects') },
-                projectOpts.map((b) => h('option', { key: b.id, value: b.id }, `@${b.name}`))) : null,
-            ])];
+            if (allAttachable.length > 0) {
+              const expertOpts = allAttachable.filter((b) => b.kind === 'expert');
+              const projectOpts = allAttachable.filter((b) => b.kind === 'project');
+              items.push(h('select', {
+                key: 'bot',
+                className: 'fleet-select',
+                'data-testid': 'fleet-launcher-bot',
+                style: { width: 'auto', minHeight: 30, fontSize: 12, padding: '3px 8px' },
+                value: attachedBotId,
+                onChange: (e) => setAttachedBotId(e.target.value),
+              }, [
+                h('option', { key: 'none', value: '' }, `${t('launcherExpertLabel')}：${t('launcherExpertNone')}`),
+                expertOpts.length > 0 ? h('optgroup', { key: 'og-exp', label: t('atCategoryExperts') },
+                  expertOpts.map((b) => h('option', { key: b.id, value: b.id }, `@${b.name}`))) : null,
+                projectOpts.length > 0 ? h('optgroup', { key: 'og-proj', label: t('atCategoryProjects') },
+                  projectOpts.map((b) => h('option', { key: b.id, value: b.id }, `@${b.name}`))) : null,
+              ]));
+            }
+            return items;
           })()),
           h('div', { key: 'right', className: 'fleet-row' }, [
             pending && selectedTarget === 'smart' ? h(Button, {
@@ -3078,6 +4531,21 @@ window.__ModuleLoader__.load({
             onClick: () => launch({ overrideTarget: c.workspaceId, forceSelect: true }),
           }, c.workspaceName))),
         ]) : null,
+
+        customModelPickerOpen ? h(ModelPickerModal, {
+          key: 'custom-mp',
+          t,
+          title: t('launcherModelPickAnyTitle'),
+          catalog: modelCatalog,
+          value: modelOverride?.kind === 'model' ? modelOverride.model : displayedModelInfo.slot,
+          allowClear: true,
+          clearLabel: t('launcherModelResetAuto'),
+          onClose: () => setCustomModelPickerOpen(false),
+          onSelect: (slot) => {
+            setCustomModelPickerOpen(false);
+            setModelOverride(slot ? { kind: 'model', model: slot } : null);
+          },
+        }) : null,
       ]);
     }
 
@@ -3514,7 +4982,7 @@ window.__ModuleLoader__.load({
             key: 'init-confirm', t, home, showMessage, onConfirmed: () => load(),
           }) : null,
           h(OmniLauncher, {
-            key: 'omni', t, projects, bots, experts, modelRouting: home?.modelRouting ?? null, showMessage, onLaunched: () => load(),
+            key: 'omni', t, projects, bots, experts, modelRouting: home?.modelRouting ?? null, modelCatalog: home?.modelCatalog ?? null, showMessage, onLaunched: () => load(),
           }),
           h(LiveFocusSection, {
             key: 'live',
@@ -3850,8 +5318,8 @@ window.__ModuleLoader__.load({
         routingLastErrorNote: 'Last router error: {err}',
         routingMinCharsLabel: 'Pre-warm threshold (chars)',
         routingMinCharsHint: 'Pre-warms router ~750ms after typing stops once text reaches this length; pressing Enter always routes.',
-        routingTieringEnabledLabel: 'Auto-select session model by task tier',
-        routingTieringEnabledHint: 'Optional: bind models to Fast / Standard / Deep tiers. Applied per new session only; never changes DSH default.',
+        routingTieringEnabledLabel: 'Auto-select model profile by task',
+        routingTieringEnabledHint: 'Router picks the best matching profile for each task. Applied per new session only; never changes DSH default.',
         routingTierFastLabel: '⚡ Fast tier',
         routingTierFastHint: 'For quick Q&A, lookups, simple summaries, and small edits.',
         routingTierStandardLabel: '● Standard tier',
@@ -3865,7 +5333,7 @@ window.__ModuleLoader__.load({
         routingRulesPlaceholder: 'e.g. Ideas / research / brainstorming → my-deep-research',
         routingWorkspaceTiersLabel: 'Pinned workspace tiers',
         routingWorkspaceTiersHint: 'Overrides the router-suggested tier when launching into a specific workspace.',
-        routingWorkspacesManageHint: 'Workspace profiles, aliases, topics, and pinned tiers are managed in the Workspaces tab.',
+        routingWorkspacesManageHint: 'Workspace profiles, aliases, topics, and pinned model policies are managed in the Workspaces tab.',
         routingGoWorkspacesBtn: 'Configure in Workspaces →',
         routingTestBtn: 'Test router model',
         routingTestInputPlaceholder: 'Optional: custom test sentence…',
@@ -4143,6 +5611,110 @@ window.__ModuleLoader__.load({
         memArchivesExpand: 'Browse archive',
         memArchiveEmptyHint: 'No archived docs or episodes yet; retired docs move here automatically.',
         memLegacyDrawerTitle: 'Legacy entries ({count})',
+        confirm: 'Confirm',
+        deleteBtn: 'Delete',
+        modelPickerTitle: 'Select model',
+        modelPickerSearchPlaceholder: 'Search provider or model name…',
+        modelPickerClearBtn: 'Clear / use default',
+        modelPickerEffortLabel: 'Reasoning effort',
+        modelPickerEffortDefault: 'Default',
+        modelPickerEffortsUnit: 'efforts',
+        modelPickerNoCatalog: 'No model catalog available from DSH host.',
+        modelPickerNoMatch: 'No matching models found.',
+        modelPickerPlaceholder: 'Choose a model…',
+        defaultModelLabel: 'Fleet fallback default model',
+        defaultModelHint: 'Used whenever no specific profile matches; prevents inheriting DSH\'s last used model.',
+        defaultModelLockedBadge: 'Locked default',
+        defaultModelDshBadge: 'Follows DSH',
+        defaultModelModeProfile: 'Profile',
+        defaultModelModeSpecific: 'Specific model',
+        defaultModelModeDsh: 'DSH default',
+        defaultModelDshWarnHasProfiles: 'Currently follows DSH\'s last used model. Click "Set default" on any profile card below to lock a predictable default.',
+        defaultModelDshWarnEmpty: 'Currently follows DSH\'s last used model. Bind a model to any profile below or pick a specific model here to lock it.',
+        defaultModelLockedToast: 'Fleet fallback default model updated.',
+        routingPriorityLabel: 'Priority:',
+        routingPriorityChain: 'Launcher override › Workspace pin › Auto profile › Fleet fallback',
+        routingTieringShortLabel: 'Auto pick',
+        routingTestPassBadge: 'Matched',
+        routingTestFailBadge: 'Fallback',
+        routingTestReasonLabel: 'Reason',
+        profileGalleryTitle: 'Model Profiles',
+        profileGalleryCount: '{active} / {total} active',
+        profileGalleryEmpty: 'No model profiles yet. Click "+ Add profile" to create one from templates.',
+        profileAddBtn: '+ Add profile',
+        profileDefaultBadge: '📌 Default fallback',
+        profileReadyBadge: 'Active',
+        profileUnboundTag: 'Unbound',
+        profileClickBindModel: 'Click to bind a model…',
+        profileQuickSwapHint: 'Click to quickly swap model or reasoning effort',
+        profileQuickSwapTitle: 'Select model for "{name}"',
+        profileNoDescHint: 'No scenario description yet — click Edit to guide the router.',
+        profileSetDefaultBtn: 'Set default',
+        profileEditBtn: 'Edit',
+        profileSavedToast: 'Model profile saved.',
+        profileDeletedToast: 'Model profile deleted.',
+        profileModalAddTitle: 'Add model profile',
+        profileModalEditTitle: 'Edit profile: {name}',
+        profileModalSaveBtn: 'Save profile',
+        profileTplSectionTitle: 'Quick-fill templates',
+        profileTplExpandBtn: 'Browse templates',
+        profileTplAddedBadge: 'Added',
+        profileIconLabel: 'Icon',
+        profileNameLabel: 'Profile name',
+        profileNamePlaceholder: 'e.g. Daily Coding, Deep Architecture, Writing',
+        profileModelLabel: 'Bound model & reasoning effort',
+        profileModelUnboundPlaceholder: 'Click to choose a model (optional — leave blank to keep inactive)',
+        profileModelPickerTitle: 'Bind model to profile',
+        profileModelUnbindBtn: 'Unbind model',
+        profileWhenToUseLabel: 'When should the router pick this profile?',
+        profileWhenToUsePlaceholder: 'Describe tasks, complexity, or strengths in one sentence…',
+        profileWhenToUseHint: 'Fed directly into the router prompt so it accurately matches your tasks.',
+        profileSetAsDefaultCheck: 'Set as Fleet fallback default model',
+        profileTplGroupCore: 'Core presets',
+        profileTplGroupEng: 'Engineering & Dev',
+        profileTplGroupContent: 'Content & Research',
+        profileTplGroupSpec: 'Specialized & Compliance',
+        profileTplQuickName: 'Quick & Light',
+        profileTplQuickDesc: 'Quick Q&A, lookups, simple translation, explaining concepts, shell commands, or tiny edits',
+        profileTplStandardName: 'Daily Driver',
+        profileTplStandardDesc: 'Regular coding, bug fixes, writing tests, updating docs, and everyday tasks',
+        profileTplDeepName: 'Deep Reasoning',
+        profileTplDeepDesc: 'Complex architecture design, root-cause debugging, multi-file refactors, and rigorous reviews',
+        profileTplWritingName: 'Writing & Research',
+        profileTplWritingDesc: 'Long document synthesis, proposals, blog posts, copywriting, and multi-source research',
+        profileTplFrontendName: 'Frontend & Visual',
+        profileTplFrontendDesc: 'UI layout, CSS animations, interactive polish, design mockup matching, and visual review',
+        profileTplReviewName: 'Code Review',
+        profileTplReviewDesc: 'PR reviews, edge-case auditing, security checks, and concurrency or performance inspection',
+        profileTplDevopsName: 'DevOps & Infra',
+        profileTplDevopsDesc: 'Shell/Docker/K8s scripts, CI/CD pipelines, server log diagnostics, and environment setup',
+        profileTplDataName: 'Data & SQL',
+        profileTplDataDesc: 'SQL query writing and tuning, data cleaning scripts, metrics analysis, and experiment evaluation',
+        profileTplLongCtxName: 'Long Context',
+        profileTplLongCtxDesc: 'Full-repo code reading, hundred-page PDFs, massive logs, and cross-module synthesis',
+        profileTplTranslateName: 'Precision Translate',
+        profileTplTranslateDesc: 'Bilingual technical translation, localization polishing, and terminology consistency checks',
+        profileTplBrainstormName: 'Product & Ideation',
+        profileTplBrainstormDesc: 'Product spec breakdown, naming and copy brainstorming, UX prototypes, and user-centric critique',
+        profileTplVisionName: 'Multimodal Vision',
+        profileTplVisionDesc: 'Error screenshot diagnosis, architecture diagram reading, UI mockups, and chart/OCR extraction',
+        profileTplPrivacyName: 'Local & Private',
+        profileTplPrivacyDesc: 'Sensitive configs, internal documents, or private data restricted to local/compliant models',
+        profileTplEconomyName: 'Ultra Economy',
+        profileTplEconomyDesc: 'Batch formatting, boilerplate conversion, and cost-sensitive routine errands',
+        wsRoutingModelPolicyLabel: 'Default model policy',
+        wsRoutingModelAuto: 'Follow smart router',
+        wsRoutingModelProfile: 'Pin profile',
+        wsRoutingModelSpecific: 'Pin model',
+        wsRoutingSelectProfilePlaceholder: 'Choose a model profile…',
+        launcherModelWsFixed: 'Pinned',
+        launcherModelFleetDefault: 'Default',
+        launcherModelDshDefault: 'DSH',
+        launcherModelAutoSmart: '✨ Smart auto-select',
+        launcherModelAutoDefault: '📌 Use Fleet default',
+        launcherModelPickAny: '🔍 Pick any model…',
+        launcherModelPickAnyTitle: 'Pick model for this launch',
+        launcherModelResetAuto: 'Reset to auto',
       },
       zh: {
         meta: { title: 'Superagent Fleet', description: '统一多工作区发射台：一句话极速直达工作区、拇指胶囊横跳与全局记忆智能参谋' },
@@ -4202,8 +5774,8 @@ window.__ModuleLoader__.load({
         routingLastErrorNote: '最近一次调用异常：{err}',
         routingMinCharsLabel: '打字预热字数阈值',
         routingMinCharsHint: '输入达到该字数且停手 750ms 后在后台预热判断；少于该字数不调模型，按 Enter 仍会触发路由。',
-        routingTieringEnabledLabel: '按任务难度自动切换会话模型',
-        routingTieringEnabledHint: '可选进阶功能：开启后可为快速 / 标准 / 深度三档绑定模型，仅对新建会话局部生效，不改全局默认。',
+        routingTieringEnabledLabel: '按任务自动选择模型档案',
+        routingTieringEnabledHint: '路由器会从下方已启用档案中挑选最匹配的一项；仅对新建会话局部生效，绝不改动 DSH 全局默认。',
         routingTierFastLabel: '⚡ 快速档',
         routingTierFastHint: '用于快问快答、查询、简单整理与小改动。',
         routingTierStandardLabel: '● 标准档',
@@ -4217,7 +5789,7 @@ window.__ModuleLoader__.load({
         routingRulesPlaceholder: '例如：灵感、想法、推演类话题 → my-deep-research',
         routingWorkspaceTiersLabel: '工作区固定档位',
         routingWorkspaceTiersHint: '命中对应工作区时优先使用该固定档位（可覆盖路由建议）。',
-        routingWorkspacesManageHint: '各项目的路由名片、常用别名、负责话题与固定档位已统一收口至「工作区」页签管理。',
+        routingWorkspacesManageHint: '各项目的路由名片、常用别名、负责话题与固定模型策略已统一收口至「工作区」页签管理。',
         routingGoWorkspacesBtn: '前往工作区配置 →',
         routingTestBtn: '测试路由模型',
         routingTestInputPlaceholder: '可选：输入自定义测试句子…',
@@ -4491,6 +6063,110 @@ window.__ModuleLoader__.load({
         memArchivesExpand: '浏览归档',
         memArchiveEmptyHint: '暂无归档或原片；过时文档和长讨论原片后续会收到这里，平时不占上下文。',
         memLegacyDrawerTitle: '旧版兼容条目（{count}）',
+        confirm: '确定',
+        deleteBtn: '删除',
+        modelPickerTitle: '选择模型',
+        modelPickerSearchPlaceholder: '搜索供应商或模型名称…',
+        modelPickerClearBtn: '清除 / 跟随默认',
+        modelPickerEffortLabel: '思考强度（Reasoning Effort）',
+        modelPickerEffortDefault: '默认',
+        modelPickerEffortsUnit: '档思考',
+        modelPickerNoCatalog: 'DSH 宿主暂未返回可用模型目录。',
+        modelPickerNoMatch: '未找到匹配的模型。',
+        modelPickerPlaceholder: '点击选择模型…',
+        defaultModelLabel: 'Fleet 默认兜底模型',
+        defaultModelHint: '当未命中特定档案或关闭自动选型时强制使用，彻底告别沿用 DSH 上一次切过模型的盲盒。',
+        defaultModelLockedBadge: '已锁定兜底',
+        defaultModelDshBadge: '跟随 DSH',
+        defaultModelModeProfile: '指定档案',
+        defaultModelModeSpecific: '具体模型',
+        defaultModelModeDsh: '跟随 DSH',
+        defaultModelDshWarnHasProfiles: '当前仍跟随 DSH 上一次使用的模型。点击下方任意已启用档案卡片的「设为兜底」即可锁定确定默认。',
+        defaultModelDshWarnEmpty: '当前仍跟随 DSH 上一次使用的模型。给下方档案绑定模型或在此指定具体模型即可锁定。',
+        defaultModelLockedToast: '已更新 Fleet 默认兜底模型。',
+        routingPriorityLabel: '生效顺序：',
+        routingPriorityChain: '发射台本次手选 › 工作区固定 › 智能档案匹配 › Fleet 兜底默认',
+        routingTieringShortLabel: '自动选档案',
+        routingTestPassBadge: '命中',
+        routingTestFailBadge: '已降级',
+        routingTestReasonLabel: '判断理由',
+        profileGalleryTitle: '模型档案画廊',
+        profileGalleryCount: '已启用 {active} / {total}',
+        profileGalleryEmpty: '暂无模型档案，点击「+ 添加档案」从预设模板快速创建。',
+        profileAddBtn: '+ 添加档案',
+        profileDefaultBadge: '📌 默认兜底',
+        profileReadyBadge: '已启用',
+        profileUnboundTag: '待配模型',
+        profileClickBindModel: '点击绑定模型…',
+        profileQuickSwapHint: '点击直接快速更换模型或思考强度',
+        profileQuickSwapTitle: '为「{name}」选择模型',
+        profileNoDescHint: '尚未填写适用场景，点击「编辑」补充说明以帮助路由器精准命中。',
+        profileSetDefaultBtn: '设为兜底',
+        profileEditBtn: '编辑',
+        profileSavedToast: '模型档案已保存。',
+        profileDeletedToast: '模型档案已删除。',
+        profileModalAddTitle: '添加模型档案',
+        profileModalEditTitle: '编辑档案：{name}',
+        profileModalSaveBtn: '保存档案',
+        profileTplSectionTitle: '一键预填模板（点选后只需绑定模型）',
+        profileTplExpandBtn: '展开预填模板',
+        profileTplAddedBadge: '已添加',
+        profileIconLabel: '图标',
+        profileNameLabel: '档案名称',
+        profileNamePlaceholder: '如：主力编码、深度架构、写作调研',
+        profileModelLabel: '绑定模型与思考强度',
+        profileModelUnboundPlaceholder: '点击选择模型（可暂留空，绑定后即激活参与路由）',
+        profileModelPickerTitle: '为档案绑定模型',
+        profileModelUnbindBtn: '解除模型绑定',
+        profileWhenToUseLabel: '什么场景下应该选这个档案？',
+        profileWhenToUsePlaceholder: '用一句话描述适用任务、复杂度或模型特长…',
+        profileWhenToUseHint: '会直接提供给路由模型作为选型依据，写得越清晰命中越准。',
+        profileSetAsDefaultCheck: '同时设为 Fleet 默认兜底模型',
+        profileTplGroupCore: '核心默认模板',
+        profileTplGroupEng: '工程与开发',
+        profileTplGroupContent: '内容与调研',
+        profileTplGroupSpec: '专项与合规',
+        profileTplQuickName: '轻量速答',
+        profileTplQuickDesc: '简单问答、查资料、翻译改写、解释概念、简单命令或单行小改',
+        profileTplStandardName: '日常主力',
+        profileTplStandardDesc: '常规开发编码、修 bug、写测试、整理文档与绝大多数日常任务',
+        profileTplDeepName: '深度攻坚',
+        profileTplDeepDesc: '复杂架构设计、疑难根因排查、多文件大重构、深度推理与严格评审',
+        profileTplWritingName: '写作与调研',
+        profileTplWritingDesc: '长文档阅读总结、方案撰写、文章与文案创作、多资料对比调研',
+        profileTplFrontendName: '前端与视觉',
+        profileTplFrontendDesc: 'UI 页面设计、CSS 布局动画、组件交互打磨、截图还原与视觉审校',
+        profileTplReviewName: '代码审查',
+        profileTplReviewDesc: 'PR Review、边界条件审计、安全漏洞检查与并发/性能隐患排查',
+        profileTplDevopsName: '运维与排障',
+        profileTplDevopsDesc: 'Shell/Docker/K8s 脚本、CI/CD 流水线、服务器日志排错与环境配置',
+        profileTplDataName: '数据与分析',
+        profileTplDataDesc: 'SQL 编写优化、数据清洗脚本、报表指标拆解与实验结果分析',
+        profileTplLongCtxName: '超长上下文',
+        profileTplLongCtxDesc: '整库源码通读、百页 PDF/长日志梳理、多文件跨模块信息汇总',
+        profileTplTranslateName: '精准翻译',
+        profileTplTranslateDesc: '中英技术文档互译、本地化润色、双语专业术语校对',
+        profileTplBrainstormName: '创意与产品',
+        profileTplBrainstormDesc: '产品需求拆解、命名与文案发散、交互原型构思与用户视角评审',
+        profileTplVisionName: '多模态识图',
+        profileTplVisionDesc: '截图报错分析、架构图/设计稿解读、图表与文档 OCR 提取',
+        profileTplPrivacyName: '本地与隐私',
+        profileTplPrivacyDesc: '涉及敏感配置、内部资料或私密数据的离线/本地模型处理',
+        profileTplEconomyName: '极致省钱',
+        profileTplEconomyDesc: '批量重复处理、格式转换、简单摘要等对成本极度敏感的跑腿任务',
+        wsRoutingModelPolicyLabel: '默认模型策略',
+        wsRoutingModelAuto: '跟随智能路由',
+        wsRoutingModelProfile: '固定档案',
+        wsRoutingModelSpecific: '固定模型',
+        wsRoutingSelectProfilePlaceholder: '选择一个模型档案…',
+        launcherModelWsFixed: '项目固定',
+        launcherModelFleetDefault: '默认',
+        launcherModelDshDefault: 'DSH',
+        launcherModelAutoSmart: '✨ 智能自动选择',
+        launcherModelAutoDefault: '📌 使用 Fleet 默认',
+        launcherModelPickAny: '🔍 搜索指定任意模型…',
+        launcherModelPickAnyTitle: '为本次发射指定模型',
+        launcherModelResetAuto: '恢复自动选择',
       },
     };
 

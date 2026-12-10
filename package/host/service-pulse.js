@@ -222,6 +222,7 @@ export async function panelHome(svc) {
       routingAliases: ws.routingAliases ?? [],
       routingTopics: ws.routingTopics ?? [],
       routingTier: ws.routingTier ?? null,
+      routingModel: ws.routingModel ?? null,
       projectBotId: ws.projectBotId ?? null,
       nowDigest,
       pulse: pulseMap.get(ws.id) ?? null,
@@ -281,6 +282,9 @@ export async function panelHome(svc) {
   }
 
   const advisor = await readAdvisorSnapshot(svc.controlRoot);
+  const modelCatalog = (svc.sessions && typeof svc.sessions.modelCatalog === 'function')
+    ? await svc.sessions.modelCatalog().catch(() => null)
+    : null;
 
   return {
     ok: true,
@@ -300,6 +304,7 @@ export async function panelHome(svc) {
     advisor,
     pulseCapturedAt: pulseSnap?.capturedAt ?? null,
     modelRouting: settings.modelRouting,
+    modelCatalog,
   };
 }
 

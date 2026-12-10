@@ -52,6 +52,10 @@ export function buildToolDefinitions(service) {
             enum: ['fast', 'standard', 'deep'],
             description: '可选：模型档位（fast=快问/小改，standard=常规编码，deep=架构设计/调研推演/重构）',
           },
+          profile_id: {
+            type: 'string',
+            description: '可选：指定模型档案 id（如 quick / standard / deep / writing 或自定义档案 id）',
+          },
           draft_only: { type: 'boolean', description: '可选：true=仅带草稿跳到目标工作区输入框不立即发送' },
         },
         additionalProperties: false,
@@ -65,6 +69,7 @@ export function buildToolDefinitions(service) {
           botIds: Array.isArray(args?.bot_ids) ? args.bot_ids : [],
           expertBotIds: Array.isArray(args?.expert_bot_ids) ? args.expert_bot_ids : [],
           tier: typeof args?.tier === 'string' ? args.tier : null,
+          profileId: typeof args?.profile_id === 'string' ? args.profile_id : null,
           draftOnly: args?.draft_only === true,
           forceSelect: false,
           originSessionId: exec?.agent?.id ?? null,

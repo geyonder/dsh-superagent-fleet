@@ -283,20 +283,93 @@ function normRouterSlug(value) {
 
 const SANDBOX_TOKENS = new Set(['0', '[0]', 'sandbox', 'fleet-sandbox', '临时沙箱', '沙箱', 'none', 'default']);
 
+const LEGACY_TIER_ALIAS = Object.freeze({
+  fast: 'quick',
+  standard: 'standard',
+  deep: 'deep',
+});
+const PROFILE_TO_TIER = Object.freeze({
+  quick: 'fast',
+  standard: 'standard',
+  deep: 'deep',
+});
+
 /**
  * Build deterministic system prompt for prefix-cache friendliness.
  */
-export function buildRouterSystemPrompt({ directory = [], rules = [], examples = [], includeTier = false } = {}) {
-  const schemaLine = includeTier
-    ? '{"target":0,"isPureNav":false,"tier":"fast|standard|deep","confidence":0.9,"reason":"≤12字中文"}'
-    : '{"target":0,"isPureNav":false,"confidence":0.9,"reason":"≤12字中文"}';
+export function buildRouterSystemPrompt({
+  directory = [],
+  profiles = [],
+  rules = [],
+  examples = [],
+  includeTier = false,
+  includeProfiles = false,
+  workspaceLocked = false,
+} = {}) {
+  const activeProfiles = Array.isArray(profiles)
+    ? profiles.filter((p) => p && typeof p.id === 'string' && p.id)
+    : [];
+  const useProfiles = activeProfiles.length > 0 && (includeProfiles || includeTier || workspaceLocked);
+
+  const profileIdToLabel = new Map();
+  for (let i = 0; i < activeProfiles.length; i += 1) {
+    const p = activeProfiles[i];
+    profileIdToLabel.set(p.id, `${i + 1} (${p.name || p.id})`);
+  }
+
+  if (workspaceLocked && useProfiles) {
+    const lines = [
+      '你是模型档案路由器。工作区已确定，请仅根据用户本句话的任务性质，从下方模型档案清单中选择最合适的档案编号。',
+      '直接输出一行合法 JSON，不要输出思考过程或额外文字：',
+      '{"profile":1,"confidence":0.9,"reason":"≤12字中文"}',
+      '规则：profile 填下方编号（1..N）；优先匹配最贴合任务复杂度与能力特长的档案。',
+      '',
+      '[模型档案清单]',
+    ];
+    for (let i = 0; i < activeProfiles.length; i += 1) {
+      const p = activeProfiles[i];
+      const name = String(p.name ?? p.id).replace(/\s+/g, ' ').trim();
+      const desc = String(p.whenToUse ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+      lines.push(`${i + 1} | ${name}${desc ? ` | ${desc}` : ''}`);
+    }
+    if (Array.isArray(rules) && rules.length > 0) {
+      lines.push('', '[用户偏好规则]');
+      for (const r of rules) {
+        const clean = String(r ?? '').trim();
+        if (clean) lines.push(`- ${clean}`);
+      }
+    }
+    if (Array.isArray(examples) && examples.length > 0) {
+      const profileExamples = [];
+      for (const ex of examples) {
+        const t = String(ex?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+        const rawPid = ex?.final?.profileId ?? LEGACY_TIER_ALIAS[ex?.final?.tier ?? ex?.finalTier] ?? '';
+        const mapped = rawPid ? profileIdToLabel.get(rawPid) : null;
+        if (t && mapped) profileExamples.push(`${t} → ${mapped}`);
+      }
+      if (profileExamples.length > 0) {
+        lines.push('', '[用户纠正示例]', ...profileExamples);
+      }
+    }
+    return lines.join('\n');
+  }
+
+  const schemaLine = useProfiles
+    ? '{"target":0,"profile":1,"isPureNav":false,"confidence":0.9,"reason":"≤12字中文"}'
+    : (includeTier
+      ? '{"target":0,"isPureNav":false,"tier":"fast|standard|deep","confidence":0.9,"reason":"≤12字中文"}'
+      : '{"target":0,"isPureNav":false,"confidence":0.9,"reason":"≤12字中文"}');
   const lines = [
-    '你是工作区路由器。根据用户一句话，判断该去哪个工作区（填编号）以及是否只是想打开该工作区。',
+    useProfiles
+      ? '你是工作区与模型档案路由器。根据用户一句话，判断该去哪个工作区（target 填编号）、是否只是想打开该工作区，以及最匹配哪个模型档案（profile 填编号）。'
+      : '你是工作区路由器。根据用户一句话，判断该去哪个工作区（填编号）以及是否只是想打开该工作区。',
     '直接输出一行合法 JSON，不要输出思考过程或额外文字：',
     schemaLine,
-    '规则：target 填下方编号（无明确归属填 0）；随口提及某库名≠要去该库，以"在哪里做事"为准；只说"去/打开某库"且无具体任务→isPureNav=true。',
+    '规则：target 填下方工作区编号（无明确归属填 0）；随口提及某库名≠要去该库，以"在哪里做事"为准；只说"去/打开某库"且无具体任务→isPureNav=true。',
   ];
-  if (includeTier) {
+  if (useProfiles) {
+    lines.push('profile：填下方模型档案清单编号（1..N），按任务性质与复杂度选最合适的一项。');
+  } else if (includeTier) {
     lines.push('tier：fast=问答/查询/小改/命令；standard=常规编码/修bug；deep=架构设计/调研推演/多文件重构/写方案。');
   }
   lines.push('', '[工作区名录]', '0 | 临时沙箱 (sandbox) | 无明确项目归属的通用问答、临时脚本与杂活');
@@ -326,6 +399,16 @@ export function buildRouterSystemPrompt({ directory = [], rules = [], examples =
     }
   }
 
+  if (useProfiles) {
+    lines.push('', '[模型档案清单]');
+    for (let i = 0; i < activeProfiles.length; i += 1) {
+      const p = activeProfiles[i];
+      const name = String(p.name ?? p.id).replace(/\s+/g, ' ').trim();
+      const desc = String(p.whenToUse ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+      lines.push(`${i + 1} | ${name}${desc ? ` | ${desc}` : ''}`);
+    }
+  }
+
   if (Array.isArray(rules) && rules.length > 0) {
     lines.push('', '[用户偏好规则]');
     for (const r of rules) {
@@ -340,9 +423,15 @@ export function buildRouterSystemPrompt({ directory = [], rules = [], examples =
       const t = String(ex?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
       const ws = ex?.final?.workspaceId ?? ex?.finalWorkspaceId ?? '';
       const tr = ex?.final?.tier ?? ex?.finalTier ?? '';
+      const rawPid = ex?.final?.profileId ?? LEGACY_TIER_ALIAS[tr] ?? '';
       if (t && ws) {
         const mappedWs = idToLabel.get(ws) ?? ws;
-        lines.push(`${t} → ${mappedWs}${includeTier && tr ? `, ${tr}` : ''}`);
+        if (useProfiles) {
+          const mappedProfile = rawPid ? profileIdToLabel.get(rawPid) : null;
+          lines.push(`${t} → ${mappedWs}${mappedProfile ? `, ${mappedProfile}` : ''}`);
+        } else {
+          lines.push(`${t} → ${mappedWs}${includeTier && tr ? `, ${tr}` : ''}`);
+        }
       }
     }
   }
@@ -350,10 +439,43 @@ export function buildRouterSystemPrompt({ directory = [], rules = [], examples =
   return lines.join('\n');
 }
 
+function resolveProfileToken(rawVal, profiles) {
+  if (!Array.isArray(profiles) || profiles.length === 0) return null;
+  if (typeof rawVal === 'number' && Number.isInteger(rawVal)) {
+    if (rawVal >= 1 && rawVal <= profiles.length) return profiles[rawVal - 1].id;
+    return null;
+  }
+  if (typeof rawVal !== 'string') return null;
+  const token = rawVal.trim();
+  if (!token) return null;
+  const bracketNum = /^\[?(\d+)\]?$/.exec(token);
+  if (bracketNum) {
+    const idx = Number(bracketNum[1]);
+    if (idx >= 1 && idx <= profiles.length) return profiles[idx - 1].id;
+    return null;
+  }
+  const lower = token.toLowerCase();
+  const byId = profiles.find((p) => String(p.id ?? '').toLowerCase() === lower);
+  if (byId) return byId.id;
+  const aliased = LEGACY_TIER_ALIAS[lower];
+  if (aliased) {
+    const byAlias = profiles.find((p) => p.id === aliased);
+    if (byAlias) return byAlias.id;
+  }
+  const exactName = profiles.filter((p) => String(p.name ?? '').trim().toLowerCase() === lower);
+  if (exactName.length === 1) return exactName[0].id;
+  const slug = normRouterSlug(token);
+  if (slug.length >= 2) {
+    const slugHits = profiles.filter((p) => normRouterSlug(p.name) === slug || normRouterSlug(p.id) === slug);
+    if (slugHits.length === 1) return slugHits[0].id;
+  }
+  return null;
+}
+
 /**
- * Parse and validate router model output JSON. Supports numeric index, id, title, dirName, aliases and sandbox synonyms.
+ * Parse and validate router model output JSON. Supports numeric index, id, title, dirName, aliases, profiles and sandbox synonyms.
  */
-export function parseRouterOutput(text, validIdsOrDirectory) {
+export function parseRouterOutput(text, validIdsOrDirectory, { profiles = [], workspaceLocked = false } = {}) {
   const rawJson = extractFirstJsonObject(text);
   if (!rawJson) return null;
   let obj;
@@ -363,6 +485,38 @@ export function parseRouterOutput(text, validIdsOrDirectory) {
     return null;
   }
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+
+  const activeProfiles = Array.isArray(profiles)
+    ? profiles.filter((p) => p && typeof p.id === 'string' && p.id)
+    : [];
+
+  const rawProfileVal = obj.profile !== undefined ? obj.profile : (obj.profileId !== undefined ? obj.profileId : obj.tier);
+  let profileId = activeProfiles.length > 0 ? resolveProfileToken(rawProfileVal, activeProfiles) : null;
+
+  const rawTier = typeof obj.tier === 'string' ? obj.tier.trim().toLowerCase() : '';
+  const tier = TIERS.includes(rawTier)
+    ? rawTier
+    : (profileId && PROFILE_TO_TIER[profileId] ? PROFILE_TO_TIER[profileId] : 'standard');
+
+  const rawConf = Number(obj.confidence);
+  const confidence = Number.isFinite(rawConf) ? Math.min(1, Math.max(0, rawConf)) : 0.75;
+
+  const reason = typeof obj.reason === 'string'
+    ? obj.reason.replace(/\s+/g, ' ').trim().slice(0, 24)
+    : '';
+
+  if (workspaceLocked) {
+    if (!profileId) return null;
+    return {
+      workspaceId: null,
+      alternatives: [],
+      isPureNav: false,
+      profileId,
+      tier,
+      confidence,
+      reason,
+    };
+  }
 
   let directory = [];
   const validSet = new Set();
@@ -432,16 +586,6 @@ export function parseRouterOutput(text, validIdsOrDirectory) {
   const workspaceId = resolveToken(rawTarget);
   if (!workspaceId) return null;
 
-  const rawTier = typeof obj.tier === 'string' ? obj.tier.trim().toLowerCase() : '';
-  const tier = TIERS.includes(rawTier) ? rawTier : 'standard';
-
-  const rawConf = Number(obj.confidence);
-  const confidence = Number.isFinite(rawConf) ? Math.min(1, Math.max(0, rawConf)) : 0.75;
-
-  const reason = typeof obj.reason === 'string'
-    ? obj.reason.replace(/\s+/g, ' ').trim().slice(0, 24)
-    : '';
-
   const alternatives = Array.isArray(obj.alternatives)
     ? [...new Set(obj.alternatives
       .map((a) => resolveToken(a))
@@ -452,6 +596,7 @@ export function parseRouterOutput(text, validIdsOrDirectory) {
     workspaceId,
     alternatives,
     isPureNav: workspaceId === 'sandbox' ? false : obj.isPureNav === true,
+    profileId,
     tier,
     confidence,
     reason,
@@ -599,7 +744,7 @@ export class RouteLog {
       if (!trimmed) continue;
       try {
         const entry = JSON.parse(trimmed);
-        if (entry?.corrected === true && entry.text && entry.final?.workspaceId) {
+        if (entry?.corrected === true && entry.text && (entry.final?.workspaceId || entry.final?.profileId)) {
           corrections.push(entry);
         }
       } catch { /* skip corrupt lines */ }

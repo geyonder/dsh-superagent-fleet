@@ -9,9 +9,12 @@ import path from 'node:path';
 import {
   FleetHome,
   AGENTS_DOC_VERSION,
+  LEGACY_TIER_TO_PROFILE,
+  PROFILE_TO_LEGACY_TIER,
   detectSecret,
   normalizeRoutingRules,
   normalizeModelRouting,
+  normalizeModelSlot,
   normalizeTagList,
 } from './home.js';
 import { RedactionRules } from './redaction.js';
@@ -150,6 +153,196 @@ export function resolveSmartRoute({ text, workspaces = [], forceSelect = false }
     };
   }
   return { kind: 'none', isPureNav: false, matchReason: null };
+}
+
+function slotOfProfile(profile) {
+  if (!profile || !profile.provider || !profile.model) return null;
+  return {
+    provider: profile.provider,
+    model: profile.model,
+    ...(profile.reasoningEffort ? { reasoningEffort: profile.reasoningEffort } : {}),
+  };
+}
+
+export function listActiveProfiles(modelRouting) {
+  const list = Array.isArray(modelRouting?.profiles) ? modelRouting.profiles : [];
+  return list.filter((p) => p && p.enabled !== false && p.provider && p.model);
+}
+
+/**
+ * 确定性模型选型优先级链：
+ * 1. 本次发射台手选具体模型 (explicitModel)
+ * 2. 本次发射台手选档案 (explicitProfileId) 或旧档位 (explicitTier，需 tieringEnabled)
+ * 3. 工作区固定策略 (workspaceModels[targetWorkspaceId]: 具体模型永远生效；档案需 tieringEnabled)
+ * 4. 路由器智能匹配 (routedProfileId / routedTier，需 tieringEnabled)
+ * 5. Fleet 全局兜底默认 (defaultModel: profile 或 model 永远生效，消灭 DSH 上一模型盲盒)
+ * 6. DSH 当前默认 (dsh-default，返回 slot: null)
+ */
+export function resolveEffectiveSessionModel({
+  modelRouting,
+  targetWorkspaceId = null,
+  isSandbox = false,
+  explicitModel = null,
+  explicitProfileId = null,
+  explicitTier = null,
+  routedProfileId = null,
+  routedTier = null,
+} = {}) {
+  const mr = modelRouting && typeof modelRouting === 'object' ? modelRouting : {};
+  const profiles = Array.isArray(mr.profiles) ? mr.profiles : [];
+  const byId = new Map(profiles.map((p) => [p.id, p]));
+  const tieringEnabled = mr.tieringEnabled === true;
+
+  const packProfile = (p, source, fallbackTier = null) => {
+    const slot = slotOfProfile(p);
+    if (!slot) return null;
+    return {
+      slot,
+      profileId: p.id,
+      profileName: p.name || p.id,
+      profileIcon: p.icon || '✨',
+      tier: PROFILE_TO_LEGACY_TIER[p.id] ?? fallbackTier ?? null,
+      source,
+    };
+  };
+
+  // 1. 发射台临时手选具体模型（最高优先级，不受 tieringEnabled 限制）
+  const normExplicitModel = normalizeModelSlot(explicitModel);
+  if (normExplicitModel) {
+    return {
+      slot: normExplicitModel,
+      profileId: null,
+      profileName: null,
+      profileIcon: null,
+      tier: null,
+      source: 'explicit-model',
+    };
+  }
+
+  // 2a. 发射台手动选择具体档案（不受 tieringEnabled 限制）
+  if (typeof explicitProfileId === 'string' && explicitProfileId.trim()) {
+    const p = byId.get(explicitProfileId.trim());
+    const hit = packProfile(p, 'explicit-profile');
+    if (hit) return hit;
+  }
+
+  // 2b. 兼容旧显式 tier（按原有契约，需 tieringEnabled）
+  if (tieringEnabled && typeof explicitTier === 'string' && explicitTier) {
+    const mappedId = LEGACY_TIER_TO_PROFILE[explicitTier];
+    const hit = mappedId ? packProfile(byId.get(mappedId), 'explicit-profile', explicitTier) : null;
+    if (hit) return hit;
+    const legacySlot = normalizeModelSlot(mr.tiers?.[explicitTier]);
+    if (legacySlot) {
+      return {
+        slot: legacySlot,
+        profileId: mappedId ?? null,
+        profileName: null,
+        profileIcon: null,
+        tier: explicitTier,
+        source: 'explicit-profile',
+      };
+    }
+  }
+
+  // 3. 工作区固定模型策略
+  if (!isSandbox && typeof targetWorkspaceId === 'string' && targetWorkspaceId) {
+    const wm = mr.workspaceModels?.[targetWorkspaceId] ?? null;
+    if (wm?.mode === 'model') {
+      const wsSlot = normalizeModelSlot(wm.model);
+      if (wsSlot) {
+        return {
+          slot: wsSlot,
+          profileId: null,
+          profileName: null,
+          profileIcon: null,
+          tier: null,
+          source: 'workspace-model',
+        };
+      }
+    }
+    if (wm?.mode === 'profile' && wm.profileId && tieringEnabled) {
+      const hit = packProfile(byId.get(wm.profileId), 'workspace-profile');
+      if (hit) return hit;
+    }
+    if (tieringEnabled && mr.workspaceTiers?.[targetWorkspaceId]) {
+      const wt = mr.workspaceTiers[targetWorkspaceId];
+      const mappedId = LEGACY_TIER_TO_PROFILE[wt];
+      const hit = mappedId ? packProfile(byId.get(mappedId), 'workspace-profile', wt) : null;
+      if (hit) return hit;
+      const legacySlot = normalizeModelSlot(mr.tiers?.[wt]);
+      if (legacySlot) {
+        return {
+          slot: legacySlot,
+          profileId: mappedId ?? null,
+          profileName: null,
+          profileIcon: null,
+          tier: wt,
+          source: 'workspace-profile',
+        };
+      }
+    }
+  }
+
+  // 4. 路由器智能匹配（仅在 tieringEnabled 开启时生效）
+  if (tieringEnabled) {
+    if (typeof routedProfileId === 'string' && routedProfileId.trim()) {
+      const p = byId.get(routedProfileId.trim());
+      if (p && p.enabled !== false) {
+        const hit = packProfile(p, 'router-profile');
+        if (hit) return hit;
+      }
+    }
+    if (typeof routedTier === 'string' && routedTier) {
+      const mappedId = LEGACY_TIER_TO_PROFILE[routedTier];
+      const p = mappedId ? byId.get(mappedId) : null;
+      if (p && p.enabled !== false) {
+        const hit = packProfile(p, 'router-profile', routedTier);
+        if (hit) return hit;
+      }
+      const legacySlot = normalizeModelSlot(mr.tiers?.[routedTier]);
+      if (legacySlot) {
+        return {
+          slot: legacySlot,
+          profileId: mappedId ?? null,
+          profileName: null,
+          profileIcon: null,
+          tier: routedTier,
+          source: 'router-profile',
+        };
+      }
+    }
+  }
+
+  // 5. Fleet 全局兜底默认模型（消灭 DSH 上一个模型盲盒，不受 tieringEnabled 限制）
+  const def = mr.defaultModel;
+  if (def && typeof def === 'object') {
+    if (def.mode === 'profile' && def.profileId) {
+      const hit = packProfile(byId.get(def.profileId), 'fleet-default');
+      if (hit) return hit;
+    } else if (def.mode === 'model') {
+      const defSlot = normalizeModelSlot(def.model);
+      if (defSlot) {
+        return {
+          slot: defSlot,
+          profileId: null,
+          profileName: null,
+          profileIcon: null,
+          tier: null,
+          source: 'fleet-default',
+        };
+      }
+    }
+  }
+
+  // 6. 显式跟随 DSH 当前默认
+  return {
+    slot: null,
+    profileId: null,
+    profileName: null,
+    profileIcon: null,
+    tier: null,
+    source: 'dsh-default',
+  };
 }
 
 function buildRouterDiagnosis({ result, routerEnabled, llmAvailable }) {
@@ -350,6 +543,7 @@ export class SuperagentFleetService {
         const routingProfile = isDefaultProjectBotDescription(projBot?.description) ? '' : String(projBot.description).trim();
         const wsRouting = settings.modelRouting?.workspaceRouting?.[ws.id] ?? null;
         const wsTier = settings.modelRouting?.workspaceTiers?.[ws.id] ?? null;
+        const wsModel = settings.modelRouting?.workspaceModels?.[ws.id] ?? null;
         items.push({
           id: ws.id,
           path: ws.path,
@@ -365,6 +559,7 @@ export class SuperagentFleetService {
           routingAliases: Array.isArray(wsRouting?.aliases) ? wsRouting.aliases : [],
           routingTopics: Array.isArray(wsRouting?.topics) ? wsRouting.topics : [],
           routingTier: wsTier,
+          routingModel: wsModel,
         });
       }
     }
@@ -716,7 +911,7 @@ export class SuperagentFleetService {
     };
   }
 
-  async updateWorkspaceRouting({ workspaceId, routingProfile, aliases, topics, tier } = {}) {
+  async updateWorkspaceRouting({ workspaceId, routingProfile, aliases, topics, tier, workspaceModel } = {}) {
     if (typeof workspaceId !== 'string' || workspaceId === '') {
       throw new FleetServiceError('INVALID_INPUT', 'workspaceId is required');
     }
@@ -778,17 +973,47 @@ export class SuperagentFleetService {
       delete nextMr.workspaceRouting[workspaceId];
     }
 
-    if (tier !== undefined) {
+    if (workspaceModel !== undefined) {
+      if (workspaceModel === null || workspaceModel === '' || workspaceModel?.mode === 'auto') {
+        delete nextMr.workspaceModels[workspaceId];
+        delete nextMr.workspaceTiers[workspaceId];
+      } else if (workspaceModel?.mode === 'profile') {
+        const pid = typeof workspaceModel.profileId === 'string' ? workspaceModel.profileId.trim() : '';
+        if (!pid || !nextMr.profiles.some((p) => p.id === pid)) {
+          throw new FleetServiceError('INVALID_INPUT', `unknown model profile: ${pid}`);
+        }
+        nextMr.workspaceModels[workspaceId] = { mode: 'profile', profileId: pid };
+        if (PROFILE_TO_LEGACY_TIER[pid]) {
+          nextMr.workspaceTiers[workspaceId] = PROFILE_TO_LEGACY_TIER[pid];
+        } else {
+          delete nextMr.workspaceTiers[workspaceId];
+        }
+      } else if (workspaceModel?.mode === 'model') {
+        const slot = normalizeModelSlot(workspaceModel.model ?? workspaceModel);
+        if (!slot) {
+          throw new FleetServiceError('INVALID_INPUT', 'workspaceModel.model requires provider and model');
+        }
+        nextMr.workspaceModels[workspaceId] = { mode: 'model', model: slot };
+        delete nextMr.workspaceTiers[workspaceId];
+      } else {
+        throw new FleetServiceError('INVALID_INPUT', 'workspaceModel.mode must be auto|profile|model');
+      }
+    } else if (tier !== undefined) {
       if (tier === null || tier === '') {
         delete nextMr.workspaceTiers[workspaceId];
+        delete nextMr.workspaceModels[workspaceId];
       } else if (TIERS.includes(tier)) {
         nextMr.workspaceTiers[workspaceId] = tier;
+        const mappedId = LEGACY_TIER_TO_PROFILE[tier];
+        if (mappedId && nextMr.profiles.some((p) => p.id === mappedId)) {
+          nextMr.workspaceModels[workspaceId] = { mode: 'profile', profileId: mappedId };
+        }
       } else {
         throw new FleetServiceError('INVALID_INPUT', `tier must be one of ${TIERS.join('|')}`);
       }
     }
 
-    await this.home.writeSettings({ ...current, modelRouting: nextMr });
+    const saved = await this.home.writeSettings({ ...current, modelRouting: nextMr });
     this.#routeCache.clear();
     await this.refreshRouterDirectoryCache();
     return {
@@ -797,7 +1022,8 @@ export class SuperagentFleetService {
       routingProfile: cleanProfile,
       aliases: nextAliases,
       topics: nextTopics,
-      tier: nextMr.workspaceTiers[workspaceId] ?? null,
+      tier: saved.modelRouting.workspaceTiers[workspaceId] ?? null,
+      workspaceModel: saved.modelRouting.workspaceModels[workspaceId] ?? null,
     };
   }
 
@@ -947,10 +1173,43 @@ export class SuperagentFleetService {
     return list;
   }
 
-  async routeIntent({ text = '', timeoutMs = 8000, signal, skipCache = false } = {}) {
+  async routeIntent({
+    text = '',
+    timeoutMs = 8000,
+    signal,
+    skipCache = false,
+    lockedWorkspaceId = null,
+    lockedSandbox = false,
+  } = {}) {
     const cleanText = String(text ?? '').trim();
-    if (!cleanText) {
+    const settings = await this.home.readSettings();
+    const mr = settings.modelRouting ?? {};
+    const activeProfiles = listActiveProfiles(mr);
+    const tieringActive = Boolean(mr.tieringEnabled && activeProfiles.length > 0);
+    const routerEnabled = mr.routerEnabled !== false;
+
+    const attachModelInfo = (res, { routedProfileId = null, routedTier = null } = {}) => {
+      const isSandbox = res.kind === 'sandbox' || res.workspaceId === 'sandbox';
+      const targetWsId = isSandbox ? null : (res.workspaceId ?? null);
+      const resolved = resolveEffectiveSessionModel({
+        modelRouting: mr,
+        targetWorkspaceId: targetWsId,
+        isSandbox,
+        routedProfileId: tieringActive ? routedProfileId : null,
+        routedTier: tieringActive ? routedTier : null,
+      });
       return {
+        ...res,
+        profileId: resolved.profileId,
+        profileName: resolved.profileName,
+        profileIcon: resolved.profileIcon,
+        resolvedModel: resolved.slot,
+        modelSource: resolved.source,
+      };
+    };
+
+    if (!cleanText) {
+      return attachModelInfo({
         kind: 'sandbox',
         workspaceId: 'sandbox',
         workspaceName: 'fleet-sandbox',
@@ -960,10 +1219,9 @@ export class SuperagentFleetService {
         reason: '',
         source: 'name',
         matchReason: 'sandbox',
-      };
+      });
     }
 
-    const settings = await this.home.readSettings();
     const userWorkspaces = await this.#listUserWorkspaces(settings);
     const adoptedWorkspaces = userWorkspaces.filter((w) => w.adopted);
     const routeScope = adoptedWorkspaces.length > 0 ? adoptedWorkspaces : userWorkspaces;
@@ -975,6 +1233,179 @@ export class SuperagentFleetService {
       this.#routeCache.clear();
     }
 
+    const profilesSig = activeProfiles.map((p) => `${p.id}:${p.name}:${p.whenToUse}`).join('|');
+
+    // 0. 已锁定工作区或沙箱：解耦工作区识别，仅运行纯模型档案路由
+    const hasLockedTarget = lockedSandbox === true || (typeof lockedWorkspaceId === 'string' && lockedWorkspaceId.trim().length > 0);
+    if (hasLockedTarget) {
+      const isSandbox = lockedSandbox === true || lockedWorkspaceId === 'sandbox';
+      const lockedWs = !isSandbox
+        ? userWorkspaces.find((w) => w.id === lockedWorkspaceId)
+        : null;
+      const baseRes = isSandbox || !lockedWs
+        ? {
+          kind: 'sandbox',
+          workspaceId: 'sandbox',
+          workspaceName: 'fleet-sandbox',
+          isPureNav: false,
+          tier: null,
+          confidence: 1,
+          reason: '',
+          source: 'locked',
+          matchReason: 'sandbox',
+        }
+        : {
+          kind: 'workspace',
+          workspace: lockedWs,
+          workspaceId: lockedWs.id,
+          workspaceName: lockedWs.title || baseNameOfPath(lockedWs.path),
+          isPureNav: false,
+          tier: null,
+          confidence: 1,
+          reason: '',
+          source: 'locked',
+          matchReason: 'explicit',
+        };
+
+      // 工作区已有固定模型/档案策略 → 0ms 直接返回，不调 LLM
+      const preResolved = resolveEffectiveSessionModel({
+        modelRouting: mr,
+        targetWorkspaceId: baseRes.kind === 'workspace' ? baseRes.workspaceId : null,
+        isSandbox: baseRes.kind === 'sandbox',
+      });
+      if (preResolved.source === 'workspace-model' || preResolved.source === 'workspace-profile') {
+        return {
+          ...baseRes,
+          tier: preResolved.tier,
+          profileId: preResolved.profileId,
+          profileName: preResolved.profileName,
+          profileIcon: preResolved.profileIcon,
+          resolvedModel: preResolved.slot,
+          modelSource: preResolved.source,
+          reason: '工作区固定模型',
+        };
+      }
+
+      // 关闭路由或未启用档案自动选择或无可用档案 → 0ms 返回 Fleet 兜底默认
+      if (!routerEnabled || !tieringActive) {
+        return attachModelInfo({ ...baseRes, source: routerEnabled ? 'locked' : 'disabled' });
+      }
+
+      // 仅 1 个已激活档案 → 无需调模型判断，0ms 直接命中
+      if (activeProfiles.length === 1) {
+        const only = activeProfiles[0];
+        return attachModelInfo(
+          { ...baseRes, tier: PROFILE_TO_LEGACY_TIER[only.id] ?? null, reason: `唯一档案：${only.name}` },
+          { routedProfileId: only.id },
+        );
+      }
+
+      const llm = this.getLlm ? this.getLlm() : null;
+      let routerErrMsg = null;
+      let routerErrCode = null;
+      let routerProviderCode = null;
+
+      if (llm && typeof llm.prepareCall === 'function') {
+        const routerSlot = mr.routerModel;
+        let routeModel = routerSlot?.provider && routerSlot?.model ? routerSlot : null;
+        if (!routeModel && this.sessions && typeof this.sessions.modelCatalog === 'function') {
+          const cat = await this.sessions.modelCatalog().catch(() => null);
+          if (cat?.default?.provider && cat?.default?.model) routeModel = cat.default;
+        }
+        if (routeModel) {
+          try {
+            const profilesSnapshot = activeProfiles.slice();
+            const cacheKey = `model-only:${routeModel.provider}/${routeModel.model}:${profilesSig}:${cleanText}`;
+            const llmRes = await this.#routeCache.getOrRun(
+              cacheKey,
+              async () => {
+                const examples = await this.#routeLog.recentCorrections(10).catch(() => []);
+                const system = buildRouterSystemPrompt({
+                  profiles: profilesSnapshot,
+                  rules: settings.routingRules ?? [],
+                  examples,
+                  includeProfiles: true,
+                  workspaceLocked: true,
+                });
+                const res = await callRouterModel(llm, {
+                  provider: routeModel.provider,
+                  model: routeModel.model,
+                  system,
+                  input: cleanText,
+                  maxTokens: 1024,
+                  timeoutMs,
+                  signal,
+                });
+                const parsed = parseRouterOutput(res.text, [], {
+                  profiles: profilesSnapshot,
+                  workspaceLocked: true,
+                });
+                if (!parsed || !parsed.profileId) {
+                  const err = new Error('ROUTER_PARSE_FAILED: model output is not valid profile router JSON');
+                  err.routerCode = 'ROUTER_PARSE_FAILED';
+                  throw err;
+                }
+                return { ...parsed, latencyMs: res.latencyMs, provider: res.provider, model: res.model };
+              },
+              { skipCache },
+            );
+
+            this.#lastRouterDiagnostic = {
+              at: this.now().toISOString(),
+              ok: true,
+              code: null,
+              error: null,
+              provider: llmRes.provider ?? routeModel.provider,
+              model: llmRes.model ?? routeModel.model,
+              latencyMs: llmRes.latencyMs ?? null,
+            };
+
+            return attachModelInfo({
+              ...baseRes,
+              tier: llmRes.tier ?? null,
+              confidence: llmRes.confidence,
+              reason: llmRes.reason,
+              source: 'llm',
+              latencyMs: llmRes.latencyMs,
+              cached: Boolean(llmRes.cached),
+            }, { routedProfileId: llmRes.profileId, routedTier: llmRes.tier });
+          } catch (err) {
+            if (signal?.aborted) throw err;
+            routerErrMsg = String(err?.message ?? err);
+            routerErrCode = typeof err?.routerCode === 'string'
+              ? err.routerCode
+              : (/LLM_TIMEOUT/i.test(routerErrMsg) ? 'LLM_TIMEOUT' : 'LLM_CALL_ERROR');
+            routerProviderCode = typeof err?.providerCode === 'string' && err.providerCode ? err.providerCode : null;
+            this.#lastRouterDiagnostic = {
+              at: this.now().toISOString(),
+              ok: false,
+              code: routerErrCode,
+              error: routerErrMsg,
+              provider: routeModel.provider,
+              model: routeModel.model,
+              ...(routerProviderCode ? { providerCode: routerProviderCode } : {}),
+              latencyMs: null,
+            };
+          }
+        } else {
+          routerErrMsg = 'no_router_model_configured';
+          routerErrCode = 'NO_ROUTER_MODEL';
+        }
+      } else {
+        routerErrMsg = 'llm_unavailable';
+        routerErrCode = 'LLM_UNAVAILABLE';
+      }
+
+      return attachModelInfo({
+        ...baseRes,
+        source: 'fallback',
+        routerDegraded: true,
+        routerError: routerErrMsg ?? 'router_unavailable',
+        routerErrorCode: routerErrCode ?? 'ROUTER_UNAVAILABLE',
+        ...(routerProviderCode ? { routerProviderCode } : {}),
+      });
+    }
+
     const direct = resolveSmartRoute({
       text: cleanText,
       workspaces: userWorkspaces,
@@ -984,7 +1415,7 @@ export class SuperagentFleetService {
     // 1. 瞬时直达：仅命中唯一名称/别名且纯导航时 0ms 直接返回，不调模型
     if (direct.kind === 'workspace' && direct.isPureNav === true) {
       const hit = direct.workspace;
-      return {
+      return attachModelInfo({
         kind: 'workspace',
         workspace: hit,
         workspaceId: hit.id,
@@ -995,20 +1426,14 @@ export class SuperagentFleetService {
         reason: '命中工作区名称',
         source: 'name',
         matchReason: 'name',
-      };
+      });
     }
-
-    const routerEnabled = settings.modelRouting?.routerEnabled !== false;
-    const tieringActive = Boolean(
-      settings.modelRouting?.tieringEnabled
-      && TIERS.some((k) => settings.modelRouting?.tiers?.[k]?.provider && settings.modelRouting?.tiers?.[k]?.model),
-    );
 
     // 2. 用户主动关闭 AI 路由：正常使用名称直配与沙箱兜底，不视作异常降级
     if (!routerEnabled) {
       if (direct.kind === 'workspace') {
         const hit = direct.workspace;
-        return {
+        return attachModelInfo({
           kind: 'workspace',
           workspace: hit,
           workspaceId: hit.id,
@@ -1019,7 +1444,7 @@ export class SuperagentFleetService {
           reason: '命中工作区名称',
           source: 'disabled',
           matchReason: 'name',
-        };
+        });
       }
       if (direct.kind === 'candidates') {
         return {
@@ -1028,7 +1453,7 @@ export class SuperagentFleetService {
           source: 'disabled',
         };
       }
-      return {
+      return attachModelInfo({
         kind: 'sandbox',
         workspaceId: 'sandbox',
         workspaceName: 'fleet-sandbox',
@@ -1038,17 +1463,17 @@ export class SuperagentFleetService {
         reason: '',
         source: 'disabled',
         matchReason: 'sandbox',
-      };
+      });
     }
 
-    // 3. 快速模型路由（数字编号清单 + 容错解析 + 缓存 + single-flight）
+    // 3. 快速模型路由（数字编号清单 + 档案编号 + 容错解析 + 缓存 + single-flight）
     const llm = this.getLlm ? this.getLlm() : null;
     let routerErrMsg = null;
     let routerErrCode = null;
     let routerProviderCode = null;
 
     if (llm && typeof llm.prepareCall === 'function') {
-      const routerSlot = settings.modelRouting?.routerModel;
+      const routerSlot = mr.routerModel;
       let routeModel = routerSlot?.provider && routerSlot?.model ? routerSlot : null;
       if (!routeModel && this.sessions && typeof this.sessions.modelCatalog === 'function') {
         const cat = await this.sessions.modelCatalog().catch(() => null);
@@ -1060,18 +1485,21 @@ export class SuperagentFleetService {
       if (routeModel) {
         try {
           const byId = new Map(userWorkspaces.map((w) => [w.id, w]));
-          // 快照编号目录：闭包内 prompt 构建与 parse 必须用同一份数组，
-          // 否则在飞的 8–10s 内目录被换（adopt/unadopt/改别名/routeIntent 头部换址）会错位路由。
+          // 快照编号目录与档案清单：闭包内 prompt 构建与 parse 必须用同一份数组，
+          // 否则在飞的 8–10s 内目录或档案变更会错位路由。
           const directorySnapshot = this.#routerDirectoryEntries.slice();
-          const cacheKey = `${routeModel.provider}/${routeModel.model}:${tieringActive ? 't' : 'n'}:${cleanText}`;
+          const profilesSnapshot = tieringActive ? activeProfiles.slice() : [];
+          const cacheKey = `${routeModel.provider}/${routeModel.model}:${tieringActive ? profilesSig : 'n'}:${cleanText}`;
           const llmRes = await this.#routeCache.getOrRun(
             cacheKey,
             async () => {
               const examples = await this.#routeLog.recentCorrections(10).catch(() => []);
               const system = buildRouterSystemPrompt({
                 directory: directorySnapshot,
+                profiles: profilesSnapshot,
                 rules: settings.routingRules ?? [],
                 examples,
+                includeProfiles: tieringActive,
                 includeTier: tieringActive,
               });
               const res = await callRouterModel(llm, {
@@ -1083,7 +1511,9 @@ export class SuperagentFleetService {
                 timeoutMs,
                 signal,
               });
-              const parsed = parseRouterOutput(res.text, directorySnapshot);
+              const parsed = parseRouterOutput(res.text, directorySnapshot, {
+                profiles: profilesSnapshot,
+              });
               if (!parsed) {
                 const err = new Error('ROUTER_PARSE_FAILED: model output is not valid router JSON');
                 err.routerCode = 'ROUTER_PARSE_FAILED';
@@ -1105,7 +1535,7 @@ export class SuperagentFleetService {
           };
 
           if (llmRes.confidence < 0.5 || llmRes.workspaceId === 'sandbox') {
-            return {
+            return attachModelInfo({
               kind: 'sandbox',
               workspaceId: 'sandbox',
               workspaceName: 'fleet-sandbox',
@@ -1118,12 +1548,12 @@ export class SuperagentFleetService {
               matchReason: 'sandbox',
               latencyMs: llmRes.latencyMs,
               cached: Boolean(llmRes.cached),
-            };
+            }, { routedProfileId: llmRes.profileId, routedTier: llmRes.tier });
           }
 
           const hit = byId.get(llmRes.workspaceId);
           if (hit) {
-            return {
+            return attachModelInfo({
               kind: 'workspace',
               workspace: hit,
               workspaceId: hit.id,
@@ -1136,7 +1566,7 @@ export class SuperagentFleetService {
               matchReason: 'llm',
               latencyMs: llmRes.latencyMs,
               cached: Boolean(llmRes.cached),
-            };
+            }, { routedProfileId: llmRes.profileId, routedTier: llmRes.tier });
           }
         } catch (err) {
           if (signal?.aborted) throw err;
@@ -1168,7 +1598,7 @@ export class SuperagentFleetService {
     // 4. 模型不可用或失败时：命中名称退回名称直配；其余平滑进入沙箱（绝不阻塞报错）
     if (direct.kind === 'workspace') {
       const hit = direct.workspace;
-      return {
+      return attachModelInfo({
         kind: 'workspace',
         workspace: hit,
         workspaceId: hit.id,
@@ -1182,7 +1612,7 @@ export class SuperagentFleetService {
         routerDegraded: true,
         routerError: routerErrMsg,
         routerErrorCode: routerErrCode,
-      };
+      });
     }
     if (direct.kind === 'candidates') {
       return {
@@ -1194,7 +1624,7 @@ export class SuperagentFleetService {
         routerErrorCode: routerErrCode,
       };
     }
-    return {
+    return attachModelInfo({
       kind: 'sandbox',
       workspaceId: 'sandbox',
       workspaceName: 'fleet-sandbox',
@@ -1208,7 +1638,7 @@ export class SuperagentFleetService {
       routerError: routerErrMsg ?? 'router_unavailable',
       routerErrorCode: routerErrCode ?? 'ROUTER_UNAVAILABLE',
       ...(routerProviderCode ? { routerProviderCode } : {}),
-    };
+    });
   }
 
   async getModelRoutingStatus() {
@@ -1271,6 +1701,8 @@ export class SuperagentFleetService {
     forceSelect = false,
     originSessionId = null,
     tier = null,
+    profileId = null,
+    model = null,
     routeSuggestion = null,
     preRouted = null,
   } = {}, { signal = null } = {}) {
@@ -1294,6 +1726,11 @@ export class SuperagentFleetService {
       }
       explicitTier = tier;
     }
+    const explicitProfileId = typeof profileId === 'string' && profileId.trim() ? profileId.trim() : null;
+    const explicitModel = model !== undefined && model !== null ? normalizeModelSlot(model) : null;
+    if (model !== undefined && model !== null && !explicitModel) {
+      throw new FleetServiceError('INVALID_INPUT', 'model must contain non-empty provider and model');
+    }
 
     // 1. 显式挂载 Bot 解析（统一抽象：自动路由绝不串台，用户主动选择/传入即显式跨区授权；仅发规范标记，不灌 4KB 明文）
     const resolvedBots = [];
@@ -1314,15 +1751,21 @@ export class SuperagentFleetService {
     let target = null;
     let isPureNav = false;
     let matchReason = 'explicit';
-    let routedTier = null;
+    const preRoutedFromRouter = !preRouted?.modelSource || preRouted.modelSource === 'router-profile';
+    let routedTier = preRoutedFromRouter && typeof preRouted?.tier === 'string' ? preRouted.tier : null;
+    let routedProfileId = preRoutedFromRouter && typeof preRouted?.profileId === 'string' && preRouted.profileId.trim()
+      ? preRouted.profileId.trim()
+      : null;
     let routerDegraded = false;
     let routerError = null;
     let routedSource = null;
     let routedLatencyMs = null;
     let routedErrorCode = null;
     let routedProviderCode = null;
+    let workspaceExplicitlyLocked = false;
 
     if (useSandbox === true || workspaceId === 'sandbox') {
+      workspaceExplicitlyLocked = !preRouted;
       target = await this.#ensureSandboxWorkspace(settings);
       isPureNav = preRouted?.isPureNav !== undefined ? Boolean(preRouted.isPureNav) : cleanText.length === 0;
       matchReason = typeof preRouted?.matchReason === 'string' ? preRouted.matchReason : 'sandbox';
@@ -1334,6 +1777,7 @@ export class SuperagentFleetService {
       if (typeof preRouted?.source === 'string') routedSource = preRouted.source;
       if (Number.isFinite(preRouted?.latencyMs)) routedLatencyMs = preRouted.latencyMs;
     } else if (typeof workspaceId === 'string' && workspaceId.trim()) {
+      workspaceExplicitlyLocked = !preRouted;
       const q = workspaceId.trim();
       const qNorm = normSlug(q);
       const hit = userWorkspaces.find((w) => w.id === q)
@@ -1388,13 +1832,15 @@ export class SuperagentFleetService {
             matchReason = 'sandbox';
           }
         }
-        routedTier = routed.tier ?? null;
+        routedTier = routed.modelSource === 'router-profile' ? (routed.tier ?? null) : null;
+        routedProfileId = routed.modelSource === 'router-profile' ? (routed.profileId ?? null) : null;
       } else if (routed.kind === 'workspace') {
         const hit = routed.workspace;
         target = { id: hit.id, path: hit.path, title: hit.title || path.basename(hit.path), isSandbox: false };
         isPureNav = routed.isPureNav;
         matchReason = routed.matchReason;
-        routedTier = routed.tier ?? null;
+        routedTier = routed.modelSource === 'router-profile' ? (routed.tier ?? null) : null;
+        routedProfileId = routed.modelSource === 'router-profile' ? (routed.profileId ?? null) : null;
         if (routed.routerDegraded || routed.source === 'fallback') {
           routerDegraded = true;
           routerError = routed.routerError ?? null;
@@ -1403,7 +1849,8 @@ export class SuperagentFleetService {
         target = await this.#ensureSandboxWorkspace(settings);
         isPureNav = routed.isPureNav;
         matchReason = routed.matchReason;
-        routedTier = routed.tier ?? null;
+        routedTier = routed.modelSource === 'router-profile' ? (routed.tier ?? null) : null;
+        routedProfileId = routed.modelSource === 'router-profile' ? (routed.profileId ?? null) : null;
         if (routed.routerDegraded || routed.source === 'fallback') {
           routerDegraded = true;
           routerError = routed.routerError ?? null;
@@ -1411,29 +1858,81 @@ export class SuperagentFleetService {
       }
     }
 
-    const tieringEnabled = settings.modelRouting?.tieringEnabled === true;
-    const effectiveTier = tieringEnabled
-      ? (explicitTier
-        ?? settings.modelRouting?.workspaceTiers?.[target.id]
-        ?? routedTier
-        ?? null)
-      : null;
+    // 2.5 若工作区已被显式锁定，且未手动指定模型/档案/档位，自动补跑一次纯模型档案路由（优先复用缓存）
+    const mr = settings.modelRouting ?? {};
+    const activeProfiles = listActiveProfiles(mr);
+    const shouldAutoPickProfile = Boolean(
+      workspaceExplicitlyLocked
+      && cleanText
+      && !draftOnly
+      && !(isPureNav && resolvedBots.length === 0)
+      && !explicitModel
+      && !explicitProfileId
+      && !explicitTier
+      && !routedProfileId
+      && mr.routerEnabled !== false
+      && mr.tieringEnabled === true
+      && activeProfiles.length > 0,
+    );
+    if (shouldAutoPickProfile) {
+      const preCheck = resolveEffectiveSessionModel({
+        modelRouting: mr,
+        targetWorkspaceId: target.isSandbox ? null : target.id,
+        isSandbox: Boolean(target.isSandbox),
+      });
+      if (preCheck.source !== 'workspace-model' && preCheck.source !== 'workspace-profile') {
+        const modelRoute = await this.routeIntent({
+          text: cleanText,
+          timeoutMs: 8000,
+          signal,
+          lockedWorkspaceId: target.isSandbox ? null : target.id,
+          lockedSandbox: Boolean(target.isSandbox),
+        });
+        routedProfileId = modelRoute.modelSource === 'router-profile' ? (modelRoute.profileId ?? null) : null;
+        routedTier = modelRoute.modelSource === 'router-profile' ? (modelRoute.tier ?? null) : null;
+        if (!routedSource && modelRoute.source) routedSource = modelRoute.source;
+        if (routedLatencyMs == null && Number.isFinite(modelRoute.latencyMs)) routedLatencyMs = modelRoute.latencyMs;
+        if (modelRoute.routerDegraded) {
+          routerDegraded = true;
+          routerError = modelRoute.routerError ?? routerError;
+          routedErrorCode = modelRoute.routerErrorCode ?? routedErrorCode;
+        }
+      }
+    }
 
-    const recordRouteDecision = async (finalTier) => {
+    const resolvedModelInfo = resolveEffectiveSessionModel({
+      modelRouting: mr,
+      targetWorkspaceId: target.isSandbox ? null : target.id,
+      isSandbox: Boolean(target.isSandbox),
+      explicitModel,
+      explicitProfileId,
+      explicitTier,
+      routedProfileId,
+      routedTier,
+    });
+    const effectiveTier = resolvedModelInfo.tier;
+    const effectiveProfileId = resolvedModelInfo.profileId;
+
+    const recordRouteDecision = async (finalTier, finalProfileId) => {
       if (!cleanText) return;
       const hasSuggestion = routeSuggestion && typeof routeSuggestion === 'object';
       if (!hasSuggestion && !routedSource) return;
       const finalWsId = target.isSandbox ? 'sandbox' : target.id;
       const sugWsId = hasSuggestion && typeof routeSuggestion.workspaceId === 'string' ? routeSuggestion.workspaceId : null;
       const sugTier = hasSuggestion && typeof routeSuggestion.tier === 'string' ? routeSuggestion.tier : null;
+      const sugProfileId = hasSuggestion && typeof routeSuggestion.profileId === 'string' ? routeSuggestion.profileId : null;
       const corrected = Boolean(
         hasSuggestion
-        && ((sugWsId && sugWsId !== finalWsId) || (sugTier && finalTier && sugTier !== finalTier)),
+        && (
+          (sugWsId && sugWsId !== finalWsId)
+          || (sugProfileId && finalProfileId && sugProfileId !== finalProfileId)
+          || (sugTier && finalTier && sugTier !== finalTier)
+        ),
       );
       await this.#routeLog.append({
         text: cleanText,
-        suggested: hasSuggestion ? { workspaceId: sugWsId, tier: sugTier } : null,
-        final: { workspaceId: finalWsId, tier: finalTier },
+        suggested: hasSuggestion ? { workspaceId: sugWsId, tier: sugTier, profileId: sugProfileId } : null,
+        final: { workspaceId: finalWsId, tier: finalTier, profileId: finalProfileId },
         corrected,
         textLen: cleanText.length,
         source: routedSource ?? matchReason,
@@ -1448,7 +1947,7 @@ export class SuperagentFleetService {
     if (draftOnly === true || (isPureNav && resolvedBots.length === 0)) {
       const botNamesPrefix = resolvedBots.map((b) => `@${b.name}`).join(' ');
       const draftPrompt = draftOnly === true ? [botNamesPrefix, cleanText].filter(Boolean).join(' ') : '';
-      await recordRouteDecision(null);
+      await recordRouteDecision(null, null);
       const payload = {
         jumpId: newRequestId(),
         mode: 'blank',
@@ -1457,6 +1956,7 @@ export class SuperagentFleetService {
         isSandbox: Boolean(target.isSandbox),
         matchReason,
         tier: null,
+        profileId: null,
         draftPrompt,
         at: this.now().toISOString(),
         ...(attachedBotsSummary.length > 0 ? { attachedBots: attachedBotsSummary } : {}),
@@ -1468,7 +1968,7 @@ export class SuperagentFleetService {
       return { ok: true, ...payload };
     }
 
-    // 4. 分支二：创建干净原生会话 -> 按档位选模型 -> 发送纯净用户消息
+    // 4. 分支二：创建干净原生会话 -> 按确定性优先级链局部锁定模型 -> 发送纯净用户消息
     const sessions = this.requireSessions();
     const created = await sessions.create({ workspaceId: target.id });
     const sessionTitle = (cleanText.split('\n')[0] || target.title).slice(0, 50);
@@ -1476,30 +1976,30 @@ export class SuperagentFleetService {
 
     let selectedModel = null;
     let modelSelectError = null;
-    const tierSlot = effectiveTier ? settings.modelRouting?.tiers?.[effectiveTier] : null;
-    if (tierSlot && tierSlot.provider && tierSlot.model && typeof sessions.selectModel === 'function') {
+    const targetSlot = resolvedModelInfo.slot;
+    if (targetSlot && targetSlot.provider && targetSlot.model && typeof sessions.selectModel === 'function') {
       const cat = typeof sessions.modelCatalog === 'function'
         ? await sessions.modelCatalog().catch(() => null)
         : null;
       const def = cat?.default;
       const sameAsDefault = Boolean(
         def
-        && def.provider === tierSlot.provider
-        && def.model === tierSlot.model
-        && (def.reasoningEffort ?? undefined) === (tierSlot.reasoningEffort ?? undefined),
+        && def.provider === targetSlot.provider
+        && def.model === targetSlot.model
+        && (def.reasoningEffort ?? undefined) === (targetSlot.reasoningEffort ?? undefined),
       );
       if (!sameAsDefault) {
         try {
           const selRes = await sessions.selectModel({
             sessionId: created.sessionId,
-            provider: tierSlot.provider,
-            model: tierSlot.model,
-            ...(tierSlot.reasoningEffort ? { reasoningEffort: tierSlot.reasoningEffort } : {}),
+            provider: targetSlot.provider,
+            model: targetSlot.model,
+            ...(targetSlot.reasoningEffort ? { reasoningEffort: targetSlot.reasoningEffort } : {}),
           });
           selectedModel = selRes?.selected ?? {
-            provider: tierSlot.provider,
-            model: tierSlot.model,
-            ...(tierSlot.reasoningEffort ? { reasoningEffort: tierSlot.reasoningEffort } : {}),
+            provider: targetSlot.provider,
+            model: targetSlot.model,
+            ...(targetSlot.reasoningEffort ? { reasoningEffort: targetSlot.reasoningEffort } : {}),
           };
         } catch (err) {
           modelSelectError = String(err?.message ?? err);
@@ -1524,7 +2024,7 @@ export class SuperagentFleetService {
       text: promptText,
     });
 
-    await recordRouteDecision(effectiveTier);
+    await recordRouteDecision(effectiveTier, effectiveProfileId);
 
     const payload = {
       jumpId: newRequestId(),
@@ -1536,6 +2036,10 @@ export class SuperagentFleetService {
       isSandbox: Boolean(target.isSandbox),
       matchReason,
       tier: effectiveTier,
+      profileId: effectiveProfileId,
+      profileName: resolvedModelInfo.profileName,
+      profileIcon: resolvedModelInfo.profileIcon,
+      modelSource: resolvedModelInfo.source,
       model: selectedModel,
       at: this.now().toISOString(),
       ...(attachedBotsSummary.length > 0 ? { attachedBots: attachedBotsSummary } : {}),

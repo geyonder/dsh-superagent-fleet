@@ -20,6 +20,10 @@ export const ROUTES = [
       timeoutMs: typeof b?.timeoutMs === 'number' && Number.isFinite(b.timeoutMs)
         ? Math.min(Math.max(b.timeoutMs, 0), ROUTE_PREVIEW_TIMEOUT_MAX_MS)
         : 8000,
+      lockedWorkspaceId: typeof b?.lockedWorkspaceId === 'string' && b.lockedWorkspaceId.trim()
+        ? b.lockedWorkspaceId.trim()
+        : null,
+      lockedSandbox: b?.lockedSandbox === true,
       signal: r?.signal,
     }),
   },
