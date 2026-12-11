@@ -1146,7 +1146,19 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function navigateToWorkspaceBlank(workspaceId, draftPrompt = '', showMessage = null) {
+    function blankModelHintFromResult(res) {
+      if (!res || (!res.model && !res.profileId)) return null;
+      const force = res.modelSource === 'explicit-model'
+        || res.modelSource === 'explicit-profile'
+        || res.modelSource === 'router-profile';
+      return {
+        ...(res.model ? { model: res.model } : {}),
+        ...(res.profileId ? { profileId: res.profileId } : {}),
+        force,
+      };
+    }
+
+    function navigateToWorkspaceBlank(workspaceId, draftPrompt = '', showMessage = null, modelHint = null) {
       if (!workspaceId) return;
       const ctx = hostRef.ctx;
       try {
@@ -1155,6 +1167,19 @@ window.__ModuleLoader__.load({
       const ui = ctx?.uiWorkspace;
       if (ui && typeof ui.startSession === 'function') {
         ui.startSession(workspaceId, draftPrompt ? { prompt: draftPrompt, whenDraftExists: 'replace' } : undefined);
+        if (typeof ui.connectWorkspace === 'function') {
+          Promise.resolve(ui.connectWorkspace(workspaceId)).then((sessionId) => {
+            if (!sessionId) return;
+            const body = {
+              sessionId,
+              workspaceId,
+              ...(modelHint?.model ? { model: modelHint.model } : {}),
+              ...(modelHint?.profileId ? { profileId: modelHint.profileId } : {}),
+              ...(modelHint?.force ? { force: true } : {}),
+            };
+            return api('sessions/preset-model', { method: 'POST', body });
+          }).catch(() => { /* 静默降级，不阻断原生跳转 */ });
+        }
       } else {
         showMessage?.(localeRef.t('openSessionUnavailable'), 'error');
       }
@@ -4210,9 +4235,16 @@ window.__ModuleLoader__.load({
         const target = overrideTarget ?? selectedTarget;
         const clean = text.trim();
 
-        // 选定了具体工作区且输入框为空 → 0ms 直接切进该工作区空白会话
+        // 选定了具体工作区且输入框为空 → 0ms 直接切进该工作区空白会话（若发射台已手选模型则一并带入）
         if (!clean && target !== 'smart' && target !== 'sandbox') {
-          navigateToWorkspaceBlank(target, '', showMessage);
+          let blankHint = null;
+          if (modelOverride?.kind === 'profile') {
+            blankHint = { profileId: modelOverride.profileId, force: true };
+          } else if (modelOverride?.kind === 'model') {
+            blankHint = { model: modelOverride.model, force: true };
+          }
+          if (blankHint) setModelOverride(null);
+          navigateToWorkspaceBlank(target, '', showMessage, blankHint);
           return;
         }
 
@@ -4332,7 +4364,7 @@ window.__ModuleLoader__.load({
             });
           }
           if (res?.mode === 'blank') {
-            navigateToWorkspaceBlank(res.workspaceId, res.draftPrompt ?? '', showMessage);
+            navigateToWorkspaceBlank(res.workspaceId, res.draftPrompt ?? '', showMessage, blankModelHintFromResult(res));
           } else if (res?.mode === 'session' && res.sessionId) {
             navigateToSession(res.sessionId, {
               workspaceId: res.workspaceId,
@@ -5188,7 +5220,7 @@ window.__ModuleLoader__.load({
                 matchReason: jump.matchReason ?? (jump.isSandbox ? 'sandbox' : 'name'),
               });
               if (jump.mode === 'blank' && jump.workspaceId) {
-                navigateToWorkspaceBlank(jump.workspaceId, jump.draftPrompt ?? '');
+                navigateToWorkspaceBlank(jump.workspaceId, jump.draftPrompt ?? '', null, blankModelHintFromResult(jump));
               } else if (jump.mode === 'session' && jump.sessionId) {
                 navigateToSession(jump.sessionId, {
                   workspaceId: jump.workspaceId,
@@ -5247,7 +5279,7 @@ window.__ModuleLoader__.load({
             'data-testid': 'fleet-dock-jump-target',
             onClick: () => {
               if (pendingJump.mode === 'blank') {
-                navigateToWorkspaceBlank(pendingJump.workspaceId, pendingJump.draftPrompt ?? '');
+                navigateToWorkspaceBlank(pendingJump.workspaceId, pendingJump.draftPrompt ?? '', null, blankModelHintFromResult(pendingJump));
               } else if (pendingJump.sessionId) {
                 navigateToSession(pendingJump.sessionId, { workspaceId: pendingJump.workspaceId, workspaceName: pendingJump.workspaceName, title: pendingJump.title });
               }

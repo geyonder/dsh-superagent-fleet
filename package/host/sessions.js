@@ -187,6 +187,109 @@ export class SessionAdapter {
     return normalizeModelCatalog(raw);
   }
 
+  getLiveAgent(sessionId) {
+    if (typeof sessionId !== 'string' || !sessionId) return null;
+    try {
+      const agents = typeof this.ctx?.reflect?.get === 'function' ? this.ctx.reflect.get('agents') : null;
+      return agents && typeof agents.get === 'function' ? (agents.get(sessionId) ?? null) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  inspectBlankAgent(agent) {
+    const header = agent?.session?.header ?? {};
+    const cwd = typeof header.cwd === 'string' && header.cwd.trim() ? header.cwd.trim() : null;
+    const origin = typeof header.origin === 'string' ? header.origin : null;
+    const isSeeded = header.isSeeded === true;
+
+    let agents = null;
+    try {
+      agents = typeof this.ctx?.reflect?.get === 'function' ? this.ctx.reflect.get('agents') : null;
+    } catch {
+      agents = null;
+    }
+
+    const events = typeof agent?.session?.snapshotEvents === 'function'
+      ? agent.session.snapshotEvents()
+      : null;
+
+    let isBlank = true;
+    if (agents && typeof agents.turnBoundaryOf === 'function' && agent?.session) {
+      try {
+        const boundary = agents.turnBoundaryOf(agent.session);
+        if (boundary && typeof boundary === 'object') {
+          isBlank = boundary.openTurnStartSeq === null && boundary.lastTurn === 0;
+        }
+      } catch {
+        isBlank = Array.isArray(events) ? !events.some((e) => e?.type === 'turn/start') : true;
+      }
+    } else if (Array.isArray(events)) {
+      isBlank = !events.some((e) => e?.type === 'turn/start');
+    }
+
+    let recordedSelection = null;
+    if (Array.isArray(events)) {
+      for (const event of events) {
+        if (event?.type === 'model/selection' && event.data?.provider && event.data?.model) {
+          recordedSelection = {
+            provider: event.data.provider,
+            model: event.data.model,
+            ...(typeof event.data.reasoningEffort === 'string' && event.data.reasoningEffort
+              ? { reasoningEffort: event.data.reasoningEffort }
+              : {}),
+          };
+        } else if (event?.type === 'request/header' && event.data?.header?.config) {
+          const cfg = event.data.header.config;
+          const adapterDefaults = event.data.header.adapterDefaults;
+          if (cfg.provider && cfg.model) {
+            const effort = adapterDefaults?.reasoningEffort === true ? undefined : cfg.reasoningEffort;
+            recordedSelection = {
+              provider: cfg.provider,
+              model: cfg.model,
+              ...(typeof effort === 'string' && effort ? { reasoningEffort: effort } : {}),
+            };
+          }
+        }
+      }
+    } else if (typeof agent?.model?.recordedSelection === 'function') {
+      const rec = agent.model.recordedSelection();
+      if (rec && rec.provider && rec.model) {
+        recordedSelection = {
+          provider: rec.provider,
+          model: rec.model,
+          ...(typeof rec.reasoningEffort === 'string' && rec.reasoningEffort
+            ? { reasoningEffort: rec.reasoningEffort }
+            : {}),
+        };
+      }
+    }
+
+    return { cwd, origin, isSeeded, isBlank, recordedSelection };
+  }
+
+  async applyModelToAgent(agent, { provider, model, reasoningEffort } = {}) {
+    if (!agent?.model || typeof agent.model.select !== 'function' || !provider || !model) {
+      throw new FleetSessionError('INVALID_INPUT', 'applyModelToAgent requires live agent.model.select, provider, and model');
+    }
+    const selected = {
+      provider,
+      model,
+      ...(typeof reasoningEffort === 'string' && reasoningEffort ? { reasoningEffort } : {}),
+    };
+    let llm = null;
+    try {
+      llm = typeof this.ctx?.reflect?.get === 'function' ? this.ctx.reflect.get('llm') : null;
+    } catch {
+      llm = null;
+    }
+    if (llm && typeof llm.resolveCallConfig === 'function') {
+      await llm.resolveCallConfig(selected);
+    }
+    agent.model.select(selected);
+    return { selected, scope: 'session' };
+  }
+
   async selectModel({ sessionId, provider, model, reasoningEffort }) {
     if (!sessionId || !provider || !model) {
       throw new FleetSessionError('INVALID_INPUT', 'selectModel requires sessionId, provider, and model');
@@ -198,25 +301,9 @@ export class SessionAdapter {
     };
 
     // 1. 首选会话局部路径：经 ctx.agents.get(sessionId).model.select(selected) 仅写该会话事件，零全局副作用
-    let agents = null;
-    try {
-      agents = typeof this.ctx?.reflect?.get === 'function' ? this.ctx.reflect.get('agents') : null;
-    } catch {
-      agents = null;
-    }
-    const agent = agents && typeof agents.get === 'function' ? agents.get(sessionId) : null;
+    const agent = this.getLiveAgent(sessionId);
     if (agent?.model && typeof agent.model.select === 'function') {
-      let llm = null;
-      try {
-        llm = typeof this.ctx?.reflect?.get === 'function' ? this.ctx.reflect.get('llm') : null;
-      } catch {
-        llm = null;
-      }
-      if (llm && typeof llm.resolveCallConfig === 'function') {
-        await llm.resolveCallConfig(selected);
-      }
-      agent.model.select(selected);
-      return { selected, scope: 'session' };
+      return this.applyModelToAgent(agent, selected);
     }
 
     // 2. 兜底路径（如单测 mock 或无 agents 服务）：调用 controller.selectModel 并尽力恢复全局默认

@@ -1,6 +1,6 @@
 # 命令、工具、接口与开发手册
 
-本文汇总 Superagent Fleet 的斜杠命令、19 个模型工具、46 条 HTTP 接口、控制目录存储结构、插件包核心架构、常见问题排查以及本地测试命令。
+本文汇总 Superagent Fleet 的斜杠命令、19 个模型工具、47 条 HTTP 接口、控制目录存储结构、插件包核心架构、常见问题排查以及本地测试命令。
 
 ---
 
@@ -36,11 +36,11 @@
 
 ---
 
-## 3. HTTP 接口总览（`/api/superagent-fleet/*`，共 46 条）
+## 3. HTTP 接口总览（`/api/superagent-fleet/*`，共 47 条）
 
 | 分组 | 方法与路径 | 用途 |
 | --- | --- | --- |
-| **主控台与跳转** | `GET /status`、`POST /init`、`GET /home`、`POST /launch`、`GET /jump-poll`、`POST /advisor`、`GET /router` | 状态检查、首页全景聚合、跳转与局部选模型、一次性跳转轮询、按需 AI 梳理简报 |
+| **主控台与跳转** | `GET /status`、`POST /init`、`GET /home`、`POST /launch`、`POST /sessions/preset-model`、`GET /jump-poll`、`POST /advisor`、`GET /router` | 状态检查、首页全景聚合、跳转与局部选模型、空白/草稿会话安全预设模型、一次性跳转轮询、按需 AI 梳理简报 |
 | **智能路由与模型档案** | `POST /route-preview`、`GET /model-routing/status`、`POST /model-routing/test` | `minChars` 达标后 750ms 防抖预热路由（支持 `lockedWorkspaceId`/`lockedSandbox` 纯模型档案路由）、获取宿主 `modelCatalog()` 与路由可用性、测试路由模型连通性与延迟 |
 | **初始化与工作区** | `GET /bootstrap/preview`、`POST /bootstrap/confirm`、`POST /bootstrap`、`GET /discovered`、`POST /workspaces/adopt-preview`、`POST /workspaces/adopt`、`POST /workspaces/unadopt` | 首次路径确认与初始化、工作区发现、接管与取消接管 |
 | **项目记忆与名片** | `POST /workspaces/memory-preview`、`POST /workspaces/memory-init`、`POST /workspaces/profile-refresh`、`POST /workspace/dream` | `.memory/` 预览与开启、从 README 刷新名片、工作区受控 `chore(memory)` 整理 |
@@ -65,13 +65,13 @@
 
 ---
 
-## 5. 插件包核心架构（v0.9.0，源码维护者视角）
+## 5. 插件包核心架构（v0.9.1，源码维护者视角）
 
 - **默认首屏统一主控台**：客户端启动自动调用 `layout.selectPanel('superagent-fleet')`（设置页 `defaultHomeScreen` 可关）；顶部按 `--dsh-frame-leading-clearance` 避让桌面端窗口控件与侧栏按钮。
 - **解耦式智能路由、可扩展模型档案与四级优先级选模型（`routeIntent` / `launchSession`）**：
   - **即时名称直配 + 独立 `routerModel`**：纯导航（「去 dsh」）0ms 打开空白对话；其余输入达 `minChars`（默认 6）停手 750ms 后由 `routerModel`（留空则复用 DSH 默认模型）经 `llm.prepareCall` 判断目标工作区与匹配模型档案，低置信度或不可用时平滑进沙箱兜底。手动锁定工作区/沙箱时自动切换为纯模型档案路由（不带工作区名录）。
   - **可扩展模型档案（`profiles`）与 Fleet 全局兜底默认（`defaultModel`）**：默认提供 4 个核心档案（`quick`/`standard`/`deep`/`writing`），设置页画廊支持 14 项预填模板与自由新建，数据结构预留 `fallbacks: []`（兼容旧 `tiers`/`workspaceTiers` 无损迁移）。选型按确定性四级优先级链：`发射台手选 > 工作区固定（档案/具体模型） > 智能档案匹配 > Fleet 兜底默认 > 跟随 DSH 默认`。通过 `ctx.agents.get(sessionId).model.select()` 只写目标会话，不改写全局默认模型。
-  - **已知限制**：纯导航（`mode: 'blank'`）与「带草稿进输入框」（`draftOnly: true`）不提前创建后端会话，因此无法提前绑定会话模型（返回 `profileId: null, tier: null`）；但发射台底部常驻明牌模型胶囊，随时可按档案或任意模型临时覆盖。
+  - **空白会话与带草稿进框预设默认模型（`v0.9.1`）**：Host 监听 `agent/created` 按 `cwd` 识别目标工作区/沙箱，为尚无模型记录的空白会话自动局部写入「工作区固定 > Fleet 兜底默认」模型；从发射台、全景待办或 `fleet_jump` 带草稿切入工作区时，`navigateToWorkspaceBlank` 通过 `uiWorkspace.connectWorkspace` + `POST /sessions/preset-model` 同步刷新复用空白会话的模型（若用户在空白页手动改过模型且未传 `force: true`，绝不覆盖）。
 - **上下文隔离与 `@Bot` 按需召唤**：自动路由绝不往目标会话灌注项目 Bot 记忆；当用户在发射台或原生输入框主动 `@Bot`（项目 Bot 与专家 Bot 平权召唤）时，客户端仅发规范标记 `@[名称](fleet-bot:<id>)`，Host `agent/pre-step` 还原纯净 `@名称` 气泡并在折叠 `ContextMessageNode` 注入极轻 L0 轻指针，配合 `fleet_bot_read` 按需读取与跨会话保守记忆提案写回。
 - **会话顶栏与跳转桥（`FleetSessionHeaderUtilities` / `FleetSessionBridgeDock`）**：支持一键返回主台、6 秒去向提示条及 `/jump-poll` 自动跳屏。
 - **项目 `.memory/NOW.md` 全景与 AI 简报**：零 Token 聚合待确认会话、Git 未提交改动、`.memory/NOW.md` 主线与待办；支持一键触发内部会话生成 JSON 智能简报（失败自动退回 `deterministic` 摘要）。
@@ -80,7 +80,7 @@
 
 | 文件 | 职责 |
 | --- | --- |
-| `index.js` | 宿主入口：装配服务（含惰性 `getLlm`）、`agent/pre-step` `@Bot` 拦截、HTTP 路由、命令、19 个模型工具与 `[Fleet 路由名录]` `systemPrompt` 注入 |
+| `index.js` | 宿主入口：装配服务（含惰性 `getLlm`）、`agent/pre-step` `@Bot` 拦截、`agent/created` 空白会话预设模型、HTTP 路由、命令、19 个模型工具与 `[Fleet 路由名录]` `systemPrompt` 注入 |
 | `host/bot-mentions.js` | `@Bot` 召唤协议：`formatBotMention`、`parseBotMentions`、`SessionBotGrantStore` 与 `createBotPreStepHandler` |
 | `host/llm-router.js` | 快速模型路由引擎：`resolveLlm`、`callRouterModel`、`buildRouterSystemPrompt`、`parseRouterOutput`、`RouteCache`（LRU/TTL/single-flight）、`RouteLog`（纠偏日志） |
 | `host/service.js` | 核心服务：`bootstrap`、无改动 `adoptWorkspace`、`resolveSmartRoute`（名称直配）、`routeIntent`、`launchSession`（统一 `botIds` 召唤）、`consumePendingJump`、`settings` |
@@ -90,7 +90,7 @@
 | `host/service-shared.js` | 错误类型、原子写、运行时阻塞提问提取、全局辅助函数 |
 | `host/workspace-memory.js` | `.memory/PROTOCOL.md`、引导指针、`renderBotL0Pointer`、`readBotDirectoryDoc`（防逃逸/拦截敏感文件）、`.memory/NOW.md` 摘要解析与 `chore(memory)` 整理 |
 | `host/home.js` / `templates.js` | `FleetHome`（`settings.json` 含 `routingRules`/`modelRouting`、`AGENTS.md` v15、Bot 目录）、默认模板骨架 |
-| `host/routes.js` / `commands.js` / `tools.js` | `/api/superagent-fleet/*` 46 条路由（含 `/fleet-bot/read`）、`fleet-init`/`fleet-status`、19 个模型工具（含 `fleet_bot_read`） |
+| `host/routes.js` / `commands.js` / `tools.js` | `/api/superagent-fleet/*` 47 条路由（含 `/sessions/preset-model`、`/fleet-bot/read`）、`fleet-init`/`fleet-status`、19 个模型工具（含 `fleet_bot_read`） |
 | `client.js` + `locale/{zh,en}.json` | 单文件无构建前端面板（`OmniLauncher`、`@` 置顶级联+筛选 `buildBotTriggerSource`、各视图与三处同键同值词典） |
 
 ### 架构约束
@@ -108,7 +108,7 @@
 | 想恢复 DSH 原生空白页为默认首屏？ | 进入 Fleet「**设置**」，关闭「打开 DSH 时默认显示 Fleet 主控台」（`defaultHomeScreen: false`）。 |
 | 发射台为什么总显示某个固定模型或不跟 DSH 上一次的模型走？ | 可在「**设置 → 智能路由与模型**」调整 **Fleet 兜底默认模型**（锁成常用档案或具体模型，或显式切回「跟随 DSH 默认」），并在下方**模型档案画廊**中启用/绑定所需档案。 |
 | 发射台提示「路由模型不可用」或一直退回手动点胶囊？ | 到「**设置 → 智能路由与模型**」确认已打开快速模型路由，并点「**测试路由模型**」检查连通性；若宿主未暴露 `llm` 服务，系统会自动退回名称匹配或手动选择。 |
-| 为什么点「带草稿进输入框 ↗」或纯导航「去 dsh」没有自动切换模型？ | 这两种操作直接打开未落盘的空白或草稿页，此时尚未创建会话 `sessionId`，无法提前写入会话局部模型设置（返回 `tier: null`），发送前可在 DSH 原生模型栏自由调整。 |
+| 为什么在空白会话点「新建对话」后，顶部还是没有自动套用某工作区模型？ | 请确认已在「**设置 → 智能路由与模型**」设置 **Fleet 兜底默认模型** 或在该工作区配置中绑定了固定模型/档案；若你在同一个空白页里之前手动切换过模型，为尊重你的手工选择，自动刷新不会覆盖（从发射台明确指定模型跳入时除外）。 |
 | 在某项目对话想快速回到主控台？ | 点会话顶栏右侧的 **`[🏠 Fleet]`** 按钮（有其他待确认或未读会话时会显示数字角标）；刚通过智能路由进入的前 6 秒也可点上方提示条里的「**回主台重选**」。 |
 | 改了 `README.md` 后智能路由没识别到新描述？ | 在「**Bot 中心**」找到对应项目点「**从 README 刷新**」，或在对话中调用 `fleet_workspace_profile_refresh`。 |
 | 点「✨ AI 梳理全貌」显示「实时规则摘要」而非 AI 简报？ | 说明当前无可用大模型或生成超时，系统自动回退为本地规则汇总。 |

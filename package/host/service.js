@@ -164,6 +164,11 @@ function slotOfProfile(profile) {
   };
 }
 
+export function modelSlotKey(slot) {
+  if (!slot || typeof slot !== 'object' || !slot.provider || !slot.model) return null;
+  return `${slot.provider}/${slot.model}:${slot.reasoningEffort ?? ''}`;
+}
+
 export function listActiveProfiles(modelRouting) {
   const list = Array.isArray(modelRouting?.profiles) ? modelRouting.profiles : [];
   return list.filter((p) => p && p.enabled !== false && p.provider && p.model);
@@ -407,6 +412,7 @@ export class SuperagentFleetService {
     this.#pendingJumps = new Map();
     this.#summaryCache = new Map();
     this.#internalSessionIds = new Set();
+    this.#presetBlankModels = new Map();
     this.#botGrants = new SessionBotGrantStore({ controlRoot: this.controlRoot, now: this.now });
     this.#lastRouterDiagnostic = null;
     this.redactionCache = null;
@@ -421,6 +427,7 @@ export class SuperagentFleetService {
   #pendingJumps;
   #summaryCache;
   #internalSessionIds;
+  #presetBlankModels;
   #botGrants;
   #lastRouterDiagnostic;
 
@@ -1942,12 +1949,12 @@ export class SuperagentFleetService {
       }).catch(() => {});
     };
 
-    // 3. 分支一：空白会话 / 仅预填草稿（不发废话消息；已知限制：不建会话无法提前 selectModel）
+    // 3. 分支一：空白会话 / 仅预填草稿（不发废话消息；切入目标工作区后同步预设模型）
     const attachedBotsSummary = resolvedBots.map((b) => ({ id: b.id, name: b.name, kind: b.kind }));
     if (draftOnly === true || (isPureNav && resolvedBots.length === 0)) {
       const botNamesPrefix = resolvedBots.map((b) => `@${b.name}`).join(' ');
       const draftPrompt = draftOnly === true ? [botNamesPrefix, cleanText].filter(Boolean).join(' ') : '';
-      await recordRouteDecision(null, null);
+      await recordRouteDecision(effectiveTier, effectiveProfileId);
       const payload = {
         jumpId: newRequestId(),
         mode: 'blank',
@@ -1955,8 +1962,10 @@ export class SuperagentFleetService {
         workspaceName: target.title,
         isSandbox: Boolean(target.isSandbox),
         matchReason,
-        tier: null,
-        profileId: null,
+        tier: effectiveTier,
+        profileId: effectiveProfileId,
+        modelSource: resolvedModelInfo.source,
+        model: resolvedModelInfo.slot ?? null,
         draftPrompt,
         at: this.now().toISOString(),
         ...(attachedBotsSummary.length > 0 ? { attachedBots: attachedBotsSummary } : {}),
@@ -1977,6 +1986,8 @@ export class SuperagentFleetService {
     let selectedModel = null;
     let modelSelectError = null;
     const targetSlot = resolvedModelInfo.slot;
+    const alreadyPresetKey = this.#presetBlankModels.get(created.sessionId) ?? null;
+    const targetSlotKey = modelSlotKey(targetSlot);
     if (targetSlot && targetSlot.provider && targetSlot.model && typeof sessions.selectModel === 'function') {
       const cat = typeof sessions.modelCatalog === 'function'
         ? await sessions.modelCatalog().catch(() => null)
@@ -1988,7 +1999,8 @@ export class SuperagentFleetService {
         && def.model === targetSlot.model
         && (def.reasoningEffort ?? undefined) === (targetSlot.reasoningEffort ?? undefined),
       );
-      if (!sameAsDefault) {
+      const needsSelect = alreadyPresetKey ? alreadyPresetKey !== targetSlotKey : !sameAsDefault;
+      if (needsSelect) {
         try {
           const selRes = await sessions.selectModel({
             sessionId: created.sessionId,
@@ -2005,7 +2017,7 @@ export class SuperagentFleetService {
           modelSelectError = String(err?.message ?? err);
         }
       } else {
-        selectedModel = def;
+        selectedModel = alreadyPresetKey ? { ...targetSlot } : def;
       }
     }
 
@@ -2023,6 +2035,7 @@ export class SuperagentFleetService {
       mode: 'queue',
       text: promptText,
     });
+    this.#presetBlankModels.delete(created.sessionId);
 
     await recordRouteDecision(effectiveTier, effectiveProfileId);
 
@@ -2177,6 +2190,201 @@ export class SuperagentFleetService {
     if (!this.workspaceRegistry || typeof this.workspaceRegistry.list !== 'function') return null;
     const found = this.workspaceRegistry.list().find((w) => path.resolve(w.path) === this.#canonicalControlRoot());
     return found?.id ?? null;
+  }
+
+  #rememberPresetBlankModel(sessionId, slot) {
+    const key = modelSlotKey(slot);
+    if (!sessionId || !key) return;
+    if (this.#presetBlankModels.has(sessionId)) {
+      this.#presetBlankModels.delete(sessionId);
+    }
+    this.#presetBlankModels.set(sessionId, key);
+    if (this.#presetBlankModels.size > 200) {
+      const oldest = this.#presetBlankModels.keys().next().value;
+      if (oldest) this.#presetBlankModels.delete(oldest);
+    }
+  }
+
+  #resolveWorkspaceForCwd(cwd, settings) {
+    if (typeof cwd !== 'string' || !cwd.trim()) {
+      return { workspaceId: null, isSandbox: false };
+    }
+    const normCwd = path.resolve(cwd.trim());
+    const sandboxPath = this.home.effectiveSandboxPath(settings);
+    if (sandboxPath && path.resolve(sandboxPath) === normCwd) {
+      return { workspaceId: null, isSandbox: true };
+    }
+    if (this.workspaceRegistry && typeof this.workspaceRegistry.list === 'function') {
+      for (const ws of this.workspaceRegistry.list()) {
+        if (ws?.path && path.resolve(ws.path) === normCwd) {
+          return { workspaceId: ws.id, isSandbox: false };
+        }
+      }
+    }
+    return { workspaceId: null, isSandbox: false };
+  }
+
+  async handleAgentCreated({ agent, source } = {}) {
+    try {
+      if (!agent?.id || !agent?.model || typeof agent.model.select !== 'function') {
+        return { applied: false, reason: 'invalid-agent' };
+      }
+      if (source !== 'startup' && source !== 'resume') {
+        return { applied: false, reason: 'ignored-source' };
+      }
+      const info = typeof this.sessions?.inspectBlankAgent === 'function'
+        ? this.sessions.inspectBlankAgent(agent)
+        : null;
+      if (!info || info.origin === 'subagent' || info.isSeeded || !info.isBlank) {
+        return { applied: false, reason: 'not-blank' };
+      }
+      if (info.recordedSelection !== null) {
+        return { applied: false, reason: 'already-selected' };
+      }
+      const settings = await this.home.readSettings();
+      const { workspaceId, isSandbox } = this.#resolveWorkspaceForCwd(info.cwd, settings);
+      const resolved = resolveEffectiveSessionModel({
+        modelRouting: settings.modelRouting,
+        targetWorkspaceId: workspaceId,
+        isSandbox,
+      });
+      if (!resolved.slot) {
+        return { applied: false, reason: 'follow-dsh', modelSource: resolved.source };
+      }
+      if (typeof this.sessions?.applyModelToAgent === 'function') {
+        await this.sessions.applyModelToAgent(agent, resolved.slot);
+      } else if (typeof this.sessions?.selectModel === 'function') {
+        await this.sessions.selectModel({ sessionId: agent.id, ...resolved.slot });
+      } else {
+        return { applied: false, reason: 'unavailable' };
+      }
+      this.#rememberPresetBlankModel(agent.id, resolved.slot);
+      return {
+        applied: true,
+        sessionId: agent.id,
+        model: resolved.slot,
+        modelSource: resolved.source,
+        profileId: resolved.profileId,
+      };
+    } catch {
+      return { applied: false, reason: 'error' };
+    }
+  }
+
+  async presetBlankSessionModel({
+    sessionId,
+    workspaceId = null,
+    model = null,
+    profileId = null,
+    force = false,
+  } = {}) {
+    if (typeof sessionId !== 'string' || !sessionId.trim()) {
+      throw new FleetServiceError('INVALID_INPUT', 'sessionId is required');
+    }
+    const sid = sessionId.trim();
+    const settings = await this.home.readSettings();
+
+    const agent = typeof this.sessions?.getLiveAgent === 'function'
+      ? this.sessions.getLiveAgent(sid)
+      : null;
+    let info = null;
+    if (agent && typeof this.sessions?.inspectBlankAgent === 'function') {
+      info = this.sessions.inspectBlankAgent(agent);
+      if (info.origin === 'subagent' || info.isSeeded || !info.isBlank) {
+        return { ok: true, applied: false, reason: 'not-blank', sessionId: sid };
+      }
+      if (force !== true && info.recordedSelection !== null) {
+        const recordedKey = modelSlotKey(info.recordedSelection);
+        const rememberedKey = this.#presetBlankModels.get(sid) ?? null;
+        if (recordedKey !== rememberedKey) {
+          return { ok: true, applied: false, reason: 'user-selected', sessionId: sid };
+        }
+      }
+    } else if (typeof this.sessions?.isBlankSession === 'function') {
+      const blank = await this.sessions.isBlankSession(sid).catch(() => false);
+      if (!blank) {
+        return { ok: true, applied: false, reason: 'not-blank', sessionId: sid };
+      }
+    }
+
+    let targetWorkspaceId = null;
+    let isSandbox = false;
+    const wsId = typeof workspaceId === 'string' && workspaceId.trim() ? workspaceId.trim() : null;
+    const sandboxPath = this.home.effectiveSandboxPath(settings);
+    if (wsId === 'sandbox') {
+      isSandbox = true;
+    } else if (wsId) {
+      const wsEntry = typeof this.workspaceRegistry?.get === 'function'
+        ? this.workspaceRegistry.get(wsId)
+        : (typeof this.workspaceRegistry?.list === 'function'
+          ? this.workspaceRegistry.list().find((w) => w?.id === wsId)
+          : null);
+      if (wsEntry?.path && sandboxPath && path.resolve(wsEntry.path) === path.resolve(sandboxPath)) {
+        isSandbox = true;
+      } else {
+        targetWorkspaceId = wsId;
+      }
+    } else if (info?.cwd) {
+      const byCwd = this.#resolveWorkspaceForCwd(info.cwd, settings);
+      targetWorkspaceId = byCwd.workspaceId;
+      isSandbox = byCwd.isSandbox;
+    } else if (typeof this.sessions?.get === 'function') {
+      const row = await this.sessions.get(sid).catch(() => null);
+      if (row?.cwd) {
+        const byCwd = this.#resolveWorkspaceForCwd(row.cwd, settings);
+        targetWorkspaceId = byCwd.workspaceId;
+        isSandbox = byCwd.isSandbox;
+      }
+    }
+
+    const resolved = resolveEffectiveSessionModel({
+      modelRouting: settings.modelRouting,
+      targetWorkspaceId,
+      isSandbox,
+      explicitModel: model,
+      explicitProfileId: profileId,
+    });
+    if (!resolved.slot) {
+      return { ok: true, applied: false, reason: 'follow-dsh', sessionId: sid, modelSource: resolved.source };
+    }
+
+    if (info?.recordedSelection && modelSlotKey(info.recordedSelection) === modelSlotKey(resolved.slot)) {
+      this.#rememberPresetBlankModel(sid, resolved.slot);
+      return {
+        ok: true,
+        applied: false,
+        reason: 'already-matched',
+        sessionId: sid,
+        model: resolved.slot,
+        modelSource: resolved.source,
+        profileId: resolved.profileId,
+      };
+    }
+
+    if (!this.sessions || typeof this.sessions.selectModel !== 'function') {
+      return { ok: true, applied: false, reason: 'unavailable', sessionId: sid };
+    }
+    try {
+      const selRes = await this.sessions.selectModel({ sessionId: sid, ...resolved.slot });
+      const finalSlot = selRes?.selected ?? resolved.slot;
+      this.#rememberPresetBlankModel(sid, finalSlot);
+      return {
+        ok: true,
+        applied: true,
+        sessionId: sid,
+        model: finalSlot,
+        modelSource: resolved.source,
+        profileId: resolved.profileId,
+      };
+    } catch (err) {
+      return {
+        ok: true,
+        applied: false,
+        reason: 'select-failed',
+        sessionId: sid,
+        error: String(err?.message ?? err),
+      };
+    }
   }
 
   async refreshRouterDirectoryCache() {

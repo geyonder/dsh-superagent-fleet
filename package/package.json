@@ -1,6 +1,6 @@
 {
   "name": "dsh-superagent-fleet",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Unified multi-workspace console, smart semantic routing, on-demand @Bot knowledge agents, and cross-tool .memory/ workspace memory for DeepSeek Harness (DSH).",
   "keywords": [
     "dsh-plugin",

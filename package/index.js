@@ -38,9 +38,12 @@ export function apply(ctx, config = {}) {
     registerTools(ctx, service);
   }
 
-  // @Bot 按需召唤拦截器：剥离规范标记还原纯净用户气泡，注入 L0 轻指针并登记会话级 Bot 授权。
+  // @Bot 按需召唤拦截器与空白会话默认模型预设（agent/created 为 serial 事件，内部已兜底不得抛错）。
   if (typeof ctx.on === 'function') {
     ctx.effect(() => ctx.on('agent/pre-step', createBotPreStepHandler(service), { prepend: true }));
+    ctx.effect(() => ctx.on('agent/created', async (payload) => {
+      await service.handleAgentCreated(payload);
+    }));
   }
 
   // 主工作区极简路由名录（仅对主工作区会话注入，绝不污染其他工作区会话）。

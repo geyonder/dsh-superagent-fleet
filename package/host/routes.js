@@ -12,6 +12,7 @@ export const ROUTES = [
   { method: 'POST', path: '/api/superagent-fleet/init', handler: (s, b) => s.initialize(b) },
   { method: 'GET', path: '/api/superagent-fleet/home', handler: (s) => s.panelHome() },
   { method: 'POST', path: '/api/superagent-fleet/launch', handler: (s, b, r) => s.launchSession(b, { signal: r?.signal }) },
+  { method: 'POST', path: '/api/superagent-fleet/sessions/preset-model', handler: (s, b) => s.presetBlankSessionModel(b) },
   {
     method: 'POST',
     path: '/api/superagent-fleet/route-preview',
