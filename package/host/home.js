@@ -14,6 +14,7 @@ import path from 'node:path';
 
 const LEGACY_SEGMENTS = path.join('workspaces', '00-superagent-fleet');
 export const SETTINGS_VERSION = 1;
+export const ASSISTANT_AGENTS_DOC_VERSION = 1;
 export const BOT_KINDS = Object.freeze(['project', 'expert']);
 // 规则文件版本（P2-2）。v7 = 2026-11-20 M2.2 Round2 收尾与换新会话指引。
 // v8 = 2026-11-22 UX 全量优化模块一：冷启动直批接管（fleet_workspace_adopt）、
@@ -393,6 +394,30 @@ export function normalizeModelRouting(raw) {
   };
 }
 
+export function normalizeAssistantSettings(raw, profiles = []) {
+  const obj = isRecord(raw) ? raw : {};
+  const m = isRecord(obj.model) ? obj.model : {};
+  const mode = typeof m.mode === 'string' ? m.mode.trim() : '';
+  if (mode === 'profile') {
+    const profileId = typeof m.profileId === 'string' ? m.profileId.trim() : '';
+    if (profileId && profiles.some((p) => p.id === profileId)) {
+      return { model: { mode: 'profile', profileId } };
+    }
+    return { model: { mode: 'auto' } };
+  }
+  if (mode === 'model') {
+    const slot = normalizeModelSlot(m.model ?? m);
+    if (slot) {
+      return { model: { mode: 'model', model: slot } };
+    }
+    return { model: { mode: 'auto' } };
+  }
+  if (mode === 'dsh') {
+    return { model: { mode: 'dsh' } };
+  }
+  return { model: { mode: 'auto' } };
+}
+
 function expandTilde(p) {
   if (typeof p !== 'string') return '';
   if (p === '~') return os.homedir();
@@ -532,6 +557,7 @@ export class FleetHome {
   async readSettings() {
     const value = await readJson(this.settingsFile);
     if (!isRecord(value)) {
+      const modelRouting = normalizeModelRouting(null);
       return {
         version: SETTINGS_VERSION,
         initializedConfirmed: false,
@@ -542,11 +568,14 @@ export class FleetHome {
         adoptedWorkspaces: {},
         ignoredWorkspacePaths: [],
         agentsVersion: null,
+        assistantAgentsVersion: null,
         sensitivePaths: ['~/.ssh', '.credentials.yaml', '.env'],
         routingRules: [],
-        modelRouting: normalizeModelRouting(null),
+        modelRouting,
+        assistant: normalizeAssistantSettings(null, modelRouting.profiles),
       };
     }
+    const modelRouting = normalizeModelRouting(value.modelRouting);
     return {
       version: SETTINGS_VERSION,
       initializedConfirmed: value.initializedConfirmed === true,
@@ -562,11 +591,13 @@ export class FleetHome {
       ignoredWorkspacePaths: Array.isArray(value.ignoredWorkspacePaths) ? value.ignoredWorkspacePaths : [],
       // null = 从未写过规则文件；写入时记录 AGENTS_DOC_VERSION。
       agentsVersion: typeof value.agentsVersion === 'number' ? value.agentsVersion : null,
+      assistantAgentsVersion: typeof value.assistantAgentsVersion === 'number' ? value.assistantAgentsVersion : null,
       sensitivePaths: Array.isArray(value.sensitivePaths) && value.sensitivePaths.length > 0
         ? value.sensitivePaths.map(String)
         : ['~/.ssh', '.credentials.yaml', '.env'],
       routingRules: normalizeRoutingRules(value.routingRules),
-      modelRouting: normalizeModelRouting(value.modelRouting),
+      modelRouting,
+      assistant: normalizeAssistantSettings(value.assistant, modelRouting.profiles),
     };
   }
 
@@ -575,9 +606,71 @@ export class FleetHome {
     return raw ? path.resolve(expandTilde(raw)) : path.join(this.root, 'global-memory');
   }
 
+  effectiveAssistantPath(settings = null) {
+    return path.join(this.effectiveGlobalMemoryRoot(settings), 'assistant');
+  }
+
   effectiveSandboxPath(settings = null) {
     const raw = settings?.sandboxWorkspacePath;
     return raw ? path.resolve(expandTilde(raw)) : path.join(this.root, 'sandbox');
+  }
+
+  async ensureAssistantScaffold({ agentsText, seedDocs = {}, version = ASSISTANT_AGENTS_DOC_VERSION, settings = null } = {}) {
+    await this.ensureSkeleton();
+    const curSettings = settings ?? await this.readSettings();
+    const dir = this.effectiveAssistantPath(curSettings);
+    const memDir = path.join(dir, '.memory');
+    await mkdir(memDir, { recursive: true });
+
+    const agentsFile = path.join(dir, 'AGENTS.md');
+    let agentsWritten = false;
+    let agentsUpgraded = false;
+    let backupPath = null;
+    if (typeof agentsText === 'string' && agentsText) {
+      if (!existsSync(agentsFile)) {
+        await writeFile(agentsFile, agentsText, 'utf8');
+        agentsWritten = true;
+        if (curSettings.assistantAgentsVersion !== version) {
+          const latest = await this.readSettings();
+          latest.assistantAgentsVersion = version;
+          await this.writeSettings(latest);
+        }
+      } else {
+        const current = await readFile(agentsFile, 'utf8');
+        const canUpgrade = curSettings.assistantAgentsVersion === null
+          ? current.includes('# Fleet 个人助理行为规则')
+          : curSettings.assistantAgentsVersion < version && current.includes('# Fleet 个人助理行为规则');
+        if (canUpgrade) {
+          backupPath = `${agentsFile}.bak-upgrade-v${curSettings.assistantAgentsVersion ?? 'unknown'}-${this.now().toISOString().replace(/[:.]/g, '-')}`;
+          await writeFile(backupPath, current, 'utf8');
+          await writeFile(agentsFile, agentsText, 'utf8');
+          agentsWritten = true;
+          agentsUpgraded = true;
+          const latest = await this.readSettings();
+          latest.assistantAgentsVersion = version;
+          await this.writeSettings(latest);
+        }
+      }
+    }
+
+    const createdDocs = [];
+    for (const [name, content] of Object.entries(seedDocs ?? {})) {
+      if (!name || typeof content !== 'string' || !content) continue;
+      const target = path.join(memDir, name);
+      if (!existsSync(target)) {
+        await writeFile(target, content, 'utf8');
+        createdDocs.push(name);
+      }
+    }
+    return {
+      dir,
+      memoryDir: memDir,
+      agentsPath: agentsFile,
+      agentsWritten,
+      agentsUpgraded,
+      ...(backupPath ? { backupPath } : {}),
+      createdDocs,
+    };
   }
 
   async writeSettings(settings) {

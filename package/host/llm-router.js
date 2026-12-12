@@ -282,6 +282,7 @@ function normRouterSlug(value) {
 }
 
 const SANDBOX_TOKENS = new Set(['0', '[0]', 'sandbox', 'fleet-sandbox', '临时沙箱', '沙箱', 'none', 'default']);
+const ASSISTANT_TOKENS = new Set(['a', '[a]', 'assistant', 'fleet-assistant', '个人助理', '助理', 'jarvis']);
 
 const LEGACY_TIER_ALIAS = Object.freeze({
   fast: 'quick',
@@ -305,6 +306,7 @@ export function buildRouterSystemPrompt({
   includeTier = false,
   includeProfiles = false,
   workspaceLocked = false,
+  includeAssistant = false,
 } = {}) {
   const activeProfiles = Array.isArray(profiles)
     ? profiles.filter((p) => p && typeof p.id === 'string' && p.id)
@@ -365,7 +367,7 @@ export function buildRouterSystemPrompt({
       : '你是工作区路由器。根据用户一句话，判断该去哪个工作区（填编号）以及是否只是想打开该工作区。',
     '直接输出一行合法 JSON，不要输出思考过程或额外文字：',
     schemaLine,
-    '规则：target 填下方工作区编号（无明确归属填 0）；随口提及某库名≠要去该库，以"在哪里做事"为准；只说"去/打开某库"且无具体任务→isPureNav=true。',
+    `规则：target 填下方工作区编号（无明确归属填 0${includeAssistant ? '；跨项目盘点、问"今天/接下来先干嘛"、全局优先级排序与进度评审填 A' : ''}）；随口提及某库名≠要去该库，以"在哪里做事"为准；只说"去/打开某库"且无具体任务→isPureNav=true。`,
   ];
   if (useProfiles) {
     lines.push('profile：填下方模型档案清单编号（1..N），按任务性质与复杂度选最合适的一项。');
@@ -373,8 +375,11 @@ export function buildRouterSystemPrompt({
     lines.push('tier：fast=问答/查询/小改/命令；standard=常规编码/修bug；deep=架构设计/调研推演/多文件重构/写方案。');
   }
   lines.push('', '[工作区名录]', '0 | 临时沙箱 (sandbox) | 无明确项目归属的通用问答、临时脚本与杂活');
+  if (includeAssistant) {
+    lines.push('A | 个人助理 (assistant) | 跨项目盘点、问"今天/接下来先干嘛"、多战线优先级排序、结合进度做全局评审与个人规划');
+  }
 
-  const idToLabel = new Map([['sandbox', '0 (sandbox)']]);
+  const idToLabel = new Map([['sandbox', '0 (sandbox)'], ['assistant', 'A (个人助理)']]);
   if (Array.isArray(directory) && directory.length > 0) {
     for (let i = 0; i < directory.length; i += 1) {
       const w = directory[i] ?? {};
@@ -475,7 +480,7 @@ function resolveProfileToken(rawVal, profiles) {
 /**
  * Parse and validate router model output JSON. Supports numeric index, id, title, dirName, aliases, profiles and sandbox synonyms.
  */
-export function parseRouterOutput(text, validIdsOrDirectory, { profiles = [], workspaceLocked = false } = {}) {
+export function parseRouterOutput(text, validIdsOrDirectory, { profiles = [], workspaceLocked = false, includeAssistant = false } = {}) {
   const rawJson = extractFirstJsonObject(text);
   if (!rawJson) return null;
   let obj;
@@ -549,6 +554,9 @@ export function parseRouterOutput(text, validIdsOrDirectory, { profiles = [], wo
     const lower = token.toLowerCase();
     if (SANDBOX_TOKENS.has(lower) || SANDBOX_TOKENS.has(token)) {
       return 'sandbox';
+    }
+    if (includeAssistant && (ASSISTANT_TOKENS.has(lower) || ASSISTANT_TOKENS.has(token))) {
+      return 'assistant';
     }
     const bracketNum = /^\[?(\d+)\]?$/.exec(token);
     if (bracketNum) {

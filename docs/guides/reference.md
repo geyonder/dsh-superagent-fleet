@@ -1,6 +1,6 @@
 # 命令、工具、接口与开发手册
 
-本文汇总 Superagent Fleet 的斜杠命令、19 个模型工具、47 条 HTTP 接口、控制目录存储结构、插件包核心架构、常见问题排查以及本地测试命令。
+本文汇总 Superagent Fleet 的斜杠命令、20 个模型工具、47 条 HTTP 接口、控制目录存储结构、插件包核心架构、常见问题排查以及本地测试命令。
 
 ---
 
@@ -13,12 +13,13 @@
 
 ---
 
-## 2. 模型工具（19 个）
+## 2. 模型工具（20 个）
 
 | 工具 | 职责 | 调用权限 |
 | --- | --- | --- |
-| `fleet_jump` | 打开目标工作区或 `fleet-sandbox` 原生会话（支持 `workspaceId` / `text` / `use_sandbox` / `bot_ids`（兼容 `expert_bot_ids`） / `profile_id` / `tier`（`fast`/`standard`/`deep`） / `draft_only`） | 所有会话（仅在用户明确要求切换时调用） |
-| `fleet_panorama` | 只读获取活跃与近期会话、已接管项目 `.memory/NOW.md` 主线与建议 | 所有会话 |
+| `fleet_jump` | 打开目标工作区、`global-memory/assistant/` 个人助理（`use_assistant: true`）或 `fleet-sandbox` 原生会话（支持 `workspaceId` / `text` / `use_sandbox` / `use_assistant` / `bot_ids` / `profile_id` / `tier` / `draft_only`） | 所有会话（仅在用户明确要求切换时调用） |
+| `fleet_panorama` | 只读获取活跃与近期会话、已接管项目 `.memory/NOW.md` 主线与建议；传 `include_git_recent: true` 时附带各项目最近 3 条脱敏提交与 `NOW.md` 滞后提示 | 所有会话 |
+| `fleet_workspace_memory_read` | 按需只读下钻指定已接管工作区或个人助理（`workspaceId="assistant"`）的 `.memory/` 文档清单/正文、`AGENTS.md` 或 `git-summary` | 所有会话（严格拒绝未接管项目与路径穿越） |
 | `fleet_workspaces` | 列出全部工作区（接管状态、`.memory/` 启用情况、项目 Bot 与路由名片） | 所有会话 |
 | `fleet_workspace_adopt` | 接管或取消接管工作区（自动提取 README 路由名片，不改原目录） | 所有会话（零侵入） |
 | `fleet_workspace_memory_init` | 按需开启工作区 `.memory/` 记忆（`preview` / `agents_mode: "pointer"\|"none"` / `scan_project`） | 所有会话（合并 `AGENTS.md` 需 `user_confirmed`） |
@@ -41,10 +42,10 @@
 | 分组 | 方法与路径 | 用途 |
 | --- | --- | --- |
 | **主控台与跳转** | `GET /status`、`POST /init`、`GET /home`、`POST /launch`、`POST /sessions/preset-model`、`GET /jump-poll`、`POST /advisor`、`GET /router` | 状态检查、首页全景聚合、跳转与局部选模型、空白/草稿会话安全预设模型、一次性跳转轮询、按需 AI 梳理简报 |
-| **智能路由与模型档案** | `POST /route-preview`、`GET /model-routing/status`、`POST /model-routing/test` | `minChars` 达标后 750ms 防抖预热路由（支持 `lockedWorkspaceId`/`lockedSandbox` 纯模型档案路由）、获取宿主 `modelCatalog()` 与路由可用性、测试路由模型连通性与延迟 |
+| **智能路由与模型档案** | `POST /route-preview`、`GET /model-routing/status`、`POST /model-routing/test` | `minChars` 达标后 750ms 防抖预热路由（支持 `lockedWorkspaceId`/`lockedSandbox`/`lockedAssistant`）、获取宿主 `modelCatalog()` 与路由可用性、测试路由模型连通性与延迟 |
 | **初始化与工作区** | `GET /bootstrap/preview`、`POST /bootstrap/confirm`、`POST /bootstrap`、`GET /discovered`、`POST /workspaces/adopt-preview`、`POST /workspaces/adopt`、`POST /workspaces/unadopt` | 首次路径确认与初始化、工作区发现、接管与取消接管 |
 | **项目记忆与名片** | `POST /workspaces/memory-preview`、`POST /workspaces/memory-init`、`POST /workspaces/profile-refresh`、`POST /workspace/dream` | `.memory/` 预览与开启、从 README 刷新名片、工作区受控 `chore(memory)` 整理 |
-| **设置** | `GET /settings`、`POST /settings` | 读写 `defaultHomeScreen`、`routingRules`、`modelRouting`（含 `routerEnabled`、`routerModel`、`minChars`、`tieringEnabled`、`defaultModel`、`profiles`、`workspaceModels`、`workspaceRouting`，兼容旧 `tiers`/`workspaceTiers`）、`ignoredWorkspacePaths`、`sensitivePaths` |
+| **设置** | `GET /settings`、`POST /settings` | 读写 `defaultHomeScreen`、`routingRules`、`modelRouting`（含 `routerEnabled`、`routerModel`、`minChars`、`tieringEnabled`、`defaultModel`、`profiles`、`workspaceModels`、`workspaceRouting`，兼容旧 `tiers`/`workspaceTiers`）、`assistant`（个人助理思考模型 `model`）、`ignoredWorkspacePaths`、`sensitivePaths` |
 | **目录型 Bot 与记忆** | `GET /fleet-bots`、`GET /fleet-bot/read`、`POST /fleet-bots/create`、`POST /fleet-bot/update`、`GET /fleet-bot/memory`、`GET /fleet-bot/context`、`POST /fleet-bot/memory/{add,revoke,unrevoke,update,delete}` | Bot CRUD、L0/单文档按需只读、名片更新、记忆只读预览、条目增删改与撤回/恢复 |
 | **提案、整理与文档收编** | `GET /fleet-bot/memory-patches`、`POST /fleet-bot/memory-patch/{apply,reject}`、`POST /fleet-bot/dream`、`POST /fleet-bot/ingest` | 记忆提案审批、专家目录记忆整理、零散 Markdown 文档收编 |
 | **Bot 直聊与建 Bot 提案** | `GET /fleet-bot/chat`、`POST /fleet-bot/chat/ensure`、`GET /fleet-bot/create-proposals`、`POST /fleet-bot/create/{confirm,reject}` | 打开专家或项目直聊会话、建 Bot 提案确认与拒绝 |
@@ -59,15 +60,17 @@
 | `~/superagent-fleet/` | Fleet 主工作区与控制目录（`settings.json`、`AGENTS.md`、`bots/`、`routing/`、`backups/`、`pulse/`、`.fleet/`） |
 | `~/superagent-fleet/.fleet/session-bot-grants.json` | 会话级 `@Bot` 授权表（记录各会话被用户显式召唤过的 Bot，用于保守提案写回鉴权） |
 | `~/superagent-fleet/routing/route-log.jsonl` | 智能路由决策与用户改选纠偏日志（自动保留最新 500–1000 条） |
+| `~/superagent-fleet/global-memory/assistant/` | 个人助理专属主场工作区（`AGENTS.md` 行为规则 + 人本位薄记忆 `.memory/{focus,preferences,inbox}.md`） |
 | `~/superagent-fleet/global-memory/experts/` | 跨项目专家 Bot 知识目录（`AGENTS.md` 索引 + 专题 `.md` + `archive/`） |
 | `~/superagent-fleet/sandbox` | 默认统一沙箱工作区（`fleet-sandbox`） |
 | `<项目>/.memory/` | 按需启用的项目记忆目录（`PROTOCOL.md`、`NOW.md`、`architecture.md`、`decisions.md`、`pitfalls.md`、`timeline.md`、`episodes/`、`local/`） |
 
 ---
 
-## 5. 插件包核心架构（v0.9.1，源码维护者视角）
+## 5. 插件包核心架构（v0.10.0，源码维护者视角）
 
 - **默认首屏统一主控台**：客户端启动自动调用 `layout.selectPanel('superagent-fleet')`（设置页 `defaultHomeScreen` 可关）；顶部按 `--dsh-frame-leading-clearance` 避让桌面端窗口控件与侧栏按钮。
+- **高智能个人助理主场（`global-memory/assistant/`，`v0.10.0` Phase J1）**：物理隔离控制根目录 `.fleet/`，自动在 `workspaceRegistry` 登记并在普通项目列表隐藏；支持独立的 `settings.assistant.model`（自动推荐优先 `deep` / 绑定档案 / 指定模型 / 跟随 DSH），注入 `[Fleet 路由名录]` 并直通 DSH 宿主联网、本地浏览器等高级工具；首页「会话动态」与顶栏以 `🧭 个人助理` 标识，全景栏提供 `🧭 找助理盘点` 一键盘点入口。
 - **解耦式智能路由、可扩展模型档案与四级优先级选模型（`routeIntent` / `launchSession`）**：
   - **即时名称直配 + 独立 `routerModel`**：纯导航（「去 dsh」）0ms 打开空白对话；其余输入达 `minChars`（默认 6）停手 750ms 后由 `routerModel`（留空则复用 DSH 默认模型）经 `llm.prepareCall` 判断目标工作区与匹配模型档案，低置信度或不可用时平滑进沙箱兜底。手动锁定工作区/沙箱时自动切换为纯模型档案路由（不带工作区名录）。
   - **可扩展模型档案（`profiles`）与 Fleet 全局兜底默认（`defaultModel`）**：默认提供 4 个核心档案（`quick`/`standard`/`deep`/`writing`），设置页画廊支持 14 项预填模板与自由新建，数据结构预留 `fallbacks: []`（兼容旧 `tiers`/`workspaceTiers` 无损迁移）。选型按确定性四级优先级链：`发射台手选 > 工作区固定（档案/具体模型） > 智能档案匹配 > Fleet 兜底默认 > 跟随 DSH 默认`。通过 `ctx.agents.get(sessionId).model.select()` 只写目标会话，不改写全局默认模型。
@@ -80,7 +83,7 @@
 
 | 文件 | 职责 |
 | --- | --- |
-| `index.js` | 宿主入口：装配服务（含惰性 `getLlm`）、`agent/pre-step` `@Bot` 拦截、`agent/created` 空白会话预设模型、HTTP 路由、命令、19 个模型工具与 `[Fleet 路由名录]` `systemPrompt` 注入 |
+| `index.js` | 宿主入口：装配服务（含惰性 `getLlm`）、`agent/pre-step` `@Bot` 拦截、`agent/created` 空白会话预设模型、HTTP 路由、命令、20 个模型工具与 `[Fleet 路由名录]` `systemPrompt` 注入 |
 | `host/bot-mentions.js` | `@Bot` 召唤协议：`formatBotMention`、`parseBotMentions`、`SessionBotGrantStore` 与 `createBotPreStepHandler` |
 | `host/llm-router.js` | 快速模型路由引擎：`resolveLlm`、`callRouterModel`、`buildRouterSystemPrompt`、`parseRouterOutput`、`RouteCache`（LRU/TTL/single-flight）、`RouteLog`（纠偏日志） |
 | `host/service.js` | 核心服务：`bootstrap`、无改动 `adoptWorkspace`、`resolveSmartRoute`（名称直配）、`routeIntent`、`launchSession`（统一 `botIds` 召唤）、`consumePendingJump`、`settings` |

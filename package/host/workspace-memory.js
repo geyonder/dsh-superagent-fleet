@@ -760,7 +760,7 @@ export async function renderBotL0Pointer(dir, bot, { maxChars = 1200, isSameWork
 }
 
 // 按需安全读取 Bot 目录内单篇文档（防路径穿越、防符号链接逃逸、拦截常见敏感文件）。
-export async function readBotDirectoryDoc(dir, docPath, { maxChars = 8192 } = {}) {
+export async function readBotDirectoryDoc(dir, docPath, { maxChars = 8192, maxCap = 16_384 } = {}) {
   if (typeof docPath !== 'string' || docPath.trim() === '') {
     const err = new Error('doc path is required');
     err.code = 'INVALID_INPUT';
@@ -813,7 +813,7 @@ export async function readBotDirectoryDoc(dir, docPath, { maxChars = 8192 } = {}
     throw err;
   }
 
-  const cap = Math.min(Math.max(Number(maxChars) || 8192, 256), 16_384);
+  const cap = Math.min(Math.max(Number(maxChars) || 8192, 256), maxCap);
   const rawText = await readFile(targetReal, 'utf8');
   const lines = countLines(rawText);
   const truncated = Buffer.byteLength(rawText, 'utf8') > cap;
@@ -823,6 +823,7 @@ export async function readBotDirectoryDoc(dir, docPath, { maxChars = 8192 } = {}
     doc: normalizedSegments.join('/'),
     lines,
     truncated,
+    updatedAt: st.mtime.toISOString(),
     content,
   };
 }

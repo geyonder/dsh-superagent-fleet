@@ -27,14 +27,14 @@ export class RedactionRules {
     return new RedactionRules(parsed?.rules ?? []);
   }
 
-  // 对一段文本应用全部规则，再截断超长行并附省略标记。
-  apply(text) {
+  // 对一段文本应用全部规则，再截断超长文本并附省略标记。
+  apply(text, { maxChars = this.maxChars } = {}) {
     let out = String(text ?? '');
     for (const { regex, replace } of this.compiled) {
       out = out.replace(regex, replace);
     }
-    if (out.length > this.maxChars) {
-      out = `${out.slice(0, this.maxChars)}…[已截断 ${out.length - this.maxChars} 字符]`;
+    if (Number.isFinite(maxChars) && maxChars > 0 && out.length > maxChars) {
+      out = `${out.slice(0, maxChars)}…[已截断 ${out.length - maxChars} 字符]`;
     }
     return out;
   }

@@ -37,6 +37,7 @@ export function buildToolDefinitions(service) {
           workspaceId: { type: 'string', description: '可选：目标工作区 id 或名称（可用 fleet_workspaces 查得）' },
           text: { type: 'string', description: '可选：用户干净的原话或梳理后的开场诉求；省略则仅打开空白新会话' },
           use_sandbox: { type: 'boolean', description: '可选：无明确项目归属时传 true，跳入统一沙箱工作区 fleet-sandbox' },
+          use_assistant: { type: 'boolean', description: '可选：跨项目盘点、优先级规划或全局评审时传 true 跳入个人助理工作区' },
           bot_ids: {
             type: 'array',
             items: { type: 'string' },
@@ -66,6 +67,7 @@ export function buildToolDefinitions(service) {
           workspaceId: typeof args?.workspaceId === 'string' ? args.workspaceId : (typeof args?.workspace_id === 'string' ? args.workspace_id : null),
           text: typeof args?.text === 'string' ? args.text : '',
           useSandbox: args?.use_sandbox === true,
+          useAssistant: args?.use_assistant === true,
           botIds: Array.isArray(args?.bot_ids) ? args.bot_ids : [],
           expertBotIds: Array.isArray(args?.expert_bot_ids) ? args.expert_bot_ids : [],
           tier: typeof args?.tier === 'string' ? args.tier : null,
@@ -78,29 +80,42 @@ export function buildToolDefinitions(service) {
     },
     {
       name: 'fleet_panorama',
-      description: '读取全局工作全貌（只读）：正在进行/等待确认的原生会话、各已接管工作区 .memory/NOW.md 摘要与待办、项目脉搏及行动建议。',
+      description: '读取全局工作全貌（只读）：正在进行/等待确认的原生会话、各已接管工作区 .memory/NOW.md 摘要与待办、项目脉搏及行动建议；可按需附带最近 Git 提交与 NOW.md 滞后信号。',
       parameters: {
         type: 'object',
-        properties: {},
+        properties: {
+          include_git_recent: { type: 'boolean', description: '可选：true=附带各已接管项目最近 3 条脱敏 Git 提交与 NOW.md 滞后信号（个人助理全局盘点推荐开启）' },
+        },
         additionalProperties: false,
       },
       output: { schema: objectOutput, render: renderJson },
-      async execute() {
-        const home = await service.panelHome();
-        return {
-          ok: true,
-          activeSessions: home.activeSessions,
-          projects: home.projects.map((p) => ({
-            id: p.id,
-            title: p.title,
-            adopted: p.adopted,
-            memoryEnabled: p.memoryEnabled,
-            dirtyCount: p.pulse?.dirtyCount ?? null,
-            nowDigest: p.nowDigest,
-            latestSessionId: p.latestSessionId,
-          })),
-          suggestions: home.suggestions,
-        };
+      async execute(args) {
+        return service.getPanorama({ includeGitRecent: args?.include_git_recent === true });
+      },
+    },
+    {
+      name: 'fleet_workspace_memory_read',
+      description: [
+        '按需只读下钻指定已接管工作区或个人助理（workspaceId="assistant"）的记忆文档与 Git 近况摘要。',
+        '传空 doc 列出 .memory/ 文件清单与 NOW.md 摘要；传 "NOW.md" / "decisions.md" / "pitfalls.md" / "architecture.md" / "AGENTS.md" / "git-summary" 读取对应内容（严格拒绝未接管项目与路径穿越）。',
+      ].join(' '),
+      parameters: {
+        type: 'object',
+        properties: {
+          workspaceId: { type: 'string', description: '目标工作区 id、精确标题，或 "assistant"（读取个人助理记忆）' },
+          doc: { type: 'string', description: '可选：文档名（NOW.md / decisions.md / pitfalls.md / architecture.md / AGENTS.md / git-summary / focus.md 等）；省略则列出清单' },
+          max_chars: { type: 'number', description: '可选：最大返回字节数（256..24000，默认 8192）' },
+        },
+        required: ['workspaceId'],
+        additionalProperties: false,
+      },
+      output: { schema: objectOutput, render: renderJson },
+      async execute(args) {
+        return service.readWorkspaceMemoryDoc({
+          workspaceId: requireString(args, 'workspaceId', 200),
+          doc: typeof args?.doc === 'string' ? args.doc : null,
+          maxChars: typeof args?.max_chars === 'number' ? args.max_chars : 8192,
+        });
       },
     },
     {

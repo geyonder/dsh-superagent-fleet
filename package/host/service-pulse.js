@@ -18,11 +18,12 @@ import {
 } from './service-shared.js';
 import { readWorkspaceNowDigest } from './workspace-memory.js';
 
-function isSystemWorkspacePath(wsPath, { controlCanon, sandboxCanon, expertsBase }) {
+function isSystemWorkspacePath(wsPath, { controlCanon, sandboxCanon, assistantCanon, expertsBase }) {
   if (!wsPath) return true;
   const p = path.resolve(wsPath);
   if (p === controlCanon) return true;
   if (sandboxCanon && p === sandboxCanon) return true;
+  if (assistantCanon && (p === assistantCanon || p.startsWith(assistantCanon + path.sep))) return true;
   if (expertsBase && (p === expertsBase || p.startsWith(expertsBase + path.sep))) return true;
   return false;
 }
@@ -70,6 +71,8 @@ export async function panelHome(svc) {
   const pendingConfirmations = await countPendingConfirmations(svc);
   const controlCanon = path.resolve(svc.controlRoot);
   const sandboxCanon = path.resolve(svc.home.effectiveSandboxPath(settings));
+  const assistantPath = svc.home.effectiveAssistantPath(settings);
+  const assistantCanon = path.resolve(assistantPath);
   const expertsBase = path.resolve(svc.home.effectiveGlobalMemoryRoot(settings), 'experts');
   const ignoredSet = new Set((settings.ignoredWorkspacePaths ?? []).map((p) => path.resolve(String(p))));
 
@@ -78,6 +81,7 @@ export async function panelHome(svc) {
     ? svc.workspaceRegistry.list()
     : [];
   const dshById = new Map(dshList.map((w) => [w.id, w]));
+  const assistantWs = dshList.find((w) => w?.path && path.resolve(w.path) === assistantCanon) ?? null;
   const sessionToWs = new Map();
   const pathToWs = new Map();
   for (const ws of discovered) {
@@ -92,7 +96,7 @@ export async function panelHome(svc) {
     if (!w.path) return false;
     const p = path.resolve(w.path);
     if (ignoredSet.has(p)) return false;
-    return !isSystemWorkspacePath(p, { controlCanon, sandboxCanon, expertsBase });
+    return !isSystemWorkspacePath(p, { controlCanon, sandboxCanon, assistantCanon, expertsBase });
   });
 
   const pulseSnap = (await pulseSnapshot(svc.controlRoot))?.snapshot ?? null;
@@ -151,6 +155,7 @@ export async function panelHome(svc) {
       const cwdCanon = typeof s.cwd === 'string' ? path.resolve(s.cwd) : null;
       const ws = sessionToWs.get(s.sessionId) ?? (cwdCanon ? pathToWs.get(cwdCanon) : null);
       const isSandbox = cwdCanon === sandboxCanon;
+      const isAssistant = cwdCanon === assistantCanon;
       const isExpert = Boolean(cwdCanon && cwdCanon.startsWith(expertsBase + path.sep));
       let rt = null;
       try {
@@ -172,9 +177,11 @@ export async function panelHome(svc) {
       }
 
       const lastSummary = await svc.readSessionSummaryCached(s.sessionId);
-      const workspaceName = isSandbox
-        ? 'fleet-sandbox'
-        : (ws ? (wsTitles.get(ws.id) ?? ws.title ?? path.basename(ws.path)) : (cwdCanon ? path.basename(cwdCanon) : 'Session'));
+      const workspaceName = isAssistant
+        ? '个人助理'
+        : (isSandbox
+          ? 'fleet-sandbox'
+          : (ws ? (wsTitles.get(ws.id) ?? ws.title ?? path.basename(ws.path)) : (cwdCanon ? path.basename(cwdCanon) : 'Session')));
 
       activeSessions.push({
         sessionId: s.sessionId,
@@ -183,6 +190,7 @@ export async function panelHome(svc) {
         cwd: s.cwd ?? null,
         title: s.title || workspaceName,
         isSandbox,
+        isAssistant,
         isExpert,
         running,
         waitingUser,
@@ -295,6 +303,9 @@ export async function panelHome(svc) {
     controlRoot: svc.controlRoot,
     globalMemoryRoot: svc.home.effectiveGlobalMemoryRoot(settings),
     sandboxWorkspacePath: svc.home.effectiveSandboxPath(settings),
+    assistantWorkspacePath: assistantPath,
+    assistantWorkspaceId: assistantWs?.id ?? null,
+    assistant: settings.assistant,
     router,
     botCount: bots.length,
     pendingConfirmations,
@@ -444,6 +455,76 @@ export async function generateSmartBriefing(svc, { timeoutMs = 20000 } = {}) {
   const advisorFile = path.join(svc.controlRoot, '.fleet', 'advisor-latest.json');
   await atomicWriteAbs(advisorFile, `${canonicalize(briefing)}\n`);
   return { ok: true, ...briefing };
+}
+
+function parseGitLogLines(stdout) {
+  return String(stdout ?? '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [hash = '', committedAt = '', ...subjParts] = line.split('\t');
+      return { hash, committedAt, subject: subjParts.join('\t').trim().slice(0, 120) };
+    });
+}
+
+export async function readWorkspaceGitRecent(wsPath, { limit = 3, timeoutMs = 2000, gitRunner = realPulseGit } = {}) {
+  if (!wsPath || !existsSync(wsPath)) return { ok: false, commits: [] };
+  const cap = Math.min(Math.max(Number(limit) || 3, 1), 10);
+  try {
+    const res = await gitRunner(
+      ['log', '-n', String(cap), '--format=%h%x09%cI%x09%s', '--', '.'],
+      { cwd: wsPath, timeoutMs, env: { GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' } },
+    );
+    if (!res || res.spawnError || res.killed || res.code !== 0) {
+      return { ok: false, commits: [] };
+    }
+    return { ok: true, commits: parseGitLogLines(res.stdout) };
+  } catch {
+    return { ok: false, commits: [] };
+  }
+}
+
+export async function readWorkspaceGitSummary(wsPath, { logLimit = 8, statusLimit = 30, timeoutMs = 2000, gitRunner = realPulseGit } = {}) {
+  if (!wsPath || !existsSync(wsPath)) {
+    return { ok: false, reason: 'missing', branch: null, dirtyFiles: [], dirtyTotal: 0, commits: [] };
+  }
+  const env = { GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' };
+  try {
+    const [branchRes, statusRes, logRes] = await Promise.all([
+      gitRunner(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: wsPath, timeoutMs, env }),
+      gitRunner(['status', '--porcelain', '--', '.'], { cwd: wsPath, timeoutMs, env }),
+      gitRunner(['log', '-n', String(Math.min(Math.max(Number(logLimit) || 8, 1), 20)), '--format=%h%x09%cI%x09%s', '--', '.'], { cwd: wsPath, timeoutMs, env }),
+    ]);
+    if (!statusRes || statusRes.spawnError || statusRes.killed || statusRes.code !== 0) {
+      return { ok: false, reason: 'not_git', branch: null, dirtyFiles: [], dirtyTotal: 0, commits: [] };
+    }
+    const branch = branchRes?.code === 0 ? String(branchRes.stdout ?? '').trim() || null : null;
+    const allDirty = String(statusRes.stdout ?? '').split('\n').map((l) => l.trimEnd()).filter(Boolean);
+    const maxStatus = Math.min(Math.max(Number(statusLimit) || 30, 1), 100);
+    const commits = logRes?.code === 0 ? parseGitLogLines(logRes.stdout) : [];
+    return {
+      ok: true,
+      branch,
+      dirtyFiles: allDirty.slice(0, maxStatus),
+      dirtyTotal: allDirty.length,
+      commits,
+    };
+  } catch {
+    return { ok: false, reason: 'error', branch: null, dirtyFiles: [], dirtyTotal: 0, commits: [] };
+  }
+}
+
+export async function inspectNowStaleAfterCommit(wsPath, lastCommitAt) {
+  if (!wsPath || !lastCommitAt) return false;
+  const commitMs = Date.parse(String(lastCommitAt));
+  if (!Number.isFinite(commitMs)) return false;
+  try {
+    const st = await stat(path.join(wsPath, '.memory', 'NOW.md'));
+    return commitMs - st.mtimeMs > 60 * 60 * 1000;
+  } catch {
+    return false;
+  }
 }
 
 export function realPulseGit(args, { timeoutMs, cwd, env } = {}) {

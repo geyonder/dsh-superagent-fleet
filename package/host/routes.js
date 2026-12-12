@@ -25,6 +25,7 @@ export const ROUTES = [
         ? b.lockedWorkspaceId.trim()
         : null,
       lockedSandbox: b?.lockedSandbox === true,
+      lockedAssistant: b?.lockedAssistant === true,
       signal: r?.signal,
     }),
   },
@@ -208,6 +209,7 @@ export function mapError(error) {
       return { status: 400, code, message };
     case 'ROUTER_ONLY':
     case 'CONSERVATIVE_WRITE_REQUIRED':
+    case 'WORKSPACE_NOT_ADOPTED':
       return { status: 403, code, message };
     case 'PATCH_NOT_PENDING':
     case 'MEMORY_FULL':
@@ -217,6 +219,7 @@ export function mapError(error) {
     case 'BOT_EXISTS':
     case 'NO_PROJECT_BOT':
     case 'SANDBOX_UNAVAILABLE':
+    case 'ASSISTANT_UNAVAILABLE':
     case 'SESSIONS_UNAVAILABLE':
     case 'PULSE_REFRESH_IN_PROGRESS':
       return { status: 409, code, message };

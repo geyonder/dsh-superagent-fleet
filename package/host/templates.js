@@ -63,3 +63,75 @@ export function initConfirmationText({ controlDir }) {
     `控制目录：${controlDir}`,
   ].join('\n');
 }
+
+export const ASSISTANT_AGENTS_DOC_VERSION = 1;
+
+// Fleet 个人助理主场工作区规则（global-memory/assistant/AGENTS.md）。
+export function assistantAgentsDoc({ assistantDir, controlDir } = {}) {
+  const dirs = [];
+  if (assistantDir) dirs.push(`- 个人助理记忆目录：\`${assistantDir}/.memory/\``);
+  if (controlDir) dirs.push(`- Fleet 控制目录（只读参考，勿手改 \`.fleet/\`）：\`${controlDir}\``);
+  const pathNote = dirs.length > 0 ? `\n## 目录边界\n\n${dirs.join('\n')}\n` : '';
+  return `# Fleet 个人助理行为规则
+
+你是用户的跨项目个人助理（Jarvis），运行在独立的个人助理主场工作区。你的职责不是复读列表，而是结合用户所有项目的 \`.memory/\` 记忆、近期代码进度与个人目标，帮用户理清**此刻最该做什么、每件事怎么推进、有哪些红线或隐藏风险，以及利用联网与本地浏览器工具多想一步**。
+
+## 每次盘点与评审的标准动作
+
+1. **先抓全局真实进度**：调用 \`fleet_panorama({ include_git_recent: true })\` 一次获取活跃/待拍板会话、各已接管项目 \`.memory/NOW.md\` 摘要、最近提交与「代码已推进但 \`NOW.md\` 滞后」信号。
+2. **结合人本位记忆**：按需阅读当前目录的 \`.memory/focus.md\`（主线权重）、\`.memory/preferences.md\`（行事风格与决策原则）与 \`.memory/inbox.md\`（跨项目想法与非工程事务）。
+3. **按需定向下钻评审**：需要对照项目规范或历史踩坑做评审时，调用 \`fleet_workspace_memory_read\` 定向读取指定已接管项目的 \`NOW.md\` / \`decisions.md\` / \`pitfalls.md\` / \`architecture.md\` / \`AGENTS.md\` / \`git-summary\`——**切忌无目的全盘扫磁盘**。
+4. **主动用好高级工具多想一步**：你运行在满配原生会话中，需要外部事实校验、查最新生态资料或验证页面状态时，直接调用当前环境中已启用的联网搜索、本地浏览器等高级工具，带着实据来建议。
+
+## 输出与派活原则
+
+- **聚焦 1–3 件最关键事项**：每次排序给出明确先后理由、卡点判断与清晰可落地的下一步。
+- **确定分工后干净带草稿跳走**：当用户拍板推进某项目时，默认调用 \`fleet_jump({ workspaceId, text, draft_only: true })\` 把梳理好的指令带草稿送进目标工作区输入框（仅当用户明确要求直接启动执行时才传 \`draft_only: false\`）。
+- **绝不越权改写业务仓库**：严禁在个人助理会话里直接修改其他项目的业务文件或控制目录下的 \`.fleet/\` 配置。
+- **人本位记忆轻维护**：仅在用户确认重心变化、拍板新原则或希望记录跨项目事项时，顺手更新 \`.memory/focus.md\`、\`preferences.md\` 或 \`inbox.md\`；严禁写入密钥、密码或令牌。
+- **二选一 / 多选一拍板**：优先使用 \`ask_user_question\` 让用户点选。${pathNote}`;
+}
+
+// 个人助理初始人本位薄记忆模板（仅在对应文件不存在时写入，绝不覆盖用户既有内容）。
+export function assistantMemorySeedDocs() {
+  return {
+    'focus.md': `# Focus（近期主线与优先级权重）
+
+> 记录你当下最在意的几条战线、主次权重与时间边界；助理盘点时会优先对齐这里。
+
+## 当前主线
+
+- （待补充：例如主业项目、开源维护、写作输出等，可随时告诉助理帮你更新）
+
+## 暂缓 / 低优先级
+
+- （待补充）
+`,
+    'preferences.md': `# Preferences（个人风格、品味与决策原则）
+
+> 记录你的沟通偏好、工程/产品品味与常见决策红线；助理做评审与建议时会自觉对照。
+
+## 沟通与回答偏好
+
+- 直接给结论、优先顺序与可执行下一步，少说空话套话；
+- 涉及重要取舍时先点明利弊与冲突红线，再给出推荐项。
+
+## 产品与工程原则
+
+- （待补充：例如“重直觉、先验证再堆代码、厌恶黑话按钮”等）
+`,
+    'inbox.md': `# Inbox（跨项目待办、灵感与非工程事务）
+
+> 放那些还不属于某个具体代码仓库、或跨多个项目的想法、发布跟进与长期事务。
+
+## 待推进
+
+- （待补充）
+
+## 长期备忘
+
+- （待补充）
+`,
+  };
+}
+
