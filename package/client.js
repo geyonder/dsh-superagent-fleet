@@ -1088,6 +1088,7 @@ window.__ModuleLoader__.load({
       try {
         response = await fetch(API_BASE + path, {
           method: init.method ?? 'GET',
+          credentials: 'same-origin',
           headers: init.body !== undefined ? { 'content-type': 'application/json' } : undefined,
           body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
           signal: init.signal,

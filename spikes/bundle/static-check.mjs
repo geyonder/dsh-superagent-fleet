@@ -17,6 +17,7 @@ assert.equal(manifest.dsh.client.platform, 'web');
 assert.equal(manifest.dsh.client.immediately, true);
 assert.deepEqual(manifest.dsh.client.inject, [
   '@deepseek-ai/dsh-client-locale',
+  '@deepseek-ai/dsh-client-ui-slots',
   '@deepseek-ai/dsh-client-ui-layout',
   '@deepseek-ai/dsh-client-ui-sidebar',
   // 第二阶段（P2-6/P2-7）：uiWorkspace 打开主对话；input-trigger 注册 @ Bot 源。

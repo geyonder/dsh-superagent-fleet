@@ -37,7 +37,7 @@ export class SessionAdapter {
 
   // 有界会话列表：原生 list() 按活跃度排序；此处只保留 Fleet 需要的字段。
   async list() {
-    const result = await this.controller.list(NEVER_ABORTED);
+    const result = await this.controller.list({}, NEVER_ABORTED);
     const items = Array.isArray(result) ? result : (result?.items ?? []);
     if (!Array.isArray(items)) {
       throw new FleetSessionError('SESSION_LIST_INVALID', 'sessionController.list() returned no item array');
@@ -180,11 +180,23 @@ export class SessionAdapter {
   }
 
   async modelCatalog() {
-    if (typeof this.controller.modelCatalog !== 'function') {
-      return null;
+    let modelController = null;
+    try {
+      modelController = typeof this.ctx?.reflect?.get === 'function'
+        ? this.ctx.reflect.get('modelController')
+        : null;
+    } catch {
+      modelController = null;
     }
-    const raw = await this.controller.modelCatalog();
-    return normalizeModelCatalog(raw);
+    if (modelController && typeof modelController.catalog === 'function') {
+      const raw = await modelController.catalog();
+      return normalizeModelCatalog(raw);
+    }
+    if (typeof this.controller.modelCatalog === 'function') {
+      const raw = await this.controller.modelCatalog();
+      return normalizeModelCatalog(raw);
+    }
+    return null;
   }
 
   getLiveAgent(sessionId) {

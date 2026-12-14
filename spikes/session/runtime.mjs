@@ -13,27 +13,47 @@ async function load(name) {
   return import(pathToFileURL(require.resolve(name)).href);
 }
 
-const [{ Context }, { TypertRegistry }, { SessionStore }, { SessionProjectionRegistry },
-  { SessionTitleService }, { SessionQueryEngine }, { SessionController }] = await Promise.all([
+async function loadOptional(name) {
+  try {
+    return await load(name);
+  } catch {
+    return null;
+  }
+}
+
+const [{ Context }, { TypertRegistry }, sessionPkg, sessionStorePkg, sessionDataPersistedPkg,
+  { SessionProjectionRegistry }, { SessionTitleService }, { SessionQueryEngine }, { SessionController }] = await Promise.all([
   load("@deepseek-ai/cordis"),
   load("@deepseek-ai/dsh-typert-registry"),
   load("@deepseek-ai/dsh-session"),
+  loadOptional("@deepseek-ai/dsh-session-store"),
+  loadOptional("@deepseek-ai/dsh-session-data-persisted"),
   load("@deepseek-ai/dsh-session-projection"),
   load("@deepseek-ai/dsh-session-title"),
   load("@deepseek-ai/dsh-session-query"),
   load("@deepseek-ai/dsh-api-session-controller"),
 ]);
 
-export const versions = Object.fromEntries([
+const SessionStore = sessionStorePkg?.SessionStore ?? sessionPkg.SessionStore;
+const PersistedSessionDataService = sessionDataPersistedPkg?.PersistedSessionDataService ?? null;
+const isV030SessionArchitecture = Boolean(sessionStorePkg && PersistedSessionDataService);
+
+const versionPackageNames = [
   "@deepseek-ai/dsh",
   "@deepseek-ai/cordis",
   "@deepseek-ai/dsh-api-session-controller",
   "@deepseek-ai/dsh-session",
+  ...(sessionStorePkg ? ["@deepseek-ai/dsh-session-store"] : []),
+  ...(sessionDataPersistedPkg ? ["@deepseek-ai/dsh-session-data-persisted"] : []),
   "@deepseek-ai/dsh-session-query",
   "@deepseek-ai/dsh-session-title",
   "@deepseek-ai/dsh-session-projection",
   "@deepseek-ai/dsh-typert-registry",
-].map((name) => [name, require(`${name}/package.json`).version]));
+];
+
+export const versions = Object.fromEntries(
+  versionPackageNames.map((name) => [name, require(`${name}/package.json`).version]),
+);
 
 export async function createRuntime(t) {
   const fixtureRoot = await mkdtemp(join(tmpdir(), "dsh-p0-session-"));
@@ -42,15 +62,22 @@ export async function createRuntime(t) {
   const admissionCalls = [];
   const forbiddenCalls = [];
 
-  new TypertRegistry(ctx);
-  new SessionStore(ctx);
-  new SessionProjectionRegistry(ctx);
-  new SessionTitleService(ctx, {
-    fallbackMaxWords: 8,
-    fallbackMaxBytes: 64,
-    maxTitleBytes: 256,
-  });
-  new SessionQueryEngine(ctx);
+  if (isV030SessionArchitecture) {
+    await ctx.plugin(TypertRegistry).await();
+    await ctx.plugin(PersistedSessionDataService).await();
+    await ctx.plugin(SessionStore).await();
+    await ctx.plugin(SessionProjectionRegistry).await();
+  } else {
+    new TypertRegistry(ctx);
+    new SessionStore(ctx);
+    new SessionProjectionRegistry(ctx);
+    new SessionTitleService(ctx, {
+      fallbackMaxWords: 8,
+      fallbackMaxBytes: 64,
+      maxTitleBytes: 256,
+    });
+    new SessionQueryEngine(ctx);
+  }
 
   // Synthetic Agent adapter: admission only. No agent-loop, model, credentials,
   // persistence plugin, network listener, or real profile is created.
@@ -72,7 +99,16 @@ export async function createRuntime(t) {
       return { openTurnStartSeq, lastTurn };
     },
     async create(options) {
-      const session = ctx.sessions.create(options.sessionId, { meta: options.meta });
+      let session;
+      let detach = () => {};
+      if (typeof ctx.sessions.create === "function") {
+        session = ctx.sessions.create(options.sessionId, { meta: options.meta });
+      } else {
+        const data = await ctx.sessionData.create(options.sessionId, options.meta);
+        session = ctx.sessions.prepare(data, { mode: "create" });
+        detach = ctx.sessions.enter(session);
+        ctx.sessions.announce(session);
+      }
       const agent = {
         id: options.sessionId,
         ctx,
@@ -109,6 +145,7 @@ export async function createRuntime(t) {
         agent,
         dispose: async () => {
           liveAgents.delete(agent.id);
+          detach();
         },
       };
     },
@@ -142,7 +179,10 @@ export async function createRuntime(t) {
     bindPrompt: () => ({ commit() {}, [Symbol.dispose]() {} }),
     registerAgentResolver: () => () => {},
   });
-  ctx.provide("fs", {});
+  ctx.provide("fs", {
+    resolve: async (p) => p,
+    processPath: (p) => p,
+  });
   ctx.provide("llm", {
     resolveModelInfo: async () => {
       forbiddenCalls.push("llm.resolveModelInfo");
@@ -163,7 +203,16 @@ export async function createRuntime(t) {
     },
   });
 
-  const controllerFiber = ctx.plugin(SessionController, { nativeOpen: false, listWorkSliceMs: 16 });
+  if (isV030SessionArchitecture) {
+    await ctx.plugin(SessionTitleService, {
+      fallbackMaxWords: 8,
+      fallbackMaxBytes: 64,
+      maxTitleBytes: 256,
+    }).await();
+    await ctx.plugin(SessionQueryEngine).await();
+  }
+
+  const controllerFiber = ctx.plugin(SessionController, { listWorkSliceMs: 16 });
   await controllerFiber.await();
   const controller = ctx.sessionController;
 
