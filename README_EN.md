@@ -4,9 +4,9 @@
 
 [中文文档](README.md)
 
-[![Version](https://img.shields.io/badge/version-v0.9.0-blue)](#)
+[![Version](https://img.shields.io/badge/version-v0.11.0-blue)](#)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](https://github.com/geyonder/dsh-superagent-fleet/blob/main/LICENSE)
-[![DSH](https://img.shields.io/badge/DSH-%3E%3D0.2.2--rc.5-informational)](#quick-start)
+[![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20%7C%200.3.0-informational)](#quick-start)
 [![Runtime Dependencies](https://img.shields.io/badge/dependencies-zero-brightgreen)](#)
 [![Cross-Agent Memory](https://img.shields.io/badge/.memory%2F-DSH%20%7C%20Claude%20Code%20%7C%20Codex%20%7C%20Cursor%20%7C%20Antigravity-purple)](docs/guides/memory-system.md)
 
@@ -26,8 +26,9 @@ The official Super Agent prototype keeps a background agent for a **single repo*
 
 1. **One console for all workspaces & sessions** — surfaces sessions waiting on your approval, unread completions, running jobs, and per-project todos / dirty git state; `[🏠 Fleet]` header button returns you to the launchpad anytime.
 2. **Capture stray ideas in one sentence** — drop a quick thought from your phone or desktop on the launchpad; a lightweight model (even a local `gemma4-4bit`) routes it straight into the right workspace with its latest project context. Stray tasks go to a unified sandbox. Extensible **Model Profiles** (4 core profiles + 14 one-click templates with per-model reasoning effort) and a **Fleet fallback default model** automatically pick the right model per new session without changing DSH's global default—even when a workspace is locked. The launcher always shows the active model pill for instant overrides.
-3. **Cross-tool `.memory/` project memory (auto-maintained)** — plain-Markdown layered memory (`NOW.md` ≤60 lines, architecture, decisions, pitfalls, append-only timeline). Hooks check the directory and nudge recall on session start, agents refresh hot files before commit, and ask before archiving deep discussions. Writes currently ask for confirmation so you can inspect the diff, with a configurable auto-save toggle planned. Ship a global Skill so **DSH, Claude Code, Codex, Cursor, Antigravity** share the same memory. *(Dogfooding: v0.1 through v0.9.0—107 tests and multiple refactors—were built across fresh sessions for each task, relying on this plugin's auto-managed context.)*
-4. **On-demand `@Bot` recall** — organize reusable domain experience into **expert Bots** and treat adopted projects as **project Bots**. Mention `@Bot` in any chat to inject only a ~100-word index pointer; the model reads specific docs on demand with proposal-gated write-back.
+3. **Cross-tool `.memory/` project memory (auto-maintained)** — plain-Markdown layered memory (`NOW.md` ≤60 lines, architecture, decisions, pitfalls, append-only timeline). Hooks check the directory and nudge recall on session start, agents refresh hot files before commit, and ask before archiving deep discussions. Writes currently ask for confirmation so you can inspect the diff, with a configurable auto-save toggle planned. Ship a global Skill so **DSH, Claude Code, Codex, Cursor, Antigravity** share the same memory. *(Dogfooding: v0.1 through v0.11.0—127 tests and multiple refactors—were built across fresh sessions for each task, relying on this plugin's auto-managed context.)*
+4. **🧭 Personal Assistant (independent thinking model + unified recall + Challenger Protocol)** — decouples the fast tiny router from an isolated Personal Assistant workspace (`global-memory/assistant/`) powered by its own high-reasoning model with full access to DSH web search, local browser, and `0.3.0` connectors. Injects Turn-1 live project pulse & personal context (`fleet-assistant-briefing`), adds unified `fleet_recall` (cold `ctx.sessionQuery` + zero-dep `node:sqlite` FTS5 across `.memory/`, `episodes/`, `README/docs`, expert Bots & authorized historical sessions, plus 30-day one-click evidence profiling), broadens `fleet_workspace_memory_read`, and structures `4+1` anti-sycophancy memory (`profile/focus/preferences/inbox` + `journal`) separating North Star principles, habits/interests (`>=3`-session graduation), and blind-spot mirrors (`Not Now` guardrails + Disagree & Commit) with continuous chat and draft-only review UX.
+5. **On-demand `@Bot` recall** — organize reusable domain experience into **expert Bots** and treat adopted projects as **project Bots**. Mention `@Bot` in any chat to inject only a ~100-word index pointer; the model reads specific docs on demand with proposal-gated write-back.
 
 > **Why build this on DSH?** Closed AI apps feel smooth out of the box, yet everything inside—what context gets injected, how tools are called, when memory triggers—is a black box. DeepSeek Harness is a completely open, inspectable harness, letting you tailor local small-model routing, on-demand `@Bot` reads, and `.memory/` workflows to your exact habits.
 
@@ -41,7 +42,7 @@ Memory lives as plain Markdown **inside the project directory** (human-editable,
 
 ## Quick start
 
-Requires DSH `>= 0.2.2-rc.5` and Node.js `24.x`:
+Requires DSH `0.2.2-rc.5` or `0.3.0` (`0.3.0-rc.x`) and Node.js `24.x` (`>=24.22.3` for DSH `0.3.0`):
 
 ```bash
 dsh plugin --profile web add dsh-superagent-fleet

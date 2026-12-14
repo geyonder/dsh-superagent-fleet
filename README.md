@@ -4,9 +4,9 @@
 
 [English README](README_EN.md) ｜ 中文文档
 
-[![Version](https://img.shields.io/badge/version-v0.9.0-blue)](#快速开始)
+[![Version](https://img.shields.io/badge/version-v0.11.0-blue)](#快速开始)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![DSH](https://img.shields.io/badge/DSH-%3E%3D0.2.2--rc.5-informational)](#快速开始)
+[![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20%7C%200.3.0-informational)](#快速开始)
 [![Runtime Dependencies](https://img.shields.io/badge/dependencies-zero-brightgreen)](#文档导航)
 [![Cross-Agent Memory](https://img.shields.io/badge/.memory%2F-DSH%20%7C%20Claude%20Code%20%7C%20Codex%20%7C%20Cursor%20%7C%20Antigravity-purple)](#3-跨工具通用的-memory-分层记忆可脱离-dsh-单独使用)
 [![Blog](https://img.shields.io/badge/blog-%E8%88%B8%E6%89%AC%E5%8F%B7-orange)](https://www.geyonder.com)
@@ -52,11 +52,16 @@
 配合仓库自带的无依赖脚本，**DSH、Claude Code、Codex、Cursor、Antigravity** 打开同一目录读写同一份记忆。
 
 - **自动记忆机制**：开新会话时有脚本检查目录并提醒按需读取；改完代码提交前，模型会顺手把现状和踩坑刷新好；聊出大方案时，会在回复末尾问一句要不要归档。目前落盘前还是会让你点一下确认（主要为了看清模型到底改了哪几行），实测下来主流模型改得挺稳，后续会加自动落库开关。
-- **真实自用实测**：本插件从 `v0.1` 写到 `v0.9.0`（107 个单测与集成测试、多次大重构，含 `v0.3` 一次性删掉 9 个状态机核心文件、以及 `v0.8.1` 果断回滚过度设计保持首页极简），全程靠这个插件自动管理的上下文，每次独立任务直接新开会话直接说。
+- **真实自用实测**：本插件从 `v0.1` 写到 `v0.11.0`（127 个单测与集成测试、多次大重构，含 `v0.3` 一次性删掉 9 个状态机核心文件、以及 `v0.8.1` 果断回滚过度设计保持首页极简），全程靠这个插件自动管理的上下文，每次独立任务直接新开会话直接说。
 
 ![Bot 中心查看项目 .memory/ 分层记忆与讨论归档](docs/assets/memory-workflow.png)
 
-### 4. `@Bot` 按需跨项目借脑
+### 4. 🧭 个人助理：独立思考大模型 + 跨仓记忆召回 + 防盲从诤友协议
+- **小脑与大脑解耦**：小模型（小脑）只管毫秒级意图路由；个人助理（大脑）运行在物理隔离的独立主场工作区（`global-memory/assistant/`），绑定独立的高智能思考模型，并直通宿主联网、本地浏览器及 DSH `0.3.0` 官方连接器。
+- **首轮全知 + 统一情景召回（`fleet_recall`）**：首轮 0ms 自动注入人本位核心记忆与各已接管项目实时脉冲（同时彻底剥离主控台跳转干扰）；借助 DSH `0.3.0` `ctx.sessionQuery` 冷读底座与零外部依赖的 `node:sqlite` FTS5 中文双字分词索引，一条 `fleet_recall` 即可跨已接管 `.memory/`、`episodes/`、`README/docs`、专家 Bot 与授权历史对话（含沙箱）检索或精读纯净轮次，并支持 30 天一键证据建档；`fleet_workspace_memory_read` 同步放宽至未开 `.memory/` 项目的 `README` / `docs` 安全下钻。
+- **快慢双轨沉淀与「诤友协议」**：人本位记忆采用 `4+1` 结构（`profile / focus / preferences / inbox` + `journal`），严格分离「清醒北极星准则 / 协作习惯与兴趣雷达 / 惯性盲区镜鉴」；偶发倾向经跨 `>=3` 次独立会话证据晋升，新冲动撞上 `Not Now` 红线或历史踩坑时温和踩刹车并先将灵感安全暂存 `inbox.md`，知情拍板后全力配合（Disagree & Commit）。空点 `🧭 个人助理` 默认续聊、`🧭 找助理盘点 / 助理建档` 草稿进框绝不代发。
+
+### 5. `@Bot` 按需跨项目借脑
 把日常通用经验整理成独立目录的**专家 Bot**，每个已接管项目本身也是可召唤的**项目 Bot**。在任意对话打 `@` 只注入**百字目录索引**，模型真正需要哪篇再调只读工具去翻；跨会话写回经验先出提案，确认后才落盘。
 
 > **为什么这套机制在 DSH 上特别顺手？** 闭源客户端用起来虽顺滑，但上下文塞了什么、工具怎么调、记忆何时触发全是黑盒。DSH 是完全开放的 Harness，上下文和运行机制全透明可调，才能把本地小模型路由、按需 `@Bot` 读取和 `.memory/` 揉成贴合自己习惯的工作流（详见 [灵感来源与设计取舍](docs/guides/landscape-and-philosophy.md)）。
@@ -76,7 +81,7 @@
 ## 快速开始
 
 ### 方式一：安装完整 DSH 插件
-需 DSH `>= 0.2.2-rc.5`、Node.js `24.x`：
+兼容 DSH `0.2.2-rc.5` 与 `0.3.0`（含 `0.3.0-rc.x`）、Node.js `24.x`（DSH `0.3.0` 需 `>=24.22.3`）：
 
 ```bash
 dsh plugin --profile web add dsh-superagent-fleet

@@ -4,17 +4,18 @@
 
 ![Superagent Fleet 主控台全景](https://raw.githubusercontent.com/geyonder/dsh-superagent-fleet/main/docs/assets/launchpad-overview.png)
 
-- **安装**：`dsh plugin --profile web add dsh-superagent-fleet`（DSH `>=0.2.2-rc.5`、Node.js `24.x`）
+- **安装**：`dsh plugin --profile web add dsh-superagent-fleet`（兼容 DSH `0.2.2-rc.5` 与 `0.3.0`，Node.js `24.x` / DSH `0.3.0` 需 `>=24.22.3`）
 - **仓库与完整文档**：[github.com/geyonder/dsh-superagent-fleet](https://github.com/geyonder/dsh-superagent-fleet)（[English README](https://github.com/geyonder/dsh-superagent-fleet/blob/main/README_EN.md)）
 - **作者博客**：[舸扬号（www.geyonder.com）](https://www.geyonder.com)
 - **协议**：[MIT](https://github.com/geyonder/dsh-superagent-fleet/blob/main/package/LICENSE)（零第三方运行时依赖）
 
-## 核心能力（v0.9.0）
+## 核心能力（v0.11.0）
 
 1. **多工作区主控台**：跨项目一屏收拢「等你确认 / 刚跑完未读 / 运行中」会话与 Git 未提交改动，手机端单手即可拍板；会话顶栏 `[🏠 Fleet]` 一键返回。
 2. **一句话智能路由与模型档案**：在主控台直接输入想法，自动进入对应工作区的原生会话；支持可扩展**模型档案（Model Profiles）**（4 核心档案 + 14 项预填模板）、**Fleet 全局兜底默认模型**与发射台明牌快速切模型（仅对当前新会话生效，不改全局默认；锁定工作区时自动走纯模型档案路由）。
 3. **跨工具通用 `.memory/` 记忆**：纯 Markdown 分层记忆（`NOW.md` / 架构 / 决策 / 踩坑 / 时间线），配合仓库自带 Skill 在 **DSH、Claude Code、Codex、Cursor、Antigravity** 间共用同一份记忆。
-4. **`@Bot` 按需召唤**：任意对话里 `@专家 Bot` 或 `@其他项目` 跨项目借脑（L0 轻指针按需读取，跨会话写回走确认提案）。
+4. **🧭 个人助理（独立思考大模型 + `fleet_recall` 统一召回 + 防盲从诤友协议）**：在独立 `global-memory/assistant/` 主场绑定高智能思考模型并直通宿主联网/浏览器/连接器；首轮 0ms 注入个人核心记忆与跨项目脉冲；通过 `fleet_recall`（`ctx.sessionQuery` 冷读 + 零外部依赖 `node:sqlite` FTS5）一次检索已接管记忆、`episodes/`、`README/docs`、专家 Bot 与授权历史对话并支持 30 天一键建档；`4+1` 记忆结构分离北极星准则、兴趣习惯（`>=3` 次证据晋升）与盲区镜鉴（`Not Now` + 诤友踩刹车），空点默认续聊、盘点草稿进框不代发。
+5. **`@Bot` 按需召唤**：任意对话里 `@专家 Bot` 或 `@其他项目` 跨项目借脑（L0 轻指针按需读取，跨会话写回走确认提案）。
 
 ![一句话语义路由演示](https://raw.githubusercontent.com/geyonder/dsh-superagent-fleet/main/docs/assets/smart-routing-demo.gif)
 
