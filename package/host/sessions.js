@@ -4,6 +4,7 @@
 // 运行状态优先读原生 sessionController.list()/state()；不使用内存 sessions.create
 // 冒充持久 Agent。本适配器只做形状收敛与有界输出，业务校验在 service.js。
 
+import path from 'node:path';
 import { normalizeModelCatalog } from './llm-router.js';
 
 const RUNTIME_VALUES = ['idle', 'running', 'waiting-user', 'disconnected', 'stale', 'unknown'];
@@ -33,6 +34,265 @@ export class SessionAdapter {
       throw new FleetSessionError('SESSION_SERVICE_UNAVAILABLE', 'sessionController is not available in this host context');
     }
     return controller;
+  }
+
+  getSessionQuery() {
+    try {
+      const sq = typeof this.ctx?.reflect?.get === 'function' ? this.ctx.reflect.get('sessionQuery') : null;
+      return sq && typeof sq.listSessions === 'function' ? sq : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async tryNativeSessionSearch({ query, allowedCwds = null, limit = 10 } = {}) {
+    const sq = this.getSessionQuery();
+    if (!sq || typeof sq.searchSessions !== 'function' || typeof query !== 'string' || !query.trim()) {
+      return { supported: false, reason: 'NO_SERVICE', items: [] };
+    }
+    try {
+      const sessionFilters = Array.isArray(allowedCwds) && allowedCwds.length > 0
+        ? [{ kind: 'cwd', values: allowedCwds.map((p) => path.resolve(p)) }]
+        : undefined;
+      const page = await sq.searchSessions({
+        query: query.trim(),
+        ...(sessionFilters ? { sessionFilters } : {}),
+        limit: Math.min(Math.max(Number(limit) || 10, 1), 30),
+      });
+      return { supported: true, items: Array.isArray(page?.items) ? page.items : [] };
+    } catch (err) {
+      return {
+        supported: false,
+        reason: err?.code ?? (String(err?.message ?? '').includes('SESSION_QUERY_SEARCH_DISABLED') ? 'SESSION_QUERY_SEARCH_DISABLED' : 'SEARCH_ERROR'),
+        items: [],
+      };
+    }
+  }
+
+  async listSessionsForRecall({ allowedCwds = null } = {}) {
+    const allowedSet = Array.isArray(allowedCwds)
+      ? new Set(allowedCwds.filter(Boolean).map((p) => path.resolve(p)))
+      : null;
+    const sq = this.getSessionQuery();
+    if (sq) {
+      try {
+        const records = typeof sq.filterSessions === 'function' && allowedSet && allowedSet.size > 0
+          ? await sq.filterSessions([{ kind: 'cwd', values: [...allowedSet] }], NEVER_ABORTED)
+          : await sq.listSessions(NEVER_ABORTED);
+        const filtered = (Array.isArray(records) ? records : []).filter((rec) => {
+          const cwd = rec?.header?.cwd;
+          if (typeof cwd !== 'string' || !cwd) return false;
+          if (rec?.header?.origin === 'subagent') return false;
+          if (!allowedSet) return true;
+          return allowedSet.has(path.resolve(cwd));
+        });
+        const titleMap = new Map();
+        if (filtered.length > 0 && typeof sq.readTitleSnapshots === 'function') {
+          try {
+            const titleObs = await sq.readTitleSnapshots(filtered.slice(0, 150).map((r) => r.header.id), NEVER_ABORTED);
+            for (const row of titleObs ?? []) {
+              if (row?.status === 'fulfilled') {
+                const text = row.value?.title?.text ?? row.value?.title?.title;
+                if (typeof text === 'string' && text.trim()) {
+                  titleMap.set(row.sessionId, text.trim());
+                }
+              }
+            }
+          } catch { /* 标题批量读取失败不阻塞列表 */ }
+        }
+        let liveMap = null;
+        try {
+          const liveList = await this.list();
+          liveMap = new Map(liveList.map((item) => [item.sessionId, item]));
+        } catch { liveMap = null; }
+
+        const out = [];
+        for (const rec of filtered) {
+          const h = rec.header ?? {};
+          if (!h.id) continue;
+          const live = liveMap?.get(h.id) ?? null;
+          if (live?.blank === true) continue;
+          const createdAtMs = Number(h.createdAt ?? 0) || 0;
+          const updatedAtMs = Number(live?.updatedAt ?? h.updatedAt ?? createdAtMs) || createdAtMs;
+          out.push({
+            sessionId: h.id,
+            cwd: h.cwd,
+            title: titleMap.get(h.id) ?? live?.title ?? h.title ?? null,
+            createdAtMs,
+            updatedAtMs,
+            live: Boolean(rec.live),
+            persisted: Boolean(rec.persisted),
+          });
+        }
+        out.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+        return out;
+      } catch { /* 回退到 sessionController.list */ }
+    }
+
+    const items = await this.list();
+    return items
+      .filter((item) => {
+        if (!item?.sessionId || item.blank === true || typeof item.cwd !== 'string' || !item.cwd) return false;
+        if (!allowedSet) return true;
+        return allowedSet.has(path.resolve(item.cwd));
+      })
+      .map((item) => ({
+        sessionId: item.sessionId,
+        cwd: item.cwd,
+        title: item.title ?? null,
+        createdAtMs: Number(item.updatedAt ?? 0) || 0,
+        updatedAtMs: Number(item.updatedAt ?? 0) || 0,
+        live: true,
+        persisted: true,
+      }))
+      .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+  }
+
+  async readSessionTurns(sessionId, { aroundSeq = null, maxTurns = 16, maxChars = 12000 } = {}) {
+    if (typeof sessionId !== 'string' || !sessionId) {
+      throw new FleetSessionError('INVALID_INPUT', 'sessionId is required');
+    }
+    const turnCap = Math.min(Math.max(Number(maxTurns) || 16, 2), 60);
+    const charCap = Math.min(Math.max(Number(maxChars) || 12000, 512), 48000);
+    const sq = this.getSessionQuery();
+    let header = null;
+    let rawEvents = null;
+    let title = null;
+
+    if (sq && typeof sq.readSurface === 'function') {
+      try {
+        const snap = await sq.readSurface(sessionId);
+        header = snap?.session ?? null;
+        rawEvents = Array.isArray(snap?.events) ? snap.events : null;
+        if (typeof sq.readTitle === 'function') {
+          const tSnap = await sq.readTitle(sessionId, NEVER_ABORTED).catch(() => null);
+          const tText = tSnap?.text ?? tSnap?.title;
+          if (typeof tText === 'string' && tText.trim()) title = tText.trim();
+        }
+      } catch {
+        rawEvents = null;
+      }
+    }
+
+    if (!Array.isArray(rawEvents)) {
+      const collected = [];
+      let beforeSeq;
+      for (let page = 0; page < 3; page += 1) {
+        const res = await this.events({ sessionId, beforeSeq, maxMessages: 200 });
+        const records = res?.records ?? [];
+        if (records.length === 0) break;
+        collected.push(...records.map((r) => r?.event ?? r).filter(Boolean));
+        if (!res?.hasMore) break;
+        const lowest = records[0]?.event?.seq ?? records[0]?.seq;
+        if (!Number.isInteger(lowest) || lowest <= 0) break;
+        beforeSeq = lowest;
+      }
+      collected.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+      rawEvents = collected;
+      if (!header) {
+        const meta = await this.get(sessionId).catch(() => null);
+        if (meta) header = { id: meta.sessionId, cwd: meta.cwd ?? null, title: meta.title ?? null };
+      }
+    }
+
+    const turns = [];
+    let pendingTools = [];
+    const pushTool = (name) => {
+      if (typeof name === 'string' && name.trim() && !pendingTools.includes(name.trim()) && pendingTools.length < 8) {
+        pendingTools.push(name.trim());
+      }
+    };
+
+    for (const ev of rawEvents) {
+      if (!ev || typeof ev.type !== 'string') continue;
+      if (ev.type === 'tool/call') {
+        pushTool(ev.data?.name);
+        continue;
+      }
+      if (ev.type === 'user/message') {
+        const src = ev.data?.source;
+        if (src?.kind === 'fleet-bot-recall' || src?.form === 'recall') continue;
+        const text = extractTextBlocks(ev.data?.content);
+        if (!text) continue;
+        pendingTools = [];
+        turns.push({
+          seq: Number.isInteger(ev.seq) ? ev.seq : null,
+          time: typeof ev.time === 'number' ? new Date(ev.time).toISOString() : null,
+          role: 'user',
+          text,
+        });
+        continue;
+      }
+      if (ev.type === 'assistant/message') {
+        const blocks = Array.isArray(ev.data?.message?.content) ? ev.data.message.content : [];
+        for (const blk of blocks) {
+          if (blk?.type === 'tool-call' || blk?.type === 'tool_use') {
+            pushTool(blk.name);
+          }
+        }
+        const text = extractTextBlocks(blocks);
+        if (!text && pendingTools.length === 0) continue;
+        turns.push({
+          seq: Number.isInteger(ev.seq) ? ev.seq : null,
+          time: typeof ev.time === 'number' ? new Date(ev.time).toISOString() : null,
+          role: 'assistant',
+          text: text || `[调用工具：${pendingTools.join(', ')}]`,
+          ...(pendingTools.length > 0 ? { toolsUsed: pendingTools.slice() } : {}),
+        });
+        pendingTools = [];
+      }
+    }
+
+    let selected = turns;
+    let truncated = false;
+    if (turns.length > turnCap) {
+      truncated = true;
+      if (Number.isInteger(aroundSeq)) {
+        let bestIdx = 0;
+        let bestDist = Infinity;
+        for (let i = 0; i < turns.length; i += 1) {
+          const d = turns[i].seq != null ? Math.abs(turns[i].seq - aroundSeq) : Infinity;
+          if (d < bestDist) {
+            bestDist = d;
+            bestIdx = i;
+          }
+        }
+        const half = Math.floor(turnCap / 2);
+        const start = Math.max(0, Math.min(turns.length - turnCap, bestIdx - half));
+        selected = turns.slice(start, start + turnCap);
+      } else {
+        const headCount = Math.min(2, Math.floor(turnCap / 3));
+        const tailCount = turnCap - headCount;
+        selected = [...turns.slice(0, headCount), ...turns.slice(turns.length - tailCount)];
+      }
+    }
+
+    const perMsgBudget = Math.max(240, Math.floor(charCap / Math.max(selected.length, 1)));
+    let remaining = charCap;
+    const boundedTurns = [];
+    for (const item of selected) {
+      if (remaining <= 64) {
+        truncated = true;
+        break;
+      }
+      const cap = Math.min(perMsgBudget, remaining);
+      let txt = item.text;
+      if (txt.length > cap) {
+        txt = `${txt.slice(0, Math.max(64, cap - 1))}…`;
+        truncated = true;
+      }
+      remaining -= txt.length;
+      boundedTurns.push({ ...item, text: txt });
+    }
+
+    return {
+      sessionId,
+      cwd: header?.cwd ?? null,
+      title: title ?? header?.title ?? null,
+      totalTurns: turns.length,
+      truncated,
+      turns: boundedTurns,
+    };
   }
 
   // 有界会话列表：原生 list() 按活跃度排序；此处只保留 Fleet 需要的字段。
@@ -417,6 +677,18 @@ export class SessionAdapter {
       return { state: 'failed', error: { code: error?.code ?? 'AGENT_CANCEL_FAILED', message: String(error?.message ?? error).slice(0, 400) } };
     }
   }
+}
+
+function extractTextBlocks(content) {
+  if (typeof content === 'string') return content.replace(/\r\n/g, '\n').trim();
+  if (!Array.isArray(content)) return '';
+  const parts = [];
+  for (const blk of content) {
+    if (blk?.type === 'text' && typeof blk.text === 'string' && blk.text.trim()) {
+      parts.push(blk.text.trim());
+    }
+  }
+  return parts.join('\n').replace(/\r\n/g, '\n').trim();
 }
 
 function isNotFound(error) {

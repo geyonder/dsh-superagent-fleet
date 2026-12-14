@@ -137,7 +137,7 @@ test('v0.10.0 FleetHome ensureAssistantScaffold：初始化薄记忆、不覆盖
   const home = new FleetHome({ root, now: () => new Date('2026-12-12T10:00:00.000Z') });
   await home.ensureSkeleton();
   const s0 = await home.readSettings();
-  assert.deepEqual(s0.assistant, { model: { mode: 'auto' } });
+  assert.deepEqual(s0.assistant, { model: { mode: 'auto' }, recall: { includeSandbox: true }, proactivity: { enabled: false } });
   assert.equal(s0.assistantAgentsVersion, null);
 
   const asstDir = home.effectiveAssistantPath(s0);
@@ -147,7 +147,7 @@ test('v0.10.0 FleetHome ensureAssistantScaffold：初始化薄记忆、不覆盖
     version: ASSISTANT_AGENTS_DOC_VERSION,
   });
   assert.equal(res1.agentsWritten, true);
-  assert.deepEqual(res1.createdDocs.sort(), ['focus.md', 'inbox.md', 'preferences.md']);
+  assert.deepEqual(res1.createdDocs.sort(), ['focus.md', 'inbox.md', 'preferences.md', 'profile.md']);
   assert.equal(existsSync(path.join(asstDir, 'AGENTS.md')), true);
 
   // 修改 focus.md 与 AGENTS.md 并再次调用，不应被覆盖
@@ -183,8 +183,8 @@ test('v0.10.0 FleetHome ensureAssistantScaffold：初始化薄记忆、不覆盖
   assert.match(await readFile(path.join(asstDir, 'AGENTS.md'), 'utf8'), /我的自定义助理规则/);
 
   // normalizeAssistantSettings 兜底校验
-  assert.deepEqual(normalizeAssistantSettings({ model: { mode: 'profile', profileId: 'missing' } }, []), { model: { mode: 'auto' } });
-  assert.deepEqual(normalizeAssistantSettings({ model: { mode: 'dsh' } }, []), { model: { mode: 'dsh' } });
+  assert.deepEqual(normalizeAssistantSettings({ model: { mode: 'profile', profileId: 'missing' } }, []), { model: { mode: 'auto' }, recall: { includeSandbox: true }, proactivity: { enabled: false } });
+  assert.deepEqual(normalizeAssistantSettings({ model: { mode: 'dsh' } }, []), { model: { mode: 'dsh' }, recall: { includeSandbox: true }, proactivity: { enabled: false } });
 });
 
 test('v0.10.0 resolveEffectiveSessionModel：个人助理 4 种模式与发射台显式覆盖', () => {
@@ -346,9 +346,11 @@ test('v0.10.0 端到端：个人助理会话启动、空白预设、三分法路
   const asstPath = service.home.effectiveAssistantPath(await service.home.readSettings());
   assert.equal(existsSync(path.join(asstPath, '.memory', 'focus.md')), true);
 
-  // 4. systemPrompt 名录对个人助理目录放行，对普通项目目录仍屏蔽
-  assert.match(service.readRouterDirectorySection({ agent: { session: { id: 'any', header: { cwd: asstPath } } } }), /Fleet 路由名录/);
+  // 4. v0.11.0 起主控台路由名录不再误注入个人助理，改为专属 fleet-assistant-briefing 注入
+  assert.equal(service.readRouterDirectorySection({ agent: { session: { id: 'any', header: { cwd: asstPath } } } }), '');
+  assert.match(service.readAssistantBriefingSection({ agent: { session: { id: 'any', header: { cwd: asstPath } } } }), /Fleet 个人助理上下文/);
   assert.equal(service.readRouterDirectorySection({ agent: { session: { id: 'any', header: { cwd: projDir } } } }), '');
+  assert.equal(service.readAssistantBriefingSection({ agent: { session: { id: 'any', header: { cwd: projDir } } } }), '');
 
   // 5. panelHome：assistant 目录不出现在业务 projects 列表，但助理会话正常出现在 activeSessions 并标记 isAssistant
   const home = await service.panelHome();

@@ -165,6 +165,9 @@ export function createBotPreStepHandler(service) {
   return async function handleBotPreStep({ agent, signal } = {}, next) {
     const decision = await next();
     if (!decision || decision.kind === 'reject' || signal?.aborted === true) return decision;
+    if (service?.isAssistantCwd?.(agent?.session?.header?.cwd)) {
+      await service.refreshAssistantBriefingCacheIfStale?.().catch(() => {});
+    }
     if (!Array.isArray(decision.messages) || decision.messages.length === 0) return decision;
 
     const hasCandidateText = decision.messages.some((msg) =>

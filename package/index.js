@@ -46,9 +46,11 @@ export function apply(ctx, config = {}) {
     }));
   }
 
-  // 主工作区极简路由名录（仅对主工作区会话注入，绝不污染其他工作区会话）。
+  // 主工作区极简路由名录（仅对主工作区会话注入，绝不污染其他工作区或个人助理会话）；
+  // 个人助理主场工作区注入专属高密度简报上下文（fleet-assistant-briefing）。
   if (ctx.systemPrompt && (typeof ctx.systemPrompt.section === 'function' || typeof ctx.systemPrompt.context === 'function')) {
     service.refreshRouterDirectoryCache().catch(() => {});
+    service.refreshAssistantBriefingCache().catch(() => {});
     const registerDirectory = typeof ctx.systemPrompt.context === 'function'
       ? ctx.systemPrompt.context.bind(ctx.systemPrompt)
       : ctx.systemPrompt.section.bind(ctx.systemPrompt);
@@ -56,6 +58,11 @@ export function apply(ctx, config = {}) {
       name: 'fleet-router-directory',
       order: 3140,
       text: (context) => service.readRouterDirectorySection(context),
+    }));
+    ctx.effect(() => registerDirectory({
+      name: 'fleet-assistant-briefing',
+      order: 3145,
+      text: (context) => service.readAssistantBriefingSection(context),
     }));
   }
 }

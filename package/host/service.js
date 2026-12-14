@@ -25,7 +25,9 @@ import {
   assistantAgentsDoc,
   assistantMemorySeedDocs,
   redactionRulesSeed,
+  extractMeaningfulAssistantBody,
 } from './templates.js';
+import { FleetRecallIndex } from './recall-index.js';
 import {
   FleetServiceError,
   atomicWriteAbs,
@@ -454,6 +456,8 @@ export class SuperagentFleetService {
     this.#routerDirectoryCache = { text: '', updatedAt: 0 };
     this.#routerDirectoryEntries = [];
     this.#routerDirectoryKey = '';
+    this.#assistantBriefingCache = { text: '', updatedAt: 0 };
+    this.#recallIndex = new FleetRecallIndex(this);
     this.#routeCache = new RouteCache({ now: () => this.now().getTime() });
     this.#routeLog = new RouteLog({ controlRoot: this.controlRoot, now: this.now });
     this.#pulseState = {
@@ -473,6 +477,8 @@ export class SuperagentFleetService {
   #routerDirectoryCache;
   #routerDirectoryEntries;
   #routerDirectoryKey;
+  #assistantBriefingCache;
+  #recallIndex;
   #routeCache;
   #routeLog;
   #pulseState;
@@ -1144,13 +1150,20 @@ export class SuperagentFleetService {
       if (typeof assistant !== 'object' || assistant === null || Array.isArray(assistant)) {
         throw new FleetServiceError('INVALID_INPUT', 'assistant must be an object');
       }
-      next.assistant = normalizeAssistantSettings(assistant, next.modelRouting.profiles);
+      const mergedAssistant = {
+        ...current.assistant,
+        ...assistant,
+        ...(assistant.recall !== undefined ? { recall: { ...(current.assistant?.recall ?? {}), ...(assistant.recall ?? {}) } } : {}),
+        ...(assistant.proactivity !== undefined ? { proactivity: { ...(current.assistant?.proactivity ?? {}), ...(assistant.proactivity ?? {}) } } : {}),
+      };
+      next.assistant = normalizeAssistantSettings(mergedAssistant, next.modelRouting.profiles);
       routingChanged = true;
     }
     const saved = await this.home.writeSettings(next);
     if (routingChanged) {
       this.#routeCache.clear();
     }
+    await this.refreshAssistantBriefingCache().catch(() => {});
     return { ok: true, settings: saved };
   }
 
@@ -1898,6 +1911,7 @@ export class SuperagentFleetService {
     if (useAssistant === true || workspaceId === 'assistant') {
       workspaceExplicitlyLocked = !preRouted;
       target = await this.#ensureAssistantWorkspace(settings);
+      await this.refreshAssistantBriefingCache().catch(() => {});
       isPureNav = preRouted?.isPureNav !== undefined ? Boolean(preRouted.isPureNav) : cleanText.length === 0;
       matchReason = typeof preRouted?.matchReason === 'string' ? preRouted.matchReason : 'assistant';
       if (preRouted?.routerDegraded) {
@@ -1979,6 +1993,7 @@ export class SuperagentFleetService {
         routedProfileId = routed.modelSource === 'router-profile' ? (routed.profileId ?? null) : null;
       } else if (routed.kind === 'assistant') {
         target = await this.#ensureAssistantWorkspace(settings);
+        await this.refreshAssistantBriefingCache().catch(() => {});
         isPureNav = routed.isPureNav;
         matchReason = routed.matchReason;
         routedTier = routed.modelSource === 'router-profile' ? (routed.tier ?? null) : null;
@@ -2369,10 +2384,22 @@ export class SuperagentFleetService {
     }
 
     const cleanDoc = typeof doc === 'string' ? doc.trim() : '';
+    const wsReal = await stat(wsPath).then(() => wsPath).catch(() => wsPath);
+    const listSubMd = async (subDir, max = 30) => {
+      if (!existsSync(subDir)) return [];
+      const entries = await readdir(subDir, { withFileTypes: true }).catch(() => []);
+      return entries
+        .filter((e) => e.isFile() && e.name.endsWith('.md'))
+        .map((e) => e.name)
+        .sort()
+        .slice(0, max);
+    };
+
     if (!cleanDoc) {
       const memDir = path.join(wsPath, '.memory');
       const files = [];
-      let episodesCount = 0;
+      let episodesFiles = [];
+      let journalFiles = [];
       if (existsSync(memDir)) {
         const entries = await readdir(memDir, { withFileTypes: true }).catch(() => []);
         for (const ent of entries) {
@@ -2386,22 +2413,80 @@ export class SuperagentFleetService {
           });
         }
         files.sort((a, b) => a.name.localeCompare(b.name));
-        const epDir = path.join(memDir, 'episodes');
-        if (existsSync(epDir)) {
-          const epEntries = await readdir(epDir, { withFileTypes: true }).catch(() => []);
-          episodesCount = epEntries.filter((e) => e.isFile() && e.name.endsWith('.md')).length;
-        }
+        episodesFiles = await listSubMd(path.join(memDir, 'episodes'), 30);
+        journalFiles = await listSubMd(path.join(memDir, 'journal'), 20);
       }
       const nowDigest = await readWorkspaceNowDigest(wsPath).catch(() => null);
+
+      let hasReadme = false;
+      let readmeDigest = null;
+      let packageSummary = null;
+      let docsFiles = [];
+      if (!isAssistantTarget && wsReal) {
+        const rootEnts = await readdir(wsPath, { withFileTypes: true }).catch(() => []);
+        const readmeEnt = rootEnts.find((e) => e.isFile() && e.name.toLowerCase() === 'readme.md');
+        if (readmeEnt) {
+          hasReadme = true;
+          const rd = await readBotDirectoryDoc(wsPath, readmeEnt.name, { maxChars: 600, maxCap: 1200 }).catch(() => null);
+          if (rd?.content) {
+            readmeDigest = await this.redactText(rd.content, { maxChars: 600 });
+          }
+        }
+        const pkgEnt = rootEnts.find((e) => e.isFile() && e.name === 'package.json');
+        if (pkgEnt) {
+          const pk = await readBotDirectoryDoc(wsPath, 'package.json', { maxChars: 8192, maxCap: 16384 }).catch(() => null);
+          if (pk?.content) {
+            try {
+              const parsed = JSON.parse(pk.content);
+              packageSummary = {
+                name: typeof parsed.name === 'string' ? parsed.name : null,
+                version: typeof parsed.version === 'string' ? parsed.version : null,
+                description: typeof parsed.description === 'string' ? await this.redactText(parsed.description, { maxChars: 300 }) : null,
+                scripts: parsed.scripts && typeof parsed.scripts === 'object' ? Object.keys(parsed.scripts).slice(0, 15) : [],
+                dependencies: parsed.dependencies && typeof parsed.dependencies === 'object' ? Object.keys(parsed.dependencies).slice(0, 20) : [],
+              };
+            } catch { /* 非标准 JSON 跳过 */ }
+          }
+        }
+        const docsDir = path.join(wsPath, 'docs');
+        if (existsSync(docsDir)) {
+          const walkDocs = async (dir, depth) => {
+            if (docsFiles.length >= 20 || depth > 2) return;
+            const ents = await readdir(dir, { withFileTypes: true }).catch(() => []);
+            ents.sort((a, b) => a.name.localeCompare(b.name));
+            for (const ent of ents) {
+              if (docsFiles.length >= 20) break;
+              if (ent.name.startsWith('.')) continue;
+              const full = path.join(dir, ent.name);
+              if (ent.isDirectory() && depth < 2) {
+                await walkDocs(full, depth + 1);
+              } else if (ent.isFile() && ent.name.toLowerCase().endsWith('.md')) {
+                docsFiles.push(`docs/${path.relative(docsDir, full).replace(/\\/g, '/')}`);
+              }
+            }
+          };
+          await walkDocs(docsDir, 1);
+        }
+      }
+
       return {
         ok: true,
         workspaceId: wsIdOut,
         workspaceName: wsName,
         doc: null,
+        hasMemory: existsSync(memDir),
         hasAgentsMd: existsSync(path.join(wsPath, 'AGENTS.md')),
         files,
-        episodesCount,
+        episodesCount: episodesFiles.length,
+        episodesFiles,
+        ...(journalFiles.length > 0 ? { journalFiles } : {}),
         nowDigest,
+        ...(!isAssistantTarget ? {
+          hasReadme,
+          readmeDigest,
+          packageSummary,
+          docsFiles,
+        } : {}),
       };
     }
 
@@ -2452,15 +2537,54 @@ export class SuperagentFleetService {
       }
     };
 
-    if (cleanDoc === 'AGENTS.md') {
-      return wrapRead(wsPath, 'AGENTS.md', () => 'AGENTS.md');
+    const normClean = cleanDoc.replace(/^(\.\/)+/, '').replace(/\\/g, '/');
+    if (normClean.includes('\0') || path.isAbsolute(normClean) || normClean.split('/').some((seg) => seg === '..' || seg === '.env' || seg.startsWith('.env.'))) {
+      throw new FleetServiceError('INVALID_INPUT', `invalid or unsafe doc path: ${cleanDoc}`);
+    }
+    const upperClean = normClean.toUpperCase();
+    if (upperClean === 'AGENTS.MD' || upperClean === 'CLAUDE.MD' || upperClean === 'README.MD') {
+      const rootEnts = await readdir(wsPath, { withFileTypes: true }).catch(() => []);
+      const hit = rootEnts.find((e) => e.name.toLowerCase() === normClean.toLowerCase());
+      return wrapRead(wsPath, hit ? hit.name : normClean, (d) => d);
+    }
+
+    if (normClean === 'package.json') {
+      const rawPkg = await wrapRead(wsPath, 'package.json', () => 'package.json');
+      try {
+        const parsed = JSON.parse(rawPkg.content);
+        const safeObj = {
+          name: parsed.name ?? null,
+          version: parsed.version ?? null,
+          description: parsed.description ?? null,
+          type: parsed.type ?? null,
+          main: parsed.main ?? null,
+          engines: parsed.engines ?? null,
+          scripts: parsed.scripts && typeof parsed.scripts === 'object' ? Object.keys(parsed.scripts) : [],
+          dependencies: parsed.dependencies && typeof parsed.dependencies === 'object' ? Object.keys(parsed.dependencies) : [],
+          devDependencies: parsed.devDependencies && typeof parsed.devDependencies === 'object' ? Object.keys(parsed.devDependencies) : [],
+        };
+        rawPkg.content = await this.redactText(JSON.stringify(safeObj, null, 2), { maxChars: cap });
+      } catch { /* 非标准截断内容保留原脱敏文本 */ }
+      return rawPkg;
+    }
+
+    if (normClean.toLowerCase().startsWith('docs/')) {
+      const subDoc = normClean.slice('docs/'.length);
+      if (!subDoc || !subDoc.toLowerCase().endsWith('.md')) {
+        throw new FleetServiceError('INVALID_INPUT', 'docs/ only supports reading markdown files');
+      }
+      const docsDir = path.join(wsPath, 'docs');
+      if (!existsSync(docsDir)) {
+        throw new FleetServiceError('DOC_NOT_FOUND', `docs directory not found for ${wsName}`);
+      }
+      return wrapRead(docsDir, subDoc, (d) => `docs/${d}`);
     }
 
     const memDir = path.join(wsPath, '.memory');
     if (!existsSync(memDir)) {
       throw new FleetServiceError('DOC_NOT_FOUND', `.memory directory not found for ${wsName}`);
     }
-    const rel = cleanDoc.replace(/^(\.\/)+/, '').replace(/^\.memory[\\/]+/i, '');
+    const rel = normClean.replace(/^\.memory\//i, '');
     if (!rel) {
       throw new FleetServiceError('INVALID_INPUT', `invalid doc path: ${cleanDoc}`);
     }
@@ -2621,6 +2745,15 @@ export class SuperagentFleetService {
       }
       const settings = await this.home.readSettings();
       const { workspaceId, isSandbox, isAssistant } = this.#resolveWorkspaceForCwd(info.cwd, settings);
+      if (isAssistant) {
+        await this.home.ensureAssistantScaffold({
+          agentsText: assistantAgentsDoc({ assistantDir: this.home.effectiveAssistantPath(settings), controlDir: this.controlRoot }),
+          seedDocs: assistantMemorySeedDocs(),
+          version: ASSISTANT_AGENTS_DOC_VERSION,
+          settings,
+        }).catch(() => {});
+        this.refreshAssistantBriefingCache().catch(() => {});
+      }
       const resolved = resolveEffectiveSessionModel({
         modelRouting: settings.modelRouting,
         targetWorkspaceId: workspaceId,
@@ -2820,6 +2953,7 @@ export class SuperagentFleetService {
         this.#routerDirectoryKey = entriesKey;
         this.#routeCache.clear();
       }
+      await this.refreshAssistantBriefingCache().catch(() => {});
     } catch { /* 静默 */ }
   }
 
@@ -2827,11 +2961,307 @@ export class SuperagentFleetService {
     const cwd = context?.agent?.session?.header?.cwd;
     if (typeof cwd !== 'string' || cwd.length === 0) return '';
     const resolvedCwd = path.resolve(cwd);
-    const assistantRoot = this.#assistantRootCache ?? path.resolve(this.home.effectiveAssistantPath(null));
-    if (resolvedCwd !== this.#canonicalControlRoot() && resolvedCwd !== assistantRoot) return '';
+    if (resolvedCwd !== this.#canonicalControlRoot()) return '';
     const sessionId = context?.agent?.session?.id;
     if (typeof sessionId === 'string' && this.isInternalSession(sessionId)) return '';
     return this.#routerDirectoryCache.text;
+  }
+
+  isAssistantCwd(cwd) {
+    if (typeof cwd !== 'string' || cwd.length === 0) return false;
+    const assistantRoot = this.#assistantRootCache ?? path.resolve(this.home.effectiveAssistantPath(null));
+    return path.resolve(cwd) === assistantRoot;
+  }
+
+  async inspectAssistantColdStart(assistantPath = null) {
+    const targetDir = assistantPath || this.home.effectiveAssistantPath(await this.home.readSettings().catch(() => null));
+    const memDir = path.join(targetDir, '.memory');
+    const hasMeaningfulContent = async (fileName) => {
+      const p = path.join(memDir, fileName);
+      if (!existsSync(p)) return false;
+      try {
+        const text = await readFile(p, 'utf8');
+        return Boolean(extractMeaningfulAssistantBody(text));
+      } catch {
+        return false;
+      }
+    };
+    const hasProfile = await hasMeaningfulContent('profile.md');
+    const hasFocus = await hasMeaningfulContent('focus.md');
+    return !hasProfile && !hasFocus;
+  }
+
+  async refreshAssistantBriefingCacheIfStale(maxAgeMs = 15_000) {
+    if (Date.now() - (this.#assistantBriefingCache.updatedAt || 0) > maxAgeMs) {
+      await this.refreshAssistantBriefingCache().catch(() => {});
+    }
+  }
+
+  async refreshAssistantBriefingCache() {
+    try {
+      const settings = await this.home.readSettings();
+      const assistantPath = this.home.effectiveAssistantPath(settings);
+      this.#assistantRootCache = path.resolve(assistantPath);
+      const memDir = path.join(assistantPath, '.memory');
+      const isColdStart = await this.inspectAssistantColdStart(assistantPath);
+
+      const sections = ['[Fleet 个人助理上下文（实时注入，勿复读，直接结合此状态判断与决策）]'];
+
+      if (isColdStart) {
+        sections.push([
+          '## 冷启动提示',
+          '- 用户尚无个人画像与主线记录（仍为初始模板）。首次对话请主动建议执行一次 `fleet_recall({ mode: "bootstrap_digest" })`，基于近 30 天各项目与会话真实证据生成画像/主线/红线草稿供确认。',
+        ].join('\n'));
+      } else {
+        const memParts = [];
+        for (const [fname, label, cap] of [
+          ['profile.md', 'Profile', 520],
+          ['focus.md', 'Focus', 620],
+          ['preferences.md', 'Preferences', 720],
+          ['inbox.md', 'Inbox', 480],
+        ]) {
+          const fpath = path.join(memDir, fname);
+          if (!existsSync(fpath)) continue;
+          const raw = await readFile(fpath, 'utf8').catch(() => '');
+          const compact = extractMeaningfulAssistantBody(raw);
+          if (!compact) continue;
+          const redacted = await this.redactText(compact, { maxChars: cap });
+          memParts.push(`### ${label}\n${redacted}`);
+        }
+
+        const jDir = path.join(memDir, 'journal');
+        if (existsSync(jDir)) {
+          const jFiles = (await readdir(jDir).catch(() => [])).filter((n) => n.endsWith('.md')).sort();
+          if (jFiles.length > 0) {
+            const latestJ = await readFile(path.join(jDir, jFiles[jFiles.length - 1]), 'utf8').catch(() => '');
+            const bullets = latestJ.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith('- ')).slice(-3);
+            if (bullets.length > 0) {
+              memParts.push(`### 近期纪要（${jFiles[jFiles.length - 1]}）\n${await this.redactText(bullets.join('\n'), { maxChars: 420 })}`);
+            }
+          }
+        }
+        if (memParts.length > 0) {
+          sections.push(`## 人本位记忆摘要\n${memParts.join('\n')}`);
+        }
+      }
+
+      const home = await this.panelHome().catch(() => null);
+      const adopted = (home?.projects ?? []).filter((p) => p.adopted).slice(0, 12);
+      if (adopted.length > 0) {
+        const lines = [];
+        for (const p of adopted) {
+          const flags = [];
+          if (p.runningCount > 0) flags.push(`${p.runningCount}运行`);
+          if (p.pulse?.dirtyCount > 0) flags.push(`${p.pulse.dirtyCount}未提交`);
+          const stale = await pulseOps.inspectNowStaleAfterCommit(p.path, p.pulse?.lastCommitAt ?? null).catch(() => false);
+          if (stale) flags.push('NOW滞后');
+          const prof = p.routingProfile ? `（${String(p.routingProfile).slice(0, 40)}）` : '';
+          const nowHead = p.nowDigest?.summaryItems?.[0]
+            ? `｜${await this.redactText(String(p.nowDigest.summaryItems[0]).slice(0, 80))}`
+            : '';
+          lines.push(`- ${p.title} [${p.id}]${prof}${flags.length > 0 ? `｜${flags.join('/')}` : ''}${nowHead}`);
+        }
+        sections.push(`## 已接管项目实时脉冲\n${lines.join('\n')}`);
+      }
+
+      const waitingSessions = (home?.activeSessions ?? []).filter((s) => s.waitingUser).slice(0, 3);
+      if (waitingSessions.length > 0) {
+        sections.push('## 待用户拍板会话\n' + waitingSessions.map((s) => `- [${s.workspaceName}] ${s.title}${s.pendingQuestion ? `：${String(s.pendingQuestion).slice(0, 90)}` : ''}`).join('\n'));
+      }
+
+      const bots = await this.home.listBots().catch(() => []);
+      const experts = bots.filter((b) => b.kind === 'expert').slice(0, 8);
+      if (experts.length > 0) {
+        sections.push(`## 跨项目专家 Bot\n${experts.map((b) => `@${b.name}`).join('、')}`);
+      }
+
+      const state = await this.home.readAssistantState();
+      if (this.sessions && typeof this.sessions.listSessionsForRecall === 'function') {
+        const allowedCwds = [
+          this.#assistantRootCache,
+          ...(settings.assistant?.recall?.includeSandbox !== false ? [path.resolve(this.home.effectiveSandboxPath(settings))] : []),
+          ...adopted.map((p) => p.path).filter(Boolean),
+        ];
+        const recent = await this.sessions.listSessionsForRecall({ allowedCwds }).catch(() => []);
+        const newCount = recent.filter((s) => Number(s.updatedAtMs || 0) > state.lastProcessedSessionAt).length;
+        if (newCount >= 3) {
+          sections.push(`## 跨仓水位差提示\n- 距上次记忆水位已有 ${newCount} 个跨项目/沙箱更新会话，可按需调用 \`fleet_recall({ mode: "user_signals_since_cursor" })\` 提炼近期偏好与兴趣信号。`);
+        }
+      }
+
+      let finalText = sections.join('\n\n');
+      if (finalText.length > 4096) {
+        finalText = `${finalText.slice(0, 4050)}\n…（上下文已按 4KB 截断，需要更多细节请调 fleet_recall 或 fleet_workspace_memory_read）`;
+      }
+      this.#assistantBriefingCache = { text: finalText, updatedAt: Date.now() };
+      return finalText;
+    } catch {
+      return this.#assistantBriefingCache.text;
+    }
+  }
+
+  readAssistantBriefingSection(context) {
+    const cwd = context?.agent?.session?.header?.cwd;
+    if (typeof cwd !== 'string' || cwd.length === 0) return '';
+    if (!this.isAssistantCwd(cwd)) return '';
+    const sessionId = context?.agent?.session?.id;
+    if (typeof sessionId === 'string' && this.isInternalSession(sessionId)) return '';
+    return this.#assistantBriefingCache.text;
+  }
+
+  async getAssistantStatus() {
+    const settings = await this.home.readSettings();
+    const assistantPath = this.home.effectiveAssistantPath(settings);
+    const isColdStart = await this.inspectAssistantColdStart(assistantPath);
+    const state = await this.home.readAssistantState();
+    return {
+      ok: true,
+      assistantPath,
+      isColdStart,
+      agentsVersion: settings.assistantAgentsVersion ?? null,
+      agentsDocCurrent: ASSISTANT_AGENTS_DOC_VERSION,
+      recall: settings.assistant?.recall ?? { includeSandbox: true },
+      proactivity: settings.assistant?.proactivity ?? { enabled: false },
+      state,
+    };
+  }
+
+  async recallAssistantMemory({
+    mode = null,
+    query = null,
+    sessionId = null,
+    scopes = null,
+    workspaceId = null,
+    days = null,
+    aroundSeq = null,
+    maxTurns = 16,
+    maxChars = 12000,
+    limit = 10,
+    advanceCursor = false,
+    callerSessionId = null,
+  } = {}) {
+    const resolvedMode = typeof mode === 'string' && mode.trim()
+      ? mode.trim()
+      : (typeof sessionId === 'string' && sessionId.trim() ? 'read_session' : 'search');
+
+    if (resolvedMode === 'read_session') {
+      const sid = typeof sessionId === 'string' ? sessionId.trim() : '';
+      if (!sid) {
+        throw new FleetServiceError('INVALID_INPUT', 'sessionId is required for read_session');
+      }
+      const sessions = this.requireSessions();
+      const settings = await this.home.readSettings();
+      const assistantCanon = path.resolve(this.home.effectiveAssistantPath(settings));
+      const sandboxCanon = path.resolve(this.home.effectiveSandboxPath(settings));
+      const expertsRoot = path.resolve(this.home.effectiveGlobalMemoryRoot(settings), 'experts');
+      const includeSandbox = settings.assistant?.recall?.includeSandbox !== false;
+
+      const discovered = await this.listDiscoveredWorkspaces();
+      const allowedCwdMeta = new Map();
+      allowedCwdMeta.set(assistantCanon, { workspaceId: 'assistant', workspaceName: '个人助理' });
+      if (includeSandbox) {
+        allowedCwdMeta.set(sandboxCanon, { workspaceId: 'sandbox', workspaceName: 'fleet-sandbox' });
+      }
+      for (const ws of discovered) {
+        if (ws.adopted && ws.path) {
+          allowedCwdMeta.set(path.resolve(ws.path), {
+            workspaceId: ws.id,
+            workspaceName: ws.title || path.basename(ws.path),
+          });
+        }
+      }
+      for (const bot of await this.home.listBots().catch(() => [])) {
+        if (bot.kind === 'expert' && bot.workspacePath) {
+          const bDir = path.resolve(bot.workspacePath);
+          if (bDir.startsWith(expertsRoot + path.sep)) {
+            allowedCwdMeta.set(bDir, { workspaceId: `bot:${bot.id}`, workspaceName: `@${bot.name}` });
+          }
+        }
+      }
+
+      let meta = null;
+      if (typeof sessions.listSessionsForRecall === 'function') {
+        const all = await sessions.listSessionsForRecall().catch(() => []);
+        meta = all.find((x) => x.sessionId === sid) ?? null;
+      }
+      if (!meta && typeof sessions.get === 'function') {
+        meta = await sessions.get(sid).catch(() => null);
+      }
+      let turnData = null;
+      let rawCwd = meta?.cwd ?? null;
+      if (!rawCwd) {
+        turnData = await sessions.readSessionTurns(sid, { aroundSeq, maxTurns, maxChars }).catch(() => null);
+        rawCwd = turnData?.cwd ?? null;
+      }
+      if (!rawCwd) {
+        throw new FleetServiceError('SESSION_NOT_FOUND', `session not found: ${sid}`);
+      }
+      const wsMeta = allowedCwdMeta.get(path.resolve(rawCwd));
+      if (!wsMeta) {
+        throw new FleetServiceError('WORKSPACE_NOT_ADOPTED', '该会话所属工作区尚未接管，拒绝跨区读取历史对话');
+      }
+
+      const finalTurns = turnData ?? await sessions.readSessionTurns(sid, { aroundSeq, maxTurns, maxChars });
+      const redactedTurns = [];
+      for (const item of finalTurns.turns ?? []) {
+        redactedTurns.push({
+          ...item,
+          text: await this.redactText(item.text),
+        });
+      }
+      return {
+        ok: true,
+        mode: 'read_session',
+        sessionId: sid,
+        workspaceId: wsMeta.workspaceId,
+        workspaceName: wsMeta.workspaceName,
+        title: finalTurns.title ? await this.redactText(finalTurns.title) : null,
+        totalTurns: finalTurns.totalTurns ?? redactedTurns.length,
+        truncated: Boolean(finalTurns.truncated),
+        turns: redactedTurns,
+      };
+    }
+
+    if (resolvedMode === 'bootstrap_digest') {
+      const digest = await this.#recallIndex.buildBootstrapDigest({ days: days ?? 30 });
+      if (advanceCursor === true) {
+        const cur = await this.home.readAssistantState();
+        await this.home.writeAssistantState({
+          lastBootstrapAt: this.now().toISOString(),
+          lastProcessedSessionAt: Math.max(cur.lastProcessedSessionAt, digest.maxSessionUpdatedAtMs || 0),
+        });
+        this.refreshAssistantBriefingCache().catch(() => {});
+      }
+      return digest;
+    }
+
+    if (resolvedMode === 'user_signals_since_cursor') {
+      const state = await this.home.readAssistantState();
+      const res = await this.#recallIndex.buildUserSignalsSinceCursor({
+        cursorMs: state.lastProcessedSessionAt,
+        limit: limit ?? 25,
+        excludeSessionId: callerSessionId,
+      });
+      if (advanceCursor === true && res.maxUpdatedAtMs > state.lastProcessedSessionAt) {
+        await this.home.writeAssistantState({ lastProcessedSessionAt: res.maxUpdatedAtMs });
+        this.refreshAssistantBriefingCache().catch(() => {});
+      }
+      return res;
+    }
+
+    if (resolvedMode === 'search') {
+      const cleanQuery = typeof query === 'string' ? query.trim() : '';
+      if (!cleanQuery) {
+        throw new FleetServiceError('INVALID_INPUT', 'query is required for recall search');
+      }
+      return this.#recallIndex.search({ query: cleanQuery, scopes, workspaceId, days, limit });
+    }
+
+    throw new FleetServiceError('INVALID_INPUT', `unsupported recall mode: ${resolvedMode}`);
+  }
+
+  async closeRecallIndex() {
+    await this.#recallIndex.close();
   }
 
   // ---------- Bot 与记忆操作委托 ----------

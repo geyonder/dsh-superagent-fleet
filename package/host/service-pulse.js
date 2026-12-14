@@ -108,6 +108,7 @@ export async function panelHome(svc) {
   const latestSessionByWs = new Map();
   const latestActivityByWs = new Map();
   const runningCountByWs = new Map();
+  let assistantLatestSessionId = null;
   if (svc.sessions && typeof svc.sessions.list === 'function') {
     let rawList = [];
     try {
@@ -127,6 +128,9 @@ export async function panelHome(svc) {
 
     for (const s of candidates) {
       const cwdCanon = typeof s.cwd === 'string' ? path.resolve(s.cwd) : null;
+      if (!assistantLatestSessionId && cwdCanon === assistantCanon) {
+        assistantLatestSessionId = s.sessionId;
+      }
       const ws = sessionToWs.get(s.sessionId) ?? (cwdCanon ? pathToWs.get(cwdCanon) : null);
       const wsId = ws?.id ?? null;
       if (wsId && !latestSessionByWs.has(wsId)) {
@@ -289,6 +293,9 @@ export async function panelHome(svc) {
     }
   }
 
+  const assistantColdStart = typeof svc.inspectAssistantColdStart === 'function'
+    ? await svc.inspectAssistantColdStart(assistantPath).catch(() => false)
+    : false;
   const advisor = await readAdvisorSnapshot(svc.controlRoot);
   const modelCatalog = (svc.sessions && typeof svc.sessions.modelCatalog === 'function')
     ? await svc.sessions.modelCatalog().catch(() => null)
@@ -305,6 +312,8 @@ export async function panelHome(svc) {
     sandboxWorkspacePath: svc.home.effectiveSandboxPath(settings),
     assistantWorkspacePath: assistantPath,
     assistantWorkspaceId: assistantWs?.id ?? null,
+    assistantLatestSessionId,
+    assistantColdStart,
     assistant: settings.assistant,
     router,
     botCount: bots.length,
@@ -660,6 +669,7 @@ export async function pulseRefresh(svc, state) {
       workspaces: facts,
     };
     await writePulseSnapshot(svc.controlRoot, snapshot);
+    await svc.refreshAssistantBriefingCache?.().catch(() => {});
     return { ok: true, snapshot };
   } finally {
     state.refreshing = false;

@@ -102,9 +102,11 @@ export const ROUTES = [
   { method: 'POST', path: '/api/superagent-fleet/fleet-bot/create/confirm', handler: (s, b) => s.confirmBotCreation(b) },
   { method: 'POST', path: '/api/superagent-fleet/fleet-bot/create/reject', handler: (s, b) => s.rejectBotCreation(b) },
 
-  // 项目事实脉搏
+  // 项目事实脉搏与个人助理召回
   { method: 'POST', path: '/api/superagent-fleet/pulse/refresh', handler: (s) => s.pulseRefresh() },
   { method: 'GET', path: '/api/superagent-fleet/pulse', handler: (s) => s.pulseSnapshot() },
+  { method: 'GET', path: '/api/superagent-fleet/assistant/status', handler: (s) => s.getAssistantStatus() },
+  { method: 'POST', path: '/api/superagent-fleet/assistant/recall', handler: (s, b) => s.recallAssistantMemory(b) },
 ];
 
 export function buildRouteTable(service) {

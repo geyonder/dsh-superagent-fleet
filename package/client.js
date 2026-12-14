@@ -3861,7 +3861,7 @@ window.__ModuleLoader__.load({
       return tail.length > 22 ? `${tail.slice(0, 20)}…` : tail;
     }
 
-    function OmniLauncher({ t, projects, bots, experts, modelRouting, modelCatalog, assistant, assistantWorkspaceId, showMessage, onLaunched }) {
+    function OmniLauncher({ t, projects, bots, experts, modelRouting, modelCatalog, assistant, assistantWorkspaceId, assistantLatestSessionId, assistantColdStart, showMessage, onLaunched }) {
       const [selectedTarget, setSelectedTarget] = React.useState('smart'); // 'smart' | 'assistant' | 'sandbox' | workspaceId
       const [attachedBotId, setAttachedBotId] = React.useState('');
       const [text, setText] = React.useState('');
@@ -4383,7 +4383,10 @@ window.__ModuleLoader__.load({
       if (pending) {
         submitLabel = t('launcherLaunching');
       } else if (selectedTarget === 'assistant') {
-        submitLabel = cleanText ? t('launcherSubmitAssistant') : t('launcherOpenAssistant');
+        if (cleanText) submitLabel = t('launcherSubmitAssistant');
+        else if (assistantColdStart) submitLabel = t('launcherBootstrapAssistant');
+        else if (assistantLatestSessionId) submitLabel = t('launcherResumeAssistant');
+        else submitLabel = t('launcherOpenAssistant');
       } else if (selectedTarget === 'sandbox') {
         submitLabel = cleanText ? t('launcherSubmitSandbox') : t('launcherOpenSandbox');
       } else if (lockedWorkspace) {
@@ -4416,6 +4419,37 @@ window.__ModuleLoader__.load({
       async function launchOnce({ overrideTarget = null, draftOnly = false, forceSelect = false } = {}) {
         const target = overrideTarget ?? selectedTarget;
         const clean = text.trim();
+
+        // 空输入点选个人助理：已建档且有近期会话则默认续聊，冷启动则带建档草稿进框
+        if (!clean && target === 'assistant' && !draftOnly) {
+          if (assistantLatestSessionId && !assistantColdStart) {
+            navigateToSession(assistantLatestSessionId, {
+              workspaceId: assistantWorkspaceId,
+              workspaceName: t('headerAssistantLabel'),
+            }, showMessage);
+            return;
+          }
+          if (assistantColdStart) {
+            setPending(true);
+            setCandidates(null);
+            setModelPopoverOpen(false);
+            try {
+              const res = await api('launch', {
+                method: 'POST',
+                body: { useAssistant: true, text: t('assistantBootstrapDraftPrompt'), draftOnly: true },
+              });
+              if (res?.mode === 'blank' && res.workspaceId) {
+                navigateToWorkspaceBlank(res.workspaceId, res.draftPrompt ?? '', showMessage, blankModelHintFromResult(res));
+              }
+              onLaunched?.();
+            } catch (e) {
+              showMessage(`${e.code ?? 'LAUNCH_FAILED'}: ${e.message}`, 'error');
+            } finally {
+              setPending(false);
+            }
+            return;
+          }
+        }
 
         // 选定了具体工作区（或已登记的个人助理）且输入框为空 → 0ms 直接切进空白会话
         if (!clean && target !== 'smart' && target !== 'sandbox' && (target !== 'assistant' || assistantWorkspaceId)) {
@@ -4812,6 +4846,7 @@ window.__ModuleLoader__.load({
             if (liveMeta?.cwd && controlRootNorm && normalizePath(liveMeta.cwd) === controlRootNorm) return;
             if (typeof liveMeta?.title === 'string' && liveMeta.title.startsWith('[fleet-internal]')) return;
             const waitingUser = Boolean(st.pendingInteraction);
+            const completionFailed = Boolean(st.completionFailed);
             const completionUnread = Boolean(st.completionUnread);
             const running = Boolean(st.running);
             const cwdNorm = normalizePath(liveMeta?.cwd ?? hostRow?.cwd ?? '');
@@ -4829,6 +4864,7 @@ window.__ModuleLoader__.load({
               isAssistant,
               title: hostRow?.title ?? liveMeta?.displayTitle ?? liveMeta?.title ?? sid,
               waitingUser,
+              completionFailed,
               completionUnread,
               running,
               pendingQuestion: waitingUser ? (hostRow?.pendingQuestion ?? null) : null,
@@ -4840,15 +4876,15 @@ window.__ModuleLoader__.load({
         }
         const all = [...byId.values()];
         const urg = all
-          .filter((x) => x.waitingUser || x.completionUnread || x.running)
+          .filter((x) => x.waitingUser || x.completionFailed || x.completionUnread || x.running)
           .sort((a, b) => {
-            const rank = (x) => (x.waitingUser ? 0 : x.completionUnread ? 1 : 2);
+            const rank = (x) => (x.waitingUser ? 0 : x.completionFailed ? 1 : x.completionUnread ? 2 : 3);
             const rDiff = rank(a) - rank(b);
             return rDiff !== 0 ? rDiff : b.updatedAtMs - a.updatedAtMs;
           })
           .slice(0, 6);
         const rec = all
-          .filter((x) => !x.waitingUser && !x.completionUnread && !x.running)
+          .filter((x) => !x.waitingUser && !x.completionFailed && !x.completionUnread && !x.running)
           .sort((a, b) => b.updatedAtMs - a.updatedAtMs)
           .slice(0, 12);
         return { urgent: urg, recentDone: rec };
@@ -4862,17 +4898,19 @@ window.__ModuleLoader__.load({
       return h('div', { 'data-testid': 'fleet-live-sessions', style: { marginBottom: 14 } }, [
         h('h2', { key: 'h', className: 'fleet-h2', style: { marginTop: 4 } }, `${t('liveSectionTitle')}（${totalCount}）`),
         ...urgent.map((s) => {
-          const cardCls = s.waitingUser
+          const cardCls = (s.waitingUser || s.completionFailed)
             ? 'fleet-card fleet-card-interactive fleet-card-warn'
             : s.completionUnread
               ? 'fleet-card fleet-card-interactive fleet-card-success'
               : 'fleet-card fleet-card-interactive fleet-card-brand';
-          const badgeTone = s.waitingUser ? 'warn' : s.completionUnread ? 'active' : 'info';
+          const badgeTone = (s.waitingUser || s.completionFailed) ? 'warn' : s.completionUnread ? 'active' : 'info';
           const badgeText = s.waitingUser
             ? t('liveWaitingBadge')
-            : s.completionUnread
-              ? t('liveUnreadBadge')
-              : t('liveRunningBadge');
+            : s.completionFailed
+              ? t('liveFailedBadge')
+              : s.completionUnread
+                ? t('liveUnreadBadge')
+                : t('liveRunningBadge');
           const wsLabel = s.isAssistant ? t('headerAssistantBadge') : (s.isSandbox ? t('headerSandboxBadge') : `📁 ${s.workspaceName}`);
           const wsTone = s.isAssistant ? 'info' : (s.isSandbox ? 'warn' : 'neutral');
           return h('div', {
@@ -4942,7 +4980,7 @@ window.__ModuleLoader__.load({
     }
 
     // ---- 3. 项目记忆全貌与脉搏（含待办/脏改动直带草稿 + 找助理盘点 + 按需 ✨ AI 梳理简报）----
-    function ProjectsPanoramaSection({ t, projects, advisor, onNavigate, onPulseRefreshed, onRefreshAdvisor, advisorPending, onOpenAssistant, assistantPending, showMessage }) {
+    function ProjectsPanoramaSection({ t, projects, advisor, onNavigate, onPulseRefreshed, onRefreshAdvisor, advisorPending, onOpenAssistant, assistantPending, assistantColdStart, showMessage }) {
       const [pulsePending, setPulsePending] = React.useState(false);
       const [advisorOpen, setAdvisorOpen] = React.useState(false);
       const adopted = (projects ?? []).filter((p) => p.adopted);
@@ -4983,7 +5021,7 @@ window.__ModuleLoader__.load({
             h(Button, {
               key: 'asst', small: true, primary: true, pending: assistantPending,
               testid: 'fleet-open-assistant-btn', onClick: () => onOpenAssistant?.(),
-            }, t('assistantQuickBtn')),
+            }, assistantColdStart ? t('assistantBootstrapBtn') : t('assistantQuickBtn')),
             (advisor && !advisorOpen) ? h(Button, {
               key: 'view-adv', small: true, ghost: true,
               onClick: () => setAdvisorOpen(true),
@@ -5198,11 +5236,15 @@ window.__ModuleLoader__.load({
         if (assistantPending) return;
         setAssistantPending(true);
         try {
+          const promptText = home?.assistantColdStart
+            ? t('assistantBootstrapDraftPrompt')
+            : t('assistantQuickReviewPrompt');
           const res = await api('launch', {
             method: 'POST',
             body: {
               useAssistant: true,
-              text: t('assistantQuickReviewPrompt'),
+              text: promptText,
+              draftOnly: true,
             },
           });
           if (res?.mode === 'session' && res.sessionId) {
@@ -5275,6 +5317,8 @@ window.__ModuleLoader__.load({
             modelCatalog: home?.modelCatalog ?? null,
             assistant: home?.assistant ?? null,
             assistantWorkspaceId: home?.assistantWorkspaceId ?? null,
+            assistantLatestSessionId: home?.assistantLatestSessionId ?? null,
+            assistantColdStart: Boolean(home?.assistantColdStart),
             showMessage,
             onLaunched: () => load(),
           }),
@@ -5297,6 +5341,7 @@ window.__ModuleLoader__.load({
             advisorPending,
             onOpenAssistant: openAssistantSession,
             assistantPending,
+            assistantColdStart: Boolean(home?.assistantColdStart),
             showMessage,
           }),
         ]);
@@ -6020,13 +6065,18 @@ window.__ModuleLoader__.load({
         launcherAssistant: '🧭 Assistant',
         launcherSubmitAssistant: 'Ask Assistant →',
         launcherOpenAssistant: 'Open Assistant →',
+        launcherResumeAssistant: 'Continue Assistant →',
+        launcherBootstrapAssistant: 'Setup Assistant →',
         routeLockedAssistant: '🧭 Target locked: Personal Assistant',
         routePreviewAssistant: '🧭 Cross-project planning/review — will send to: Personal Assistant',
         headerAssistantLabel: 'Personal Assistant',
         headerAssistantBadge: '🧭 Assistant',
         landingRoutedAssistant: '🧭 Routed to Personal Assistant',
         assistantQuickBtn: '🧭 Ask Assistant',
+        assistantBootstrapBtn: '🧭 Setup Profile',
         assistantQuickReviewPrompt: 'Please review all adopted projects (.memory/NOW.md, recent commits, active sessions) along with my personal focus and give me the top 1-3 priorities and concrete next steps.',
+        assistantBootstrapDraftPrompt: 'Please run fleet_recall({ mode: "bootstrap_digest" }) to inspect my adopted projects and recent sessions over the past 30 days, then propose initial drafts for my profile, current focus (including Not Now guardrails), and preferences/blind-spot mirror for my confirmation.',
+        liveFailedBadge: 'Run failed',
         assistantModelLabel: '🧭 Personal Assistant Thinking Model',
         assistantModelHint: 'Used for cross-project priority planning, progress reviews, and deep research in Personal Assistant sessions (global-memory/assistant/). Independent from the fast router model.',
         assistantModelModeAuto: 'Auto (prefer Deep)',
@@ -6493,13 +6543,18 @@ window.__ModuleLoader__.load({
         launcherAssistant: '🧭 个人助理',
         launcherSubmitAssistant: '问个人助理 →',
         launcherOpenAssistant: '打开个人助理 →',
+        launcherResumeAssistant: '继续助理对话 →',
+        launcherBootstrapAssistant: '一键建档 →',
         routeLockedAssistant: '🧭 已锁定目标：个人助理',
         routePreviewAssistant: '🧭 全局盘点与评审 — 将前往：个人助理',
         headerAssistantLabel: '个人助理',
         headerAssistantBadge: '🧭 个人助理',
         landingRoutedAssistant: '🧭 已路由至「个人助理」',
         assistantQuickBtn: '🧭 找助理盘点',
+        assistantBootstrapBtn: '🧭 助理建档',
         assistantQuickReviewPrompt: '请结合我所有已接管项目的 .memory/NOW.md、近期提交与活跃会话，以及我的个人重心，帮我盘点当下最优先的 1-3 件事和具体推进步骤。',
+        assistantBootstrapDraftPrompt: '请调用 fleet_recall({ mode: "bootstrap_digest" }) 扫描我近 30 天已接管项目与近期会话的真实证据，帮我提炼个人画像、当前主线与 Not Now 防分心清单，以及清醒准则与惯性盲区草稿供我确认。',
+        liveFailedBadge: '执行异常',
         assistantModelLabel: '🧭 个人助理思考模型',
         assistantModelHint: '用于个人助理会话（global-memory/assistant/）的跨项目盘点、进度评审与深度推演；与小路由模型彻底分离。',
         assistantModelModeAuto: '自动推荐（优先深度）',

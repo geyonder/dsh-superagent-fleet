@@ -1,0 +1,907 @@
+// 统一跨库与跨会话情景回忆引擎（v0.11.0）：
+// - 严格遵守已接管工作区 + 个人助理 + 沙箱 + 专家 Bot 白名单隔离与 redactText 脱敏；
+// - 懒加载 Node 24 内置 node:sqlite FTS5（CJK Bigram + 标识符分词，LIKE 兜底），零运行时外部依赖；
+// - 优先融合 DSH 0.3.0 ctx.sessionQuery 冷读（openAt: never 时自动以增量 FTS5 兜底，启用 searchSessions 时融合）。
+
+import { existsSync } from 'node:fs';
+import { mkdir, readdir, readFile, realpath, stat } from 'node:fs/promises';
+import path from 'node:path';
+
+import { extractMeaningfulAssistantBody } from './templates.js';
+import { readWorkspaceNowDigest } from './workspace-memory.js';
+
+const MAX_FILE_BYTES = 256 * 1024;
+const MAX_DOCS_PER_REPO = 30;
+const MAX_SESSIONS_SYNC = 120;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function isCJK(ch) {
+  const code = ch.charCodeAt(0);
+  return (code >= 0x4e00 && code <= 0x9fff)
+    || (code >= 0x3400 && code <= 0x4dbf)
+    || (code >= 0xf900 && code <= 0xfaff);
+}
+
+// 将中英文混合文本切分为适合 SQLite FTS5 unicode61 的词元流：
+// - 英文/数字/下划线词元原样保留（小写）；
+// - 连续中文片段切为重叠 2 字词（单字片段保留单字）。
+export function tokenizeForFts(text, maxTokens = 4000) {
+  const raw = String(text ?? '');
+  if (!raw.trim()) return '';
+  const tokens = [];
+  let asciiBuf = '';
+  let cjkBuf = '';
+
+  const flushAscii = () => {
+    if (!asciiBuf) return;
+    const parts = asciiBuf.toLowerCase().split(/[^a-z0-9_]+/).filter(Boolean);
+    for (const p of parts) {
+      if (p.length >= 2 || /^\d+$/.test(p)) tokens.push(p);
+    }
+    asciiBuf = '';
+  };
+
+  const flushCjk = () => {
+    if (!cjkBuf) return;
+    if (cjkBuf.length === 1) {
+      tokens.push(cjkBuf);
+    } else {
+      for (let i = 0; i < cjkBuf.length - 1; i += 1) {
+        tokens.push(cjkBuf.slice(i, i + 2));
+      }
+    }
+    cjkBuf = '';
+  };
+
+  for (let i = 0; i < raw.length && tokens.length < maxTokens; i += 1) {
+    const ch = raw[i];
+    if (isCJK(ch)) {
+      flushAscii();
+      cjkBuf += ch;
+    } else if (/[A-Za-z0-9_.-]/.test(ch)) {
+      flushCjk();
+      asciiBuf += ch;
+    } else {
+      flushAscii();
+      flushCjk();
+    }
+  }
+  flushAscii();
+  flushCjk();
+  return tokens.slice(0, maxTokens).join(' ');
+}
+
+function buildSearchTerms(query) {
+  const clean = String(query ?? '').trim();
+  const ftsTokens = [...new Set(tokenizeForFts(clean, 48).split(/\s+/).filter(Boolean))].slice(0, 16);
+  const plainTerms = [];
+  const seen = new Set();
+  for (const part of clean.toLowerCase().split(/\s+/)) {
+    if (part.length >= 2 && !seen.has(part)) {
+      seen.add(part);
+      plainTerms.push(part);
+    }
+  }
+  for (const tok of ftsTokens) {
+    if (!seen.has(tok)) {
+      seen.add(tok);
+      plainTerms.push(tok);
+    }
+  }
+  return {
+    ftsQuery: ftsTokens.join(' OR '),
+    ftsTokens,
+    plainTerms: plainTerms.slice(0, 16),
+  };
+}
+
+function extractSnippet(text, terms, maxLen = 260) {
+  const norm = String(text ?? '').replace(/\s+/g, ' ').trim();
+  if (!norm) return '';
+  if (norm.length <= maxLen) return norm;
+  const lower = norm.toLowerCase();
+  let hitIdx = -1;
+  for (const term of terms) {
+    const idx = lower.indexOf(term.toLowerCase());
+    if (idx !== -1 && (hitIdx === -1 || idx < hitIdx)) {
+      hitIdx = idx;
+    }
+  }
+  if (hitIdx === -1) return `${norm.slice(0, maxLen - 1)}…`;
+  const half = Math.floor(maxLen / 3);
+  const start = Math.max(0, hitIdx - half);
+  const end = Math.min(norm.length, start + maxLen);
+  const prefix = start > 0 ? '…' : '';
+  const suffix = end < norm.length ? '…' : '';
+  return `${prefix}${norm.slice(start, end)}${suffix}`;
+}
+
+function pathInside(parentReal, childReal) {
+  if (childReal === parentReal) return true;
+  return childReal.startsWith(parentReal + path.sep);
+}
+
+function isSensitiveOrIgnored(candidatePath, blockedSet) {
+  if (!candidatePath) return true;
+  const resolved = path.resolve(candidatePath);
+  for (const blocked of blockedSet) {
+    if (!blocked) continue;
+    if (resolved === blocked || resolved.startsWith(blocked + path.sep)) return true;
+  }
+  return false;
+}
+
+async function readSafeMarkdown(filePath, rootReal) {
+  try {
+    const fileReal = await realpath(filePath);
+    if (!pathInside(rootReal, fileReal)) return null;
+    const st = await stat(fileReal);
+    if (!st.isFile() || st.size > MAX_FILE_BYTES) return null;
+    const text = await readFile(fileReal, 'utf8');
+    return { text, mtimeMs: Math.round(st.mtimeMs) };
+  } catch {
+    return null;
+  }
+}
+
+async function collectDocsMarkdown(baseDir, rootReal, maxDepth = 2, maxFiles = MAX_DOCS_PER_REPO) {
+  const out = [];
+  const walk = async (dir, depth) => {
+    if (out.length >= maxFiles || depth > maxDepth) return;
+    let entries = [];
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch { return; }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const ent of entries) {
+      if (out.length >= maxFiles) break;
+      if (ent.name.startsWith('.')) continue;
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) {
+        if (depth < maxDepth) await walk(full, depth + 1);
+      } else if (ent.isFile() && ent.name.toLowerCase().endsWith('.md')) {
+        const rel = path.relative(baseDir, full).replace(/\\/g, '/');
+        out.push({ fullPath: full, relPath: `docs/${rel}` });
+      }
+    }
+  };
+  await walk(baseDir, 1);
+  return out.filter((item) => Boolean(item.fullPath && rootReal));
+}
+
+function extractHighlights(mdText, maxItems = 4) {
+  const lines = String(mdText ?? '').split(/\r?\n/);
+  const items = [];
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('- ') && !trimmed.startsWith('* ')) continue;
+    const clean = trimmed.slice(2).replace(/\s+/g, ' ').trim();
+    if (!clean || clean.startsWith('（待')) continue;
+    items.push(clean.length > 140 ? `${clean.slice(0, 139)}…` : clean);
+    if (items.length >= maxItems) break;
+  }
+  return items;
+}
+
+export class FleetRecallIndex {
+  #service;
+  #db = null;
+  #sqliteUnavailable = false;
+  #memoryDocs = new Map();
+  #syncLock = null;
+
+  constructor(service) {
+    this.#service = service;
+  }
+
+  get dbPath() {
+    return path.join(this.#service.controlRoot, '.fleet', 'recall-index.sqlite');
+  }
+
+  async close() {
+    if (this.#db) {
+      try {
+        this.#db.close();
+      } catch { /* 忽略关闭错误 */ }
+      this.#db = null;
+    }
+    this.#memoryDocs.clear();
+  }
+
+  async #ensureDb() {
+    if (this.#db) return this.#db;
+    if (this.#sqliteUnavailable) return null;
+    try {
+      const { DatabaseSync } = await import('node:sqlite');
+      await mkdir(path.dirname(this.dbPath), { recursive: true });
+      const db = new DatabaseSync(this.dbPath);
+      db.exec('PRAGMA journal_mode = WAL;');
+      db.exec('PRAGMA busy_timeout = 3000;');
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS docs_meta (
+          doc_key TEXT PRIMARY KEY,
+          source_type TEXT NOT NULL,
+          workspace_id TEXT,
+          workspace_name TEXT,
+          rel_path TEXT,
+          title TEXT,
+          session_id TEXT,
+          updated_at_ms INTEGER NOT NULL,
+          mtime_ms INTEGER NOT NULL,
+          content_plain TEXT NOT NULL
+        );
+      `);
+      db.exec(`
+        CREATE VIRTUAL TABLE IF NOT EXISTS docs_fts USING fts5(
+          doc_key UNINDEXED,
+          title_tok,
+          body_tok,
+          tokenize='unicode61'
+        );
+      `);
+      this.#db = db;
+      return db;
+    } catch {
+      this.#sqliteUnavailable = true;
+      return null;
+    }
+  }
+
+  async #getExistingMetaMap(db) {
+    const map = new Map();
+    if (db) {
+      const rows = db.prepare('SELECT doc_key, mtime_ms, updated_at_ms FROM docs_meta').all();
+      for (const r of rows) {
+        map.set(r.doc_key, { mtimeMs: Number(r.mtime_ms), updatedAtMs: Number(r.updated_at_ms) });
+      }
+      return map;
+    }
+    for (const [k, v] of this.#memoryDocs) {
+      map.set(k, { mtimeMs: v.mtimeMs, updatedAtMs: v.updatedAtMs });
+    }
+    return map;
+  }
+
+  #upsertDoc(db, doc) {
+    const titleTok = tokenizeForFts(doc.title, 200);
+    const bodyTok = tokenizeForFts(doc.contentPlain, 4000);
+    if (db) {
+      db.prepare(`
+        INSERT INTO docs_meta (doc_key, source_type, workspace_id, workspace_name, rel_path, title, session_id, updated_at_ms, mtime_ms, content_plain)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(doc_key) DO UPDATE SET
+          source_type = excluded.source_type,
+          workspace_id = excluded.workspace_id,
+          workspace_name = excluded.workspace_name,
+          rel_path = excluded.rel_path,
+          title = excluded.title,
+          session_id = excluded.session_id,
+          updated_at_ms = excluded.updated_at_ms,
+          mtime_ms = excluded.mtime_ms,
+          content_plain = excluded.content_plain
+      `).run(
+        doc.docKey,
+        doc.sourceType,
+        doc.workspaceId ?? null,
+        doc.workspaceName ?? null,
+        doc.relPath ?? null,
+        doc.title ?? null,
+        doc.sessionId ?? null,
+        doc.updatedAtMs,
+        doc.mtimeMs,
+        doc.contentPlain,
+      );
+      db.prepare('DELETE FROM docs_fts WHERE doc_key = ?').run(doc.docKey);
+      db.prepare('INSERT INTO docs_fts (doc_key, title_tok, body_tok) VALUES (?, ?, ?)').run(doc.docKey, titleTok, bodyTok);
+      return;
+    }
+    this.#memoryDocs.set(doc.docKey, { ...doc, titleTok, bodyTok });
+  }
+
+  #deleteDoc(db, docKey) {
+    if (db) {
+      db.prepare('DELETE FROM docs_fts WHERE doc_key = ?').run(docKey);
+      db.prepare('DELETE FROM docs_meta WHERE doc_key = ?').run(docKey);
+      return;
+    }
+    this.#memoryDocs.delete(docKey);
+  }
+
+  async #resolveWhitelistContext() {
+    const svc = this.#service;
+    const settings = await svc.home.readSettings();
+    const controlCanon = path.resolve(svc.controlRoot);
+    const assistantPath = svc.home.effectiveAssistantPath(settings);
+    const assistantCanon = path.resolve(assistantPath);
+    const sandboxPath = svc.home.effectiveSandboxPath(settings);
+    const sandboxCanon = path.resolve(sandboxPath);
+    const expertsRoot = path.resolve(svc.home.effectiveGlobalMemoryRoot(settings), 'experts');
+    const includeSandbox = settings.assistant?.recall?.includeSandbox !== false;
+
+    const blockedSet = new Set();
+    for (const p of settings.ignoredWorkspacePaths ?? []) {
+      if (p) blockedSet.add(path.resolve(String(p)));
+    }
+    for (const p of settings.sensitivePaths ?? []) {
+      const s = String(p ?? '').trim();
+      if (!s) continue;
+      if (path.isAbsolute(s) || s.startsWith('~')) {
+        blockedSet.add(path.resolve(s.startsWith('~') ? path.join(process.env.HOME || '', s.slice(1)) : s));
+      }
+    }
+
+    const discovered = await svc.listDiscoveredWorkspaces();
+    const adoptedWorkspaces = [];
+    const cwdInfoMap = new Map();
+
+    cwdInfoMap.set(assistantCanon, { workspaceId: 'assistant', workspaceName: '个人助理', isAssistant: true, isSandbox: false, isExpert: false });
+    if (includeSandbox && existsSync(sandboxCanon) && !isSensitiveOrIgnored(sandboxCanon, blockedSet)) {
+      cwdInfoMap.set(sandboxCanon, { workspaceId: 'sandbox', workspaceName: 'fleet-sandbox', isAssistant: false, isSandbox: true, isExpert: false });
+    }
+
+    for (const ws of discovered) {
+      if (!ws?.adopted || !ws.path || !existsSync(ws.path)) continue;
+      const resolved = path.resolve(ws.path);
+      if (resolved === controlCanon || resolved === assistantCanon || resolved === sandboxCanon || isSensitiveOrIgnored(resolved, blockedSet)) continue;
+      adoptedWorkspaces.push(ws);
+      cwdInfoMap.set(resolved, {
+        workspaceId: ws.id,
+        workspaceName: ws.title || path.basename(resolved),
+        isAssistant: false,
+        isSandbox: false,
+        isExpert: false,
+      });
+    }
+
+    const bots = await svc.home.listBots().catch(() => []);
+    const expertBots = [];
+    for (const bot of bots) {
+      if (bot.kind !== 'expert') continue;
+      const bDir = bot.workspacePath ? path.resolve(bot.workspacePath) : null;
+      if (bDir && existsSync(bDir) && pathInside(expertsRoot, bDir)) {
+        expertBots.push({ bot, dir: bDir });
+        cwdInfoMap.set(bDir, {
+          workspaceId: `bot:${bot.id}`,
+          workspaceName: `@${bot.name}`,
+          isAssistant: false,
+          isSandbox: false,
+          isExpert: true,
+        });
+      }
+    }
+
+    return {
+      settings,
+      assistantCanon,
+      sandboxCanon,
+      includeSandbox,
+      adoptedWorkspaces,
+      expertBots,
+      cwdInfoMap,
+      allowedCwds: [...cwdInfoMap.keys()],
+    };
+  }
+
+  async syncSources() {
+    if (this.#syncLock) return this.#syncLock;
+    this.#syncLock = this.#doSyncSources().finally(() => {
+      this.#syncLock = null;
+    });
+    return this.#syncLock;
+  }
+
+  async #doSyncSources() {
+    const db = await this.#ensureDb();
+    const existing = await this.#getExistingMetaMap(db);
+    const wl = await this.#resolveWhitelistContext();
+    const seenKeys = new Set();
+    let totalDocs = 0;
+
+    const syncMarkdownFile = async ({ docKey, sourceType, workspaceId, workspaceName, relPath, title, filePath, rootReal, skipIfSeed = false }) => {
+      seenKeys.add(docKey);
+      totalDocs += 1;
+      let st;
+      try {
+        st = await stat(filePath);
+      } catch {
+        seenKeys.delete(docKey);
+        totalDocs -= 1;
+        return;
+      }
+      if (!st.isFile() || st.size > MAX_FILE_BYTES) return;
+      const mtimeMs = Math.round(st.mtimeMs);
+      const prev = existing.get(docKey);
+      if (prev && prev.mtimeMs === mtimeMs) return;
+
+      const loaded = await readSafeMarkdown(filePath, rootReal);
+      if (!loaded) return;
+      if (skipIfSeed && !extractMeaningfulAssistantBody(loaded.text)) {
+        this.#deleteDoc(db, docKey);
+        seenKeys.delete(docKey);
+        return;
+      }
+      const redacted = await this.#service.redactText(loaded.text, { maxChars: 32000 });
+      this.#upsertDoc(db, {
+        docKey,
+        sourceType,
+        workspaceId,
+        workspaceName,
+        relPath,
+        title,
+        sessionId: null,
+        updatedAtMs: mtimeMs,
+        mtimeMs,
+        contentPlain: redacted,
+      });
+    };
+
+    // 1. 个人助理记忆（.memory/*.md + .memory/journal/*.md）
+    const asstMemDir = path.join(wl.assistantCanon, '.memory');
+    if (existsSync(asstMemDir)) {
+      const asstReal = await realpath(wl.assistantCanon).catch(() => wl.assistantCanon);
+      const rootEnts = await readdir(asstMemDir, { withFileTypes: true }).catch(() => []);
+      for (const ent of rootEnts) {
+        if (!ent.isFile() || !ent.name.endsWith('.md') || ent.name.includes('.bak-')) continue;
+        await syncMarkdownFile({
+          docKey: `asst:${ent.name}`,
+          sourceType: 'assistant',
+          workspaceId: 'assistant',
+          workspaceName: '个人助理',
+          relPath: `.memory/${ent.name}`,
+          title: `个人助理 · ${ent.name}`,
+          filePath: path.join(asstMemDir, ent.name),
+          rootReal: asstReal,
+          skipIfSeed: true,
+        });
+      }
+      const jDir = path.join(asstMemDir, 'journal');
+      if (existsSync(jDir)) {
+        const jEnts = await readdir(jDir, { withFileTypes: true }).catch(() => []);
+        for (const ent of jEnts) {
+          if (!ent.isFile() || !ent.name.endsWith('.md')) continue;
+          await syncMarkdownFile({
+            docKey: `asst:journal/${ent.name}`,
+            sourceType: 'assistant',
+            workspaceId: 'assistant',
+            workspaceName: '个人助理',
+            relPath: `.memory/journal/${ent.name}`,
+            title: `个人助理日志 · ${ent.name}`,
+            filePath: path.join(jDir, ent.name),
+            rootReal: asstReal,
+          });
+        }
+      }
+    }
+
+    // 2. 已接管工作区（.memory/ + episodes/ + AGENTS.md/CLAUDE.md/README.md + docs/*.md）
+    for (const ws of wl.adoptedWorkspaces) {
+      const wsReal = await realpath(ws.path).catch(() => null);
+      if (!wsReal) continue;
+      const wsName = ws.title || path.basename(ws.path);
+      const memDir = path.join(ws.path, '.memory');
+      if (existsSync(memDir)) {
+        const memEnts = await readdir(memDir, { withFileTypes: true }).catch(() => []);
+        for (const ent of memEnts) {
+          if (!ent.isFile() || !ent.name.endsWith('.md')) continue;
+          await syncMarkdownFile({
+            docKey: `ws:${ws.id}:.memory/${ent.name}`,
+            sourceType: 'memory',
+            workspaceId: ws.id,
+            workspaceName: wsName,
+            relPath: `.memory/${ent.name}`,
+            title: `${wsName} · ${ent.name}`,
+            filePath: path.join(memDir, ent.name),
+            rootReal: wsReal,
+          });
+        }
+        const epDir = path.join(memDir, 'episodes');
+        if (existsSync(epDir)) {
+          const epEnts = await readdir(epDir, { withFileTypes: true }).catch(() => []);
+          for (const ent of epEnts) {
+            if (!ent.isFile() || !ent.name.endsWith('.md')) continue;
+            await syncMarkdownFile({
+              docKey: `ws:${ws.id}:.memory/episodes/${ent.name}`,
+              sourceType: 'episodes',
+              workspaceId: ws.id,
+              workspaceName: wsName,
+              relPath: `.memory/episodes/${ent.name}`,
+              title: `${wsName} · ${ent.name}`,
+              filePath: path.join(epDir, ent.name),
+              rootReal: wsReal,
+            });
+          }
+        }
+      }
+
+      const rootEnts = await readdir(ws.path, { withFileTypes: true }).catch(() => []);
+      for (const targetName of ['README.md', 'AGENTS.md', 'CLAUDE.md']) {
+        const hit = rootEnts.find((e) => e.isFile() && e.name.toLowerCase() === targetName.toLowerCase());
+        if (!hit) continue;
+        await syncMarkdownFile({
+          docKey: `ws:${ws.id}:${targetName}`,
+          sourceType: 'docs',
+          workspaceId: ws.id,
+          workspaceName: wsName,
+          relPath: hit.name,
+          title: `${wsName} · ${hit.name}`,
+          filePath: path.join(ws.path, hit.name),
+          rootReal: wsReal,
+        });
+      }
+
+      const docsDir = path.join(ws.path, 'docs');
+      if (existsSync(docsDir)) {
+        const docFiles = await collectDocsMarkdown(docsDir, wsReal);
+        for (const df of docFiles) {
+          await syncMarkdownFile({
+            docKey: `ws:${ws.id}:${df.relPath}`,
+            sourceType: 'docs',
+            workspaceId: ws.id,
+            workspaceName: wsName,
+            relPath: df.relPath,
+            title: `${wsName} · ${df.relPath}`,
+            filePath: df.fullPath,
+            rootReal: wsReal,
+          });
+        }
+      }
+    }
+
+    // 3. 专家 Bot 知识目录
+    for (const { bot, dir } of wl.expertBots) {
+      const botReal = await realpath(dir).catch(() => null);
+      if (!botReal) continue;
+      const ents = await readdir(dir, { withFileTypes: true }).catch(() => []);
+      for (const ent of ents) {
+        if (!ent.isFile() || !ent.name.endsWith('.md')) continue;
+        await syncMarkdownFile({
+          docKey: `bot:${bot.id}:${ent.name}`,
+          sourceType: 'bots',
+          workspaceId: `bot:${bot.id}`,
+          workspaceName: `@${bot.name}`,
+          relPath: ent.name,
+          title: `@${bot.name} · ${ent.name}`,
+          filePath: path.join(dir, ent.name),
+          rootReal: botReal,
+        });
+      }
+    }
+
+    // 4. 授权历史会话（已接管项目 + 个人助理 + 沙箱 + 专家 Bot）
+    const sessions = this.#service.sessions;
+    let listedSessions = [];
+    if (sessions && typeof sessions.listSessionsForRecall === 'function' && wl.allowedCwds.length > 0) {
+      listedSessions = await sessions.listSessionsForRecall({ allowedCwds: wl.allowedCwds }).catch(() => []);
+      const recentSessions = listedSessions
+        .filter((s) => !this.#service.isInternalSession(s.sessionId) && !(typeof s.title === 'string' && s.title.startsWith('[fleet-internal]')))
+        .slice(0, MAX_SESSIONS_SYNC);
+
+      for (const s of recentSessions) {
+        const cwdResolved = path.resolve(s.cwd);
+        const info = wl.cwdInfoMap.get(cwdResolved);
+        if (!info) continue;
+        const docKey = `sess:${s.sessionId}`;
+        seenKeys.add(docKey);
+        totalDocs += 1;
+
+        const updatedAtMs = Number(s.updatedAtMs || s.createdAtMs || 0);
+        const prev = existing.get(docKey);
+        if (prev && prev.updatedAtMs === updatedAtMs && updatedAtMs > 0) continue;
+
+        const turnRes = await sessions.readSessionTurns(s.sessionId, { maxTurns: 24, maxChars: 12000 }).catch(() => null);
+        if (!turnRes || turnRes.turns.length === 0) {
+          seenKeys.delete(docKey);
+          this.#deleteDoc(db, docKey);
+          continue;
+        }
+        const title = turnRes.title || s.title || `${info.workspaceName} 会话`;
+        const plain = [
+          `标题：${title}`,
+          ...turnRes.turns.map((t) => `${t.role === 'user' ? '用户' : '助手'}：${t.text}`),
+        ].join('\n');
+        const redacted = await this.#service.redactText(plain, { maxChars: 16000 });
+        this.#upsertDoc(db, {
+          docKey,
+          sourceType: 'sessions',
+          workspaceId: info.workspaceId,
+          workspaceName: info.workspaceName,
+          relPath: null,
+          title: `${info.workspaceName} · ${title}`,
+          sessionId: s.sessionId,
+          updatedAtMs,
+          mtimeMs: updatedAtMs,
+          contentPlain: redacted,
+        });
+      }
+    }
+
+    // 5. 清除失效或取消接管的旧索引项
+    for (const oldKey of existing.keys()) {
+      if (!seenKeys.has(oldKey)) {
+        this.#deleteDoc(db, oldKey);
+      }
+    }
+
+    return { wl, totalDocs, listedSessions };
+  }
+
+  async search({ query, scopes = null, workspaceId = null, days = null, limit = 10 } = {}) {
+    const cleanQuery = String(query ?? '').trim();
+    if (!cleanQuery) {
+      throw new Error('query is required');
+    }
+    const maxHits = Math.min(Math.max(Number(limit) || 10, 1), 25);
+    const cutoffMs = Number.isFinite(Number(days)) && Number(days) > 0
+      ? this.#service.now().getTime() - Number(days) * DAY_MS
+      : 0;
+    const scopeSet = Array.isArray(scopes) && scopes.length > 0
+      ? new Set(scopes.map((s) => String(s).trim()).filter(Boolean))
+      : null;
+
+    const { wl, totalDocs } = await this.syncSources();
+    const db = await this.#ensureDb();
+    const { ftsQuery, plainTerms } = buildSearchTerms(cleanQuery);
+    const nowMs = this.#service.now().getTime();
+
+    const matchesFilter = (row) => {
+      if (scopeSet && !scopeSet.has(row.source_type ?? row.sourceType)) return false;
+      if (workspaceId && (row.workspace_id ?? row.workspaceId) !== workspaceId) return false;
+      if (cutoffMs > 0 && Number(row.updated_at_ms ?? row.updatedAtMs ?? 0) < cutoffMs) return false;
+      return true;
+    };
+
+    const hitsMap = new Map();
+    const pushHit = (row, baseScore) => {
+      if (!matchesFilter(row)) return;
+      const docKey = row.doc_key ?? row.docKey;
+      const updatedMs = Number(row.updated_at_ms ?? row.updatedAtMs ?? 0);
+      const ageDays = updatedMs > 0 ? Math.max(0, (nowMs - updatedMs) / DAY_MS) : 30;
+      const recencyBoost = 1 / (1 + ageDays / 30);
+      const score = Number((baseScore + recencyBoost * 0.5).toFixed(4));
+      const existing = hitsMap.get(docKey);
+      if (existing && existing.score >= score) return;
+      hitsMap.set(docKey, {
+        docKey,
+        sourceType: row.source_type ?? row.sourceType,
+        workspaceId: row.workspace_id ?? row.workspaceId ?? null,
+        workspaceName: row.workspace_name ?? row.workspaceName ?? null,
+        relPath: row.rel_path ?? row.relPath ?? null,
+        sessionId: row.session_id ?? row.sessionId ?? null,
+        title: row.title ?? null,
+        updatedAt: updatedMs > 0 ? new Date(updatedMs).toISOString() : null,
+        score,
+        snippet: extractSnippet(row.content_plain ?? row.contentPlain ?? '', plainTerms),
+      });
+    };
+
+    if (db) {
+      if (ftsQuery) {
+        try {
+          const rows = db.prepare(`
+            SELECT m.*, (-bm25(docs_fts, 2.0, 1.0)) AS rank_score
+            FROM docs_fts
+            JOIN docs_meta m ON m.doc_key = docs_fts.doc_key
+            WHERE docs_fts MATCH ?
+            ORDER BY rank_score DESC
+            LIMIT 60
+          `).all(ftsQuery);
+          for (const row of rows) {
+            pushHit(row, Math.max(0.5, Number(row.rank_score) || 1));
+          }
+        } catch { /* FTS 失败转 LIKE 兜底 */ }
+      }
+
+      if (hitsMap.size < maxHits && plainTerms.length > 0) {
+        const allRows = db.prepare('SELECT * FROM docs_meta ORDER BY updated_at_ms DESC LIMIT 300').all();
+        for (const row of allRows) {
+          const hay = `${row.title ?? ''}\n${row.content_plain ?? ''}`.toLowerCase();
+          let matched = 0;
+          for (const term of plainTerms) {
+            if (hay.includes(term)) matched += 1;
+          }
+          if (matched > 0) {
+            pushHit(row, matched * 0.6);
+          }
+        }
+      }
+    } else {
+      for (const doc of this.#memoryDocs.values()) {
+        const hay = `${doc.title ?? ''}\n${doc.contentPlain ?? ''}`.toLowerCase();
+        let matched = 0;
+        for (const term of plainTerms) {
+          if (hay.includes(term)) matched += 1;
+        }
+        if (matched > 0) pushHit(doc, matched * 0.6);
+      }
+    }
+
+    // 若宿主启用了 searchSessions（未设 openAt: never），补充融合原生结果
+    if ((!scopeSet || scopeSet.has('sessions')) && this.#service.sessions?.tryNativeSessionSearch && wl.allowedCwds.length > 0) {
+      const nativeRes = await this.#service.sessions.tryNativeSessionSearch({
+        query: cleanQuery,
+        allowedCwds: wl.allowedCwds,
+        limit: maxHits,
+      }).catch(() => ({ supported: false, items: [] }));
+      if (nativeRes?.supported && Array.isArray(nativeRes.items)) {
+        for (const item of nativeRes.items) {
+          const sid = item?.header?.id;
+          if (!sid) continue;
+          const docKey = `sess:${sid}`;
+          if (hitsMap.has(docKey)) continue;
+          const cwd = item.header?.cwd ? path.resolve(item.header.cwd) : null;
+          const info = cwd ? wl.cwdInfoMap.get(cwd) : null;
+          if (!info) continue;
+          const snippet = await this.#service.redactText(item.bestMatch?.snippet ?? '', { maxChars: 300 });
+          pushHit({
+            doc_key: docKey,
+            source_type: 'sessions',
+            workspace_id: info.workspaceId,
+            workspace_name: info.workspaceName,
+            rel_path: null,
+            session_id: sid,
+            title: `${info.workspaceName} · ${item.header?.title || sid}`,
+            updated_at_ms: Number(item.header?.createdAt ?? 0),
+            content_plain: snippet,
+          }, 1.2);
+        }
+      }
+    }
+
+    const hits = [...hitsMap.values()]
+      .sort((a, b) => b.score - a.score)
+      .slice(0, maxHits);
+
+    return {
+      ok: true,
+      query: cleanQuery,
+      totalIndexedDocs: totalDocs,
+      hits,
+    };
+  }
+
+  async buildBootstrapDigest({ days = 30 } = {}) {
+    const windowDays = Math.min(Math.max(Number(days) || 30, 1), 90);
+    const cutoffMs = this.#service.now().getTime() - windowDays * DAY_MS;
+    const { wl, listedSessions } = await this.syncSources();
+    const db = await this.#ensureDb();
+
+    const home = await this.#service.panelHome().catch(() => null);
+    const pulseByWs = new Map((home?.projects ?? []).map((p) => [p.id, p]));
+
+    const workspaces = [];
+    for (const ws of wl.adoptedWorkspaces.slice(0, 12)) {
+      const pInfo = pulseByWs.get(ws.id);
+      const nowDigest = pInfo?.nowDigest ?? await readWorkspaceNowDigest(ws.path).catch(() => null);
+      let decisionHighlights = [];
+      const decFile = path.join(ws.path, '.memory', 'decisions.md');
+      if (existsSync(decFile)) {
+        const wsReal = await realpath(ws.path).catch(() => ws.path);
+        const loaded = await readSafeMarkdown(decFile, wsReal);
+        if (loaded) {
+          const redacted = await this.#service.redactText(loaded.text, { maxChars: 6000 });
+          decisionHighlights = extractHighlights(redacted, 4);
+        }
+      }
+      workspaces.push({
+        id: ws.id,
+        title: ws.title || path.basename(ws.path),
+        routingProfile: ws.routingProfile ?? '',
+        memoryEnabled: Boolean(ws.memoryEnabled),
+        dirtyCount: pInfo?.pulse?.dirtyCount ?? null,
+        lastCommitAt: pInfo?.pulse?.lastCommitAt ?? null,
+        nowSummary: nowDigest?.summaryItems?.[0] ?? null,
+        nowTodos: (nowDigest?.todoItems ?? []).slice(0, 3),
+        decisionHighlights,
+      });
+    }
+
+    const recentSessions = [];
+    const activityCounts = {};
+    for (const s of listedSessions) {
+      const ts = Number(s.updatedAtMs || s.createdAtMs || 0);
+      if (ts > 0 && ts < cutoffMs) continue;
+      const info = wl.cwdInfoMap.get(path.resolve(s.cwd));
+      if (!info) continue;
+      activityCounts[info.workspaceName] = (activityCounts[info.workspaceName] ?? 0) + 1;
+      if (recentSessions.length >= 25) continue;
+
+      let plain = '';
+      if (db) {
+        const row = db.prepare('SELECT content_plain FROM docs_meta WHERE doc_key = ?').get(`sess:${s.sessionId}`);
+        plain = row?.content_plain ?? '';
+      } else {
+        plain = this.#memoryDocs.get(`sess:${s.sessionId}`)?.contentPlain ?? '';
+      }
+      const userPrompts = plain
+        .split('\n')
+        .filter((l) => l.startsWith('用户：'))
+        .slice(0, 2)
+        .map((l) => (l.length > 160 ? `${l.slice(0, 159)}…` : l));
+
+      recentSessions.push({
+        sessionId: s.sessionId,
+        workspaceName: info.workspaceName,
+        isSandbox: info.isSandbox,
+        isAssistant: info.isAssistant,
+        title: s.title || `${info.workspaceName} 会话`,
+        updatedAt: ts > 0 ? new Date(ts).toISOString() : null,
+        userPrompts,
+      });
+    }
+
+    return {
+      ok: true,
+      mode: 'bootstrap_digest',
+      days: windowDays,
+      workspaces,
+      expertBots: wl.expertBots.map(({ bot }) => ({ id: bot.id, name: bot.name, description: bot.description ?? '' })),
+      workspaceActivityCounts: activityCounts,
+      recentSessions,
+      maxSessionUpdatedAtMs: listedSessions.reduce((acc, s) => Math.max(acc, Number(s.updatedAtMs || 0)), 0),
+    };
+  }
+
+  async buildUserSignalsSinceCursor({ cursorMs = 0, limit = 25, excludeSessionId = null } = {}) {
+    const cap = Math.min(Math.max(Number(limit) || 25, 1), 60);
+    const { wl, listedSessions } = await this.syncSources();
+    const db = await this.#ensureDb();
+
+    const newer = listedSessions.filter((s) => {
+      if (excludeSessionId && s.sessionId === excludeSessionId) return false;
+      if (this.#service.isInternalSession(s.sessionId)) return false;
+      const ts = Number(s.updatedAtMs || s.createdAtMs || 0);
+      return ts > cursorMs;
+    });
+
+    const workspaceDistribution = {};
+    const signals = [];
+    let maxUpdatedAtMs = cursorMs;
+
+    for (const s of newer) {
+      const ts = Number(s.updatedAtMs || s.createdAtMs || 0);
+      if (ts > maxUpdatedAtMs) maxUpdatedAtMs = ts;
+      const info = wl.cwdInfoMap.get(path.resolve(s.cwd));
+      if (!info) continue;
+      workspaceDistribution[info.workspaceName] = (workspaceDistribution[info.workspaceName] ?? 0) + 1;
+      if (signals.length >= cap) continue;
+
+      let plain = '';
+      if (db) {
+        const row = db.prepare('SELECT content_plain FROM docs_meta WHERE doc_key = ?').get(`sess:${s.sessionId}`);
+        plain = row?.content_plain ?? '';
+      } else {
+        plain = this.#memoryDocs.get(`sess:${s.sessionId}`)?.contentPlain ?? '';
+      }
+      const lines = plain.split('\n');
+      const userPrompts = lines
+        .filter((l) => l.startsWith('用户：'))
+        .slice(0, 3)
+        .map((l) => (l.length > 180 ? `${l.slice(0, 179)}…` : l));
+      const assistantLines = lines.filter((l) => l.startsWith('助手：'));
+      const lastAssistant = assistantLines.length > 0 ? assistantLines[assistantLines.length - 1] : null;
+
+      signals.push({
+        sessionId: s.sessionId,
+        workspaceName: info.workspaceName,
+        isSandbox: info.isSandbox,
+        isAssistant: info.isAssistant,
+        title: s.title || `${info.workspaceName} 会话`,
+        updatedAt: ts > 0 ? new Date(ts).toISOString() : null,
+        userPrompts,
+        assistantConclusion: lastAssistant && lastAssistant.length > 220
+          ? `${lastAssistant.slice(0, 219)}…`
+          : lastAssistant,
+      });
+    }
+
+    return {
+      ok: true,
+      mode: 'user_signals_since_cursor',
+      sinceIso: cursorMs > 0 ? new Date(cursorMs).toISOString() : null,
+      newSessionCount: newer.length,
+      workspaceDistribution,
+      signals,
+      maxUpdatedAtMs,
+    };
+  }
+}

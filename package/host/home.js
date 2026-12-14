@@ -11,10 +11,11 @@ import { mkdir, readFile, rename, writeFile, readdir, stat, open } from 'node:fs
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { ASSISTANT_AGENTS_DOC_VERSION } from './templates.js';
 
 const LEGACY_SEGMENTS = path.join('workspaces', '00-superagent-fleet');
 export const SETTINGS_VERSION = 1;
-export const ASSISTANT_AGENTS_DOC_VERSION = 1;
+export { ASSISTANT_AGENTS_DOC_VERSION };
 export const BOT_KINDS = Object.freeze(['project', 'expert']);
 // 规则文件版本（P2-2）。v7 = 2026-11-20 M2.2 Round2 收尾与换新会话指引。
 // v8 = 2026-11-22 UX 全量优化模块一：冷启动直批接管（fleet_workspace_adopt）、
@@ -398,24 +399,35 @@ export function normalizeAssistantSettings(raw, profiles = []) {
   const obj = isRecord(raw) ? raw : {};
   const m = isRecord(obj.model) ? obj.model : {};
   const mode = typeof m.mode === 'string' ? m.mode.trim() : '';
+  let model = { mode: 'auto' };
   if (mode === 'profile') {
     const profileId = typeof m.profileId === 'string' ? m.profileId.trim() : '';
     if (profileId && profiles.some((p) => p.id === profileId)) {
-      return { model: { mode: 'profile', profileId } };
+      model = { mode: 'profile', profileId };
     }
-    return { model: { mode: 'auto' } };
-  }
-  if (mode === 'model') {
+  } else if (mode === 'model') {
     const slot = normalizeModelSlot(m.model ?? m);
     if (slot) {
-      return { model: { mode: 'model', model: slot } };
+      model = { mode: 'model', model: slot };
     }
-    return { model: { mode: 'auto' } };
+  } else if (mode === 'dsh') {
+    model = { mode: 'dsh' };
   }
-  if (mode === 'dsh') {
-    return { model: { mode: 'dsh' } };
-  }
-  return { model: { mode: 'auto' } };
+
+  const recallRaw = isRecord(obj.recall) ? obj.recall : {};
+  const recall = {
+    includeSandbox: recallRaw.includeSandbox !== false,
+  };
+
+  const proRaw = isRecord(obj.proactivity) ? obj.proactivity : {};
+  const proactivity = {
+    enabled: proRaw.enabled === true,
+    ...(typeof proRaw.quietHours === 'string' && proRaw.quietHours.trim()
+      ? { quietHours: proRaw.quietHours.trim().slice(0, 32) }
+      : {}),
+  };
+
+  return { model, recall, proactivity };
 }
 
 function expandTilde(p) {
@@ -621,6 +633,7 @@ export class FleetHome {
     const dir = this.effectiveAssistantPath(curSettings);
     const memDir = path.join(dir, '.memory');
     await mkdir(memDir, { recursive: true });
+    await mkdir(path.join(memDir, 'journal'), { recursive: true });
 
     const agentsFile = path.join(dir, 'AGENTS.md');
     let agentsWritten = false;
@@ -671,6 +684,58 @@ export class FleetHome {
       ...(backupPath ? { backupPath } : {}),
       createdDocs,
     };
+  }
+
+  assistantStatePath() {
+    return path.join(this.root, '.fleet', 'assistant-state.json');
+  }
+
+  async readAssistantState() {
+    const fallback = {
+      version: 1,
+      lastProcessedSessionAt: 0,
+      lastBootstrapAt: null,
+      lastBriefingAt: null,
+      signalWatermark: {},
+    };
+    try {
+      const parsed = await readJson(this.assistantStatePath());
+      if (!isRecord(parsed)) return fallback;
+      return {
+        version: 1,
+        lastProcessedSessionAt: Number.isFinite(Number(parsed.lastProcessedSessionAt))
+          ? Math.max(0, Number(parsed.lastProcessedSessionAt))
+          : 0,
+        lastBootstrapAt: typeof parsed.lastBootstrapAt === 'string' ? parsed.lastBootstrapAt : null,
+        lastBriefingAt: typeof parsed.lastBriefingAt === 'string' ? parsed.lastBriefingAt : null,
+        signalWatermark: isRecord(parsed.signalWatermark) ? parsed.signalWatermark : {},
+      };
+    } catch {
+      return fallback;
+    }
+  }
+
+  async writeAssistantState(patch = {}) {
+    const current = await this.readAssistantState();
+    const next = {
+      ...current,
+      ...(Number.isFinite(Number(patch.lastProcessedSessionAt))
+        ? { lastProcessedSessionAt: Math.max(0, Number(patch.lastProcessedSessionAt)) }
+        : {}),
+      ...(patch.lastBootstrapAt !== undefined
+        ? { lastBootstrapAt: typeof patch.lastBootstrapAt === 'string' ? patch.lastBootstrapAt : null }
+        : {}),
+      ...(patch.lastBriefingAt !== undefined
+        ? { lastBriefingAt: typeof patch.lastBriefingAt === 'string' ? patch.lastBriefingAt : null }
+        : {}),
+      ...(isRecord(patch.signalWatermark)
+        ? { signalWatermark: { ...current.signalWatermark, ...patch.signalWatermark } }
+        : {}),
+    };
+    const file = this.assistantStatePath();
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeJsonAtomic(file, next);
+    return next;
   }
 
   async writeSettings(settings) {

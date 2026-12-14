@@ -96,14 +96,15 @@ export function buildToolDefinitions(service) {
     {
       name: 'fleet_workspace_memory_read',
       description: [
-        '按需只读下钻指定已接管工作区或个人助理（workspaceId="assistant"）的记忆文档与 Git 近况摘要。',
-        '传空 doc 列出 .memory/ 文件清单与 NOW.md 摘要；传 "NOW.md" / "decisions.md" / "pitfalls.md" / "architecture.md" / "AGENTS.md" / "git-summary" 读取对应内容（严格拒绝未接管项目与路径穿越）。',
+        '按需只读下钻指定已接管工作区或个人助理（workspaceId="assistant"）的记忆文档、项目说明与 Git 近况摘要。',
+        '传空 doc 列出 .memory/、episodes/、README 摘要、package.json 安全元信息与 docs/ 清单（即使未启用 .memory/ 也能列出）；',
+        '传 "NOW.md" / "decisions.md" / "pitfalls.md" / "architecture.md" / ".memory/episodes/<file>.md" / "README.md" / "CLAUDE.md" / "AGENTS.md" / "package.json" / "docs/<file>.md" / "git-summary" 读取对应内容（严格拒绝未接管项目与路径穿越）。',
       ].join(' '),
       parameters: {
         type: 'object',
         properties: {
           workspaceId: { type: 'string', description: '目标工作区 id、精确标题，或 "assistant"（读取个人助理记忆）' },
-          doc: { type: 'string', description: '可选：文档名（NOW.md / decisions.md / pitfalls.md / architecture.md / AGENTS.md / git-summary / focus.md 等）；省略则列出清单' },
+          doc: { type: 'string', description: '可选：文档名（NOW.md / decisions.md / README.md / CLAUDE.md / AGENTS.md / package.json / docs/<file>.md / .memory/episodes/<file>.md / git-summary 等）；省略则列出清单' },
           max_chars: { type: 'number', description: '可选：最大返回字节数（256..24000，默认 8192）' },
         },
         required: ['workspaceId'],
@@ -115,6 +116,58 @@ export function buildToolDefinitions(service) {
           workspaceId: requireString(args, 'workspaceId', 200),
           doc: typeof args?.doc === 'string' ? args.doc : null,
           maxChars: typeof args?.max_chars === 'number' ? args.max_chars : 8192,
+        });
+      },
+    },
+    {
+      name: 'fleet_recall',
+      description: [
+        '统一跨项目记忆与历史对话情景召回工具（自动脱敏且严格限定已接管工作区 + 个人助理 + 沙箱 + 专家 Bot）。',
+        '① 传 query：一次跨所有已接管 .memory/、episodes/、README/docs、专家 Bot、个人助理记忆与授权历史对话做全文检索；',
+        '② 传 sessionId：精读指定授权历史会话的纯净对话轮次与工具摘要（未接管项目报 403）；',
+        '③ 传 mode:"bootstrap_digest"：聚合近 30 天各项目状态、决策与跨仓会话证据用于冷启动建档；',
+        '④ 传 mode:"user_signals_since_cursor"：提取水位游标之后新增会话的用户原话与关注分布用于增量沉淀。',
+      ].join(' '),
+      parameters: {
+        type: 'object',
+        properties: {
+          mode: {
+            type: 'string',
+            enum: ['search', 'read_session', 'bootstrap_digest', 'user_signals_since_cursor'],
+            description: '可选：召回模式（省略时传 sessionId 自动为 read_session，传 query 自动为 search）',
+          },
+          query: { type: 'string', description: 'mode="search" 时的检索词（支持中英文混合关键词）' },
+          sessionId: { type: 'string', description: 'mode="read_session" 时要精读的历史会话 ID' },
+          scopes: {
+            type: 'array',
+            items: { type: 'string', enum: ['assistant', 'memory', 'episodes', 'docs', 'bots', 'sessions'] },
+            description: '可选：按来源范围过滤（默认全源混排）',
+          },
+          workspaceId: { type: 'string', description: '可选：限定单个工作区 id、"assistant" 或 "sandbox"' },
+          days: { type: 'number', description: '可选：限定最近 N 天内更新的内容（建档默认 30）' },
+          limit: { type: 'number', description: '可选：返回最大条数（1..25，默认 10）' },
+          around_seq: { type: 'number', description: '可选：read_session 时围绕特定事件 seq 居中截取窗口' },
+          max_turns: { type: 'number', description: '可选：read_session 时最多返回的消息条数（默认 16）' },
+          max_chars: { type: 'number', description: '可选：read_session 时最大返回字符数（默认 12000）' },
+          advance_cursor: { type: 'boolean', description: '可选：在 bootstrap_digest 或 user_signals_since_cursor 完成后顺便推进全局记忆水位游标' },
+        },
+        additionalProperties: false,
+      },
+      output: { schema: objectOutput, render: renderJson },
+      async execute(args, exec) {
+        return service.recallAssistantMemory({
+          mode: typeof args?.mode === 'string' ? args.mode : null,
+          query: typeof args?.query === 'string' ? args.query : null,
+          sessionId: typeof args?.sessionId === 'string' ? args.sessionId : null,
+          scopes: Array.isArray(args?.scopes) ? args.scopes : null,
+          workspaceId: typeof args?.workspaceId === 'string' ? args.workspaceId : null,
+          days: typeof args?.days === 'number' ? args.days : null,
+          limit: typeof args?.limit === 'number' ? args.limit : 10,
+          aroundSeq: typeof args?.around_seq === 'number' ? args.around_seq : null,
+          maxTurns: typeof args?.max_turns === 'number' ? args.max_turns : 16,
+          maxChars: typeof args?.max_chars === 'number' ? args.max_chars : 12000,
+          advanceCursor: args?.advance_cursor === true,
+          callerSessionId: exec?.agent?.id ?? null,
         });
       },
     },
