@@ -64,7 +64,7 @@
 | `~/superagent-fleet/.fleet/recall-index.sqlite` | 零外部依赖 `node:sqlite` FTS5 派生全文检索缓存（可随时删重建） |
 | `~/superagent-fleet/.fleet/session-bot-grants.json` | 会话级 `@Bot` 授权表（用于跨会话保守提案写回鉴权） |
 | `~/superagent-fleet/routing/route-log.jsonl` | 智能路由决策与用户改选纠偏日志（自动保留最新 500–1000 条） |
-| `~/superagent-fleet/global-memory/assistant/` | 个人助理独立主场工作区（`AGENTS.md` v2 + `4+1` 防盲从人本位记忆 `.memory/{profile,focus,preferences,inbox}.md` + `journal/YYYY-MM.md`） |
+| `~/superagent-fleet/global-memory/assistant/` | 个人助理独立主场工作区（`AGENTS.md` v3 + `4+1` 个人核心记忆 `.memory/{profile,focus,preferences,inbox}.md` + `journal/YYYY-MM.md`） |
 | `~/superagent-fleet/global-memory/experts/` | 跨项目专家 Bot 知识目录（`AGENTS.md` 索引 + 专题 `.md` + `archive/`） |
 | `~/superagent-fleet/sandbox` | 默认统一沙箱工作区（`fleet-sandbox`） |
 | `<项目>/.memory/` | 按需启用的项目记忆目录（`PROTOCOL.md`、`NOW.md`、`architecture.md`、`decisions.md`、`pitfalls.md`、`timeline.md`、`episodes/`、`local/`） |
@@ -86,7 +86,7 @@
 | `host/service-pulse.js` | `panelHome` 全景聚合、`generateSmartBriefing` AI 简报（含降级）与 `pulseRefresh` Git 状态采集 |
 | `host/service-shared.js` | 错误类型、原子写、运行时阻塞提问提取、全局辅助函数 |
 | `host/workspace-memory.js` | `.memory/PROTOCOL.md`、引导指针、`renderBotL0Pointer`、`readBotDirectoryDoc`、`.memory/NOW.md` 摘要解析与 `chore(memory)` 整理 |
-| `host/home.js` / `templates.js` | `FleetHome`（`settings.json`、`assistant-state.json`、`AGENTS.md` v15、助理规则 v2）、默认模板骨架 |
+| `host/home.js` / `templates.js` | `FleetHome`（`settings.json`、`assistant-state.json`、`AGENTS.md` v15、助理规则 v3）、默认模板骨架 |
 | `host/routes.js` / `commands.js` / `tools.js` | `/api/superagent-fleet/*` 51 条路由、2 条斜杠命令、21 个模型工具 |
 | `client.js` + `locale/{zh,en}.json` | 单文件无构建前端面板（`OmniLauncher`、模型档案画廊、个人助理思考模型与后台静默整理设置、最近 5 条整理明细回看、`@` 置顶级联菜单、`conversation.hero.options` 空白页徽标与三处严格对齐词典） |
 
@@ -105,7 +105,7 @@
 | 开启后台静默整理后，为什么没有每天生成新会话？ | 这是刻意设计：第一层静默整理直调 `prepareCall` 只更新 `journal/`、`inbox.md` 与 `latestStaleNotes`，**0 会话垃圾**；仅在连续偏航、未提交改动静置 ≥3 天（同一仓库 7 天内不重复提醒）或开启周/日节拍器时才会新建未读会话。可在设置页点击「查看记录」回看最近 5 条整理明细，或点击「立即静默整理」（无新变更时 0 消耗跳过）。 |
 | 发射台为什么总显示某个固定模型或不跟 DSH 上一次的模型走？ | 可在「**设置 → 智能路由与模型**」调整 **Fleet 兜底默认模型**，并在下方**模型档案画廊**中启用/绑定所需档案。 |
 | 在某项目对话想快速回到主控台？ | 点会话顶栏右侧的 **`[🏠 Fleet]`** 按钮（有其他待确认或未读会话时会显示数字角标）；空白会话同样在 hero 栏提供 `[🏠 Fleet]` 与 `🧭 个人助理` 徽标。 |
-| 改了 `README.md` 后智能路由没识别到新描述？ | 在「**Bot 中心**」找到对应项目点「**从 README 刷新**」，或在对话中调用 `fleet_workspace_profile_refresh`。 |
+| 改了 `README.md` 或 `.memory/NOW.md` 后智能路由没识别到新描述？ | 在「**Bot 中心**」找到对应项目点「**从 README 刷新**」，或在对话中调用 `fleet_workspace_profile_refresh`。 |
 
 ---
 
