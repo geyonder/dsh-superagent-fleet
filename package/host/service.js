@@ -3112,7 +3112,7 @@ export class SuperagentFleetService {
           }
         }
         if (memParts.length > 0) {
-          sections.push(`## 人本位记忆摘要\n${memParts.join('\n')}`);
+          sections.push(`## 个人记忆摘要\n${memParts.join('\n')}`);
         }
       }
 
@@ -3156,22 +3156,22 @@ export class SuperagentFleetService {
         const recent = await this.sessions.listSessionsForRecall({ allowedCwds }).catch(() => []);
         const newCount = recent.filter((s) => Number(s.updatedAtMs || 0) > state.lastProcessedSessionAt).length;
         if (newCount >= 3) {
-          sections.push(`## 跨仓水位差提示\n- 距上次记忆水位已有 ${newCount} 个跨项目/沙箱更新会话，可按需调用 \`fleet_recall({ mode: "user_signals_since_cursor" })\` 提炼近期偏好与兴趣信号。`);
+          sections.push(`## 近期新增跨项目对话\n- 距上次整理已有 ${newCount} 场新对话，可按需调用 \`fleet_recall({ mode: "user_signals_since_cursor" })\` 了解用户近期关注点与习惯。`);
         }
       }
       const latestStale = (state.latestStaleNotes ?? []).slice(0, 3);
       if (latestStale.length > 0) {
         sections.push([
-          '## 后台静默发现的待对账项',
+          '## 待核对的项目与重点变更',
           ...latestStale.map((n) => `- ${n}`),
-          '- （与用户盘点时可顺手确认并核销：经确认后更新 focus.md 或提示对应仓库刷新项目记忆。）',
+          '- （与用户聊天时顺手用大白话确认，确认后再更新 focus.md 或提醒对应项目更新记忆。）',
         ].join('\n'));
       }
       const pendingBlindspots = (state.blindspotCandidates ?? []).filter((c) => c?.pendingPromotion).slice(0, 3);
       if (pendingBlindspots.length > 0) {
         sections.push([
-          '## 待确认的惯性盲区晋升',
-          ...pendingBlindspots.map((c) => `- 「${c.pattern}」（已跨 ${c.count} 次出现）：请先当面请示用户确认后再决定是否写入 preferences.md`),
+          '## 多次观察到的习惯提醒（待用户确认）',
+          ...pendingBlindspots.map((c) => `- 「${c.pattern}」（已在不同场合留意到 ${c.count} 次）：下次聊天时用大白话询问用户是否认同、要不要记进长期提醒清单（确认后再写入 preferences.md，提问时不要暴露内部文件名或术语）`),
         ].join('\n'));
       }
 

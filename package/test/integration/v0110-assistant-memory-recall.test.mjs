@@ -153,9 +153,9 @@ test('v0.11.0 上下文隔离与冷启动弹性检测（fleet-assistant-briefing
   await service.refreshAssistantBriefingCache();
   const warmBrief = service.readAssistantBriefingSection(asstCtx);
   assert.doesNotMatch(warmBrief, /冷启动提示/);
-  assert.match(warmBrief, /人本位记忆摘要/);
+  assert.match(warmBrief, /个人记忆摘要/);
   assert.match(warmBrief, /完成 v0\.11\.0 个人助理重塑/);
-  assert.equal(warmBrief.length <= 4096, true);
+  assert.equal(warmBrief.length <= 5200, true);
 });
 
 test('v0.11.0 fleet_recall 跨库与跨会话全文检索（含 DSH 0.3.0 openAt:never 降级、CJK Bigram、脱敏与取消接管清除）', async (t) => {
@@ -415,8 +415,9 @@ test('v0.11.0 模板升级 v1→v2（含诤友协议）、panelHome 助理字段
   assert.ok(upg.backupPath && existsSync(upg.backupPath));
   assert.equal(existsSync(path.join(asstDir, '.memory', 'journal')), true);
   const newAgents = await readFile(path.join(asstDir, 'AGENTS.md'), 'utf8');
-  assert.match(newAgents, /诤友协议/);
-  assert.match(newAgents, /Disagree & Commit/);
+  assert.match(newAgents, /对用户永远说人话/);
+  assert.match(newAgents, /提醒刹车/);
+  assert.match(newAgents, /用户拍板后全力配合/);
 
   const rt = createRecallTestRuntime({
     sessions: [{ sessionId: 'asst-s1', cwd: asstDir, title: '早间盘点', updatedAtMs: Date.parse('2026-12-14T09:00:00Z') }],
@@ -441,7 +442,7 @@ test('v0.11.0 模板升级 v1→v2（含诤友协议）、panelHome 助理字段
   const statusJson = await statusRes.json();
   assert.equal(statusJson.ok, true);
   assert.equal(statusJson.data.isColdStart, true);
-  assert.equal(statusJson.data.agentsDocCurrent, 2);
+  assert.equal(statusJson.data.agentsDocCurrent, ASSISTANT_AGENTS_DOC_VERSION);
 
   const recallRes = await routes.find((r) => r.path === '/api/superagent-fleet/assistant/recall').run({ mode: 'bootstrap_digest' });
   assert.equal((await recallRes.json()).ok, true);

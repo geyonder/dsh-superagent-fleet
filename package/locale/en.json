@@ -464,8 +464,8 @@
   "landingRoutedAssistant": "🧭 Routed to Personal Assistant",
   "assistantQuickBtn": "🧭 Ask Assistant",
   "assistantBootstrapBtn": "🧭 Setup Profile",
-  "assistantQuickReviewPrompt": "Please review all adopted projects (.memory/NOW.md, recent commits, active sessions) along with my personal focus and give me the top 1-3 priorities and concrete next steps.",
-  "assistantBootstrapDraftPrompt": "Please run fleet_recall({ mode: \"bootstrap_digest\" }) to inspect my adopted projects and recent sessions over the past 30 days, then propose initial drafts for my profile, current focus (including Not Now guardrails), and preferences/blind-spot mirror for my confirmation.",
+  "assistantQuickReviewPrompt": "Please review my adopted projects (latest progress, recent commits, active chats) along with my current priorities and give me the top 1-3 things to focus on next.",
+  "assistantBootstrapDraftPrompt": "Please scan my projects and recent chats from the past 30 days, then draft my profile, current priorities (including things to defer), and working principles/habits to watch out for — confirm with me before saving.",
   "liveFailedBadge": "Run failed",
   "assistantModelLabel": "🧭 Personal Assistant Thinking Model",
   "assistantModelHint": "Pick a stronger thinking model for Personal Assistant reviews and research, separate from the fast router.",
@@ -508,8 +508,8 @@
   "assistantDreamHistoryBlindspots": "👀 Observed habits & reminder candidates",
   "assistantDreamHistoryEmpty": "No new entries needed this run — your personal assistant memory is already up to date.",
   "assistantDreamReviewBtn": "🧭 Review with assistant",
-  "assistantDreamReviewDraftHeader": "Please help me review and reconcile these findings from the latest background organization, confirm each item with me before updating focus.md / inbox.md / preferences.md:",
+  "assistantDreamReviewDraftHeader": "Please help me review and resolve these items from the latest background organization — confirm each one with me in plain language before updating my notes and priorities:",
   "assistantDreamReviewDraftStale": "[Needs reconciliation]",
   "assistantDreamReviewDraftInbox": "[Ideas to triage]",
-  "assistantDreamReviewDraftBlindspots": "[Habit / blindspot candidates]"
+  "assistantDreamReviewDraftBlindspots": "[Repeated habit reminders]"
 }

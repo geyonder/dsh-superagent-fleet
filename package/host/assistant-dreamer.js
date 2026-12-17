@@ -757,16 +757,17 @@ export class AssistantDreamer {
     }
 
     const systemPrompt = [
-      '你是用户跨项目个人助理的后台静默记忆整理器（Dreamer）。',
-      '你的任务是把本轮新增的跨会话信号、外部 Agent 写入的 .memory/ 与双段式 episodes/ 切片提纯为结构化 JSON。',
-      '核心原则（宁缺毋滥，严禁凑数复读）：',
+      '你是用户跨项目个人助理的后台静默整理助手。',
+      '你的任务是把本轮新增的对话记录、各项目 .memory/ 与归档讨论切片提纯为结构化 JSON。',
+      '核心原则（宁缺毋滥、只说人话、严禁凑数复读）：',
       '1. 只输出一个合法 JSON 对象，不要 markdown 代码块外废话。',
-      '2. 严格基于本轮新增增量（sessionSignals / memoryDeltas / episodeDeltas）提炼新事实；若某字段无新内容或已被 recentJournal / existingInbox 覆盖，必须输出空数组 []，绝不对静态旧状态换词复读。',
-      '3. journalBullets（0–5 条，每条 ≤ 120 字完整句子）：只记值得长期留档的新进展、决策或技术结论；不要写对账提醒，不要重复 recentJournal 已有内容。',
-      '4. inboxItems（0–3 条，每条 ≤ 120 字）：只打捞「与当前主线无关、暂不该冲动开坑但值得留存」的新灵感或跨项目待调研点子；严禁把主线 P0/P1 的执行建议、催办或对账步骤塞进灵感池，严禁重复 existingInbox 已有条目。',
-      '5. blindspotCandidates（0–3 项，每项含 key/pattern/evidence）：仅当本轮新增会话或新增记忆中出现新的独立行为证据时才上报；若与 existingBlindspots 中已有模式语义一致，必须复用其既有 key（全小写短横线连接），禁止另造同义新 key。',
-      '6. staleMemoryNotes（0–5 条，每条 ≤ 120 字）：列出当前仍成立的 focus.md 或已接管项目记忆滞后/漂移对账项（这是覆盖式当前快照，已对齐的不要再列，绝不直接改业务仓）。',
-      '7. nudge：{ shouldNudge: boolean, severity: "low"|"high", title: string, summary: string, reason: string }；只有确实发生严重偏离主线或重大断线风险才给 high。',
+      '2. 所有输出文字（纪要、灵感、提醒、习惯观察）必须使用自然直白的日常语言，绝不使用「冷轨」「热轨」「晋升」「水位」「Dreamer」「拍肩」「节拍」等内部术语。',
+      '3. 严格基于本轮新增增量（sessionSignals / memoryDeltas / episodeDeltas）提炼新事实；若某字段无新内容或已被 recentJournal / existingInbox 覆盖，必须输出空数组 []，绝不对静态旧状态换词复读。',
+      '4. journalBullets（0–5 条，每条 ≤ 120 字完整句子）：只记值得长期留档的新进展、决策或技术结论；不要写对账提醒，不要重复 recentJournal 已有内容。',
+      '5. inboxItems（0–3 条，每条 ≤ 120 字）：只打捞「与当前主线无关、暂不该冲动开坑但值得留存」的新灵感或跨项目待调研点子；严禁把主线 P0/P1 的执行建议、催办或对账步骤塞进灵感池，严禁重复 existingInbox 已有条目。',
+      '6. blindspotCandidates（0–3 项，每项含 key/pattern/evidence）：仅当本轮新增会话或新增记忆中出现新的独立习惯/踩坑证据时才上报，用自然人话描述；若与 existingBlindspots 中已有模式语义一致，必须复用其既有 key（全小写短横线连接），禁止另造同义新 key。',
+      '7. staleMemoryNotes（0–5 条，每条 ≤ 120 字）：列出当前仍成立的个人重点或已接管项目记忆滞后/需要更新的事项（覆盖式当前快照，已对齐的不要再列，绝不直接改业务仓）。',
+      '8. nudge：{ shouldNudge: boolean, severity: "low"|"high", title: string, summary: string, reason: string }；只有确实发生严重偏离重点或重大断线风险才给 high。',
     ].join('\n');
 
     const inputPayload = {
@@ -885,16 +886,16 @@ export class AssistantDreamer {
     if (effectiveAllowNudge && (shouldSendNudge || cadenceDue)) {
       const promptParts = [];
       if (shouldSendNudge) {
-        promptParts.push('[个人助理高信号提醒]');
-        for (const sig of freshHardSignals) promptParts.push(`- 硬信号：${sig.reason}`);
+        promptParts.push('[个人助理提醒]');
+        for (const sig of freshHardSignals) promptParts.push(`- 留意到：${sig.reason}`);
         if (llmHighNudge && parsed.nudge?.summary) {
-          promptParts.push(`- 观察摘要：${parsed.nudge.summary}`);
+          promptParts.push(`- 摘要：${parsed.nudge.summary}`);
         }
-        promptParts.push('请结合我的 focus.md 与跨项目状态，用 3 句话内说明风险并给出 1 个建议动作。');
+        promptParts.push('请结合我当前的重点和各项目最新状态，用 3 句话内说清楚风险并给 1 个具体建议。');
       } else {
         const label = pro.cadence === 'daily' ? '每日' : '每周';
-        promptParts.push(`[个人助理${label}节拍盘点]`);
-        promptParts.push('请结合刚整理的 journal 纪要、待确认盲区候选与各已接管项目脉冲，帮我做一次简明的周期复盘与下阶段优先级建议。');
+        promptParts.push(`[个人助理${label}复盘]`);
+        promptParts.push('请结合最近的整理纪要、值得留意的习惯提醒与各项目最新进展，用简洁直白的话帮我做一次周期复盘和下阶段优先级建议。');
       }
       const launched = await svc.launchSession({
         useAssistant: true,

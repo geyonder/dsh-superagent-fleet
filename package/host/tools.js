@@ -126,7 +126,7 @@ export function buildToolDefinitions(service) {
         '① 传 query：一次跨所有已接管 .memory/、episodes/、README/docs、专家 Bot、个人助理记忆与授权历史对话做全文检索；',
         '② 传 sessionId：精读指定授权历史会话的纯净对话轮次与工具摘要（未接管项目报 403）；',
         '③ 传 mode:"bootstrap_digest"：聚合近 30 天各项目状态、决策与跨仓会话证据用于冷启动建档；',
-        '④ 传 mode:"user_signals_since_cursor"：提取水位游标之后新增会话的用户原话与关注分布用于增量沉淀。',
+        '④ 传 mode:"user_signals_since_cursor"：提取上次整理之后新增对话的用户原话与关注分布，用于增量更新个人记忆。',
       ].join(' '),
       parameters: {
         type: 'object',
@@ -149,7 +149,7 @@ export function buildToolDefinitions(service) {
           around_seq: { type: 'number', description: '可选：read_session 时围绕特定事件 seq 居中截取窗口' },
           max_turns: { type: 'number', description: '可选：read_session 时最多返回的消息条数（默认 16）' },
           max_chars: { type: 'number', description: '可选：read_session 时最大返回字符数（默认 12000）' },
-          advance_cursor: { type: 'boolean', description: '可选：在 bootstrap_digest 或 user_signals_since_cursor 完成后顺便推进全局记忆水位游标' },
+          advance_cursor: { type: 'boolean', description: '可选：在 bootstrap_digest 或 user_signals_since_cursor 完成后顺便更新上次整理进度' },
         },
         additionalProperties: false,
       },
@@ -580,7 +580,7 @@ export function buildToolDefinitions(service) {
     {
       name: 'fleet_memory_dream',
       description: [
-        '语义化整理记忆（Dreamer）。支持工作区 .memory/ 整理（workspaceId，任意会话可调）与专家 Bot 整理（botId）：',
+        '语义化整理记忆。支持工作区 .memory/ 整理（workspaceId，任意会话可调）与专家 Bot 整理（botId）：',
         '工作区模式区分现状 Upsert（NOW.md/architecture.md/pitfalls.md）与 timeline.md 只追加，可选 episode 双段式冷原片与 commitMemory:true 单独提交 chore(memory)；',
         'Bot 模式下，任意会话均可调 proposals 提交待确认提案，仅 Bot 专属会话可直接执行 upserts/archive_docs 改写其知识目录。',
       ].join(' '),

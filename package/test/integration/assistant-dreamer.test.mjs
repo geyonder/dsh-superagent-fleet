@@ -333,7 +333,7 @@ test('AssistantDreamer: 外部 Agent 写 .memory/episodes 触发抽金消化且�
     });
     assert.match(briefing, /Alpha 拍板采用单写者队列/);
     assert.match(briefing, /队列背压监控/);
-    assert.match(briefing, /后台静默发现的待对账项/);
+    assert.match(briefing, /待核对的项目与重点变更/);
     assert.match(briefing, /Alpha NOW\.md 尚未登记队列背压项/);
 
     // 验证双水位推进后：自动与手动 force=true（默认不绕过 delta）均 0-Token 跳过
@@ -428,8 +428,9 @@ test('AssistantDreamer: 盲区候选池跨 3 次晋升提醒、高阈值拍肩�
     const briefing = service.readAssistantBriefingSection({
       agent: { session: { id: 'asst-1', header: { cwd: asstDir } } },
     });
-    assert.match(briefing, /待确认的惯性盲区晋升/);
+    assert.match(briefing, /多次观察到的习惯提醒/);
     assert.match(briefing, /核心未稳先叠新概念/);
+    assert.doesNotMatch(briefing, /冷轨|热轨|盲区晋升/);
 
     // 第 4 次：high 级预警触发拍肩创建原生会话
     const r4 = await service.runAssistantDream({ force: true, ignoreDelta: true, trigger: 'manual', allowNudge: true });
@@ -444,7 +445,7 @@ test('AssistantDreamer: 盲区候选池跨 3 次晋升提醒、高阈值拍肩�
     const r5 = await service.runAssistantDream({ force: true, ignoreDelta: true, trigger: 'manual', allowNudge: true });
     assert.ok(r5.nudgeSessionId);
     assert.equal(env.createdSessions.length, 2);
-    assert.match(env.launchedPrompts[1].content[0].text, /每周节拍盘点/);
+    assert.match(env.launchedPrompts[1].content[0].text, /每周复盘/);
 
     await service.closeRecallIndex();
   } finally {

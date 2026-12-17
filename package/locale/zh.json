@@ -316,7 +316,7 @@
   "patchApplied": "提案已生效。",
   "patchRejected": "提案已拒绝。",
   "patchSrc_task": "结单提炼",
-  "patchSrc_dream": "做梦整理",
+  "patchSrc_dream": "自动整理",
   "patchSrc_user": "显式教条",
   "patchAction_add": "新增",
   "patchAction_demote": "降低重要度",
@@ -464,8 +464,8 @@
   "landingRoutedAssistant": "🧭 已路由至「个人助理」",
   "assistantQuickBtn": "🧭 找助理盘点",
   "assistantBootstrapBtn": "🧭 助理建档",
-  "assistantQuickReviewPrompt": "请结合我所有已接管项目的 .memory/NOW.md、近期提交与活跃会话，以及我的个人重心，帮我盘点当下最优先的 1-3 件事和具体推进步骤。",
-  "assistantBootstrapDraftPrompt": "请调用 fleet_recall({ mode: \"bootstrap_digest\" }) 扫描我近 30 天已接管项目与近期会话的真实证据，帮我提炼个人画像、当前主线与 Not Now 防分心清单，以及清醒准则与惯性盲区草稿供我确认。",
+  "assistantQuickReviewPrompt": "请结合我所有已接管项目的最新进展、近期提交与活跃会话，以及我的个人重点，帮我盘点当下最优先的 1-3 件事和具体下一步。",
+  "assistantBootstrapDraftPrompt": "请扫描我近 30 天的各项目记忆与近期对话，帮我整理一份个人背景、当前重点与暂缓事项清单，以及做事原则和需要提醒我的老毛病草稿，确认后再保存。",
   "liveFailedBadge": "执行异常",
   "assistantModelLabel": "🧭 个人助理思考模型",
   "assistantModelHint": "给个人助理单独指定一个更擅长思考的模型，用于跨项目排优先级、复盘和调研；不影响路由小模型。",
@@ -508,8 +508,8 @@
   "assistantDreamHistoryBlindspots": "👀 观察到的习惯与提醒候选",
   "assistantDreamHistoryEmpty": "本次检查后没有需要新增的条目，个人助理记忆已是最新。",
   "assistantDreamReviewBtn": "🧭 带给助理对账/消化",
-  "assistantDreamReviewDraftHeader": "请帮我对账并消化这轮后台静默整理的结果，逐项用选择题向我确认后，再更新 focus.md / inbox.md / preferences.md：",
+  "assistantDreamReviewDraftHeader": "请帮我核对并处理这轮后台整理出来的几件事，用大白话逐项向我确认后再帮我更新个人重点和备忘：",
   "assistantDreamReviewDraftStale": "【待对账项】",
   "assistantDreamReviewDraftInbox": "【待筛选灵感】",
-  "assistantDreamReviewDraftBlindspots": "【待确认习惯/盲区】"
+  "assistantDreamReviewDraftBlindspots": "【多次留意到的习惯提醒】"
 }
