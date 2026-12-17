@@ -40,7 +40,11 @@ export function apply(ctx, config = {}) {
 
   // @Bot 按需召唤拦截器与空白会话默认模型预设（agent/created 为 serial 事件，内部已兜底不得抛错）。
   if (typeof ctx.on === 'function') {
-    ctx.effect(() => ctx.on('agent/pre-step', createBotPreStepHandler(service), { prepend: true }));
+    const botPreStep = createBotPreStepHandler(service);
+    ctx.effect(() => ctx.on('agent/pre-step', async (payload, ...rest) => {
+      service.touchUserActivity();
+      return botPreStep(payload, ...rest);
+    }, { prepend: true }));
     ctx.effect(() => ctx.on('agent/created', async (payload) => {
       await service.handleAgentCreated(payload);
     }));
@@ -64,5 +68,11 @@ export function apply(ctx, config = {}) {
       order: 3145,
       text: (context) => service.readAssistantBriefingSection(context),
     }));
+  }
+
+  // 启动个人助理后台静默做梦检查循环（内置 0-Token 闸门与 .unref()，卸载时清理）。
+  service.startAssistantBackgroundLoop();
+  if (typeof ctx.effect === 'function') {
+    ctx.effect(() => () => service.stopAssistantBackgroundLoop());
   }
 }

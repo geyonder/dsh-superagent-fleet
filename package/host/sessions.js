@@ -677,6 +677,38 @@ export class SessionAdapter {
       return { state: 'failed', error: { code: error?.code ?? 'AGENT_CANCEL_FAILED', message: String(error?.message ?? error).slice(0, 400) } };
     }
   }
+
+  // Phase J2.2：无值守后台会话强制写 approval/policy（默认 'never'），确保免审批安全运行。
+  setApprovalPolicy(sessionId, policy = 'never') {
+    if (policy !== 'never' && policy !== 'ask') {
+      throw new FleetSessionError('INVALID_INPUT', 'approval policy must be one of "ask" or "never"');
+    }
+    let agents = null;
+    try {
+      agents = typeof this.ctx?.reflect?.get === 'function' ? this.ctx.reflect.get('agents') : null;
+    } catch {
+      agents = null;
+    }
+    let agent = null;
+    try {
+      agent = agents && typeof agents.get === 'function' ? (agents.get(sessionId) ?? null) : null;
+    } catch {
+      agent = null;
+    }
+    if (!agent?.session || typeof agent.session.append !== 'function') {
+      return { applied: false, reason: 'agent-unavailable' };
+    }
+    try {
+      agent.session.append('approval/policy', { policy });
+      return { applied: true, policy };
+    } catch (error) {
+      return {
+        applied: false,
+        reason: 'append-failed',
+        error: String(error?.message ?? error).slice(0, 200),
+      };
+    }
+  }
 }
 
 function extractTextBlocks(content) {

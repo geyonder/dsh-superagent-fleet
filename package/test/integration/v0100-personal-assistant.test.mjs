@@ -137,7 +137,18 @@ test('v0.10.0 FleetHome ensureAssistantScaffold：初始化薄记忆、不覆盖
   const home = new FleetHome({ root, now: () => new Date('2026-12-12T10:00:00.000Z') });
   await home.ensureSkeleton();
   const s0 = await home.readSettings();
-  assert.deepEqual(s0.assistant, { model: { mode: 'auto' }, recall: { includeSandbox: true }, proactivity: { enabled: false } });
+  assert.deepEqual(s0.assistant, {
+    model: { mode: 'auto' },
+    recall: { includeSandbox: true },
+    proactivity: {
+      enabled: false,
+      quietHours: '23:00-08:00',
+      idleMinutes: 25,
+      cooldownMinutes: 180,
+      nudgeEnabled: true,
+      cadence: 'off',
+    },
+  });
   assert.equal(s0.assistantAgentsVersion, null);
 
   const asstDir = home.effectiveAssistantPath(s0);
@@ -183,8 +194,9 @@ test('v0.10.0 FleetHome ensureAssistantScaffold：初始化薄记忆、不覆盖
   assert.match(await readFile(path.join(asstDir, 'AGENTS.md'), 'utf8'), /我的自定义助理规则/);
 
   // normalizeAssistantSettings 兜底校验
-  assert.deepEqual(normalizeAssistantSettings({ model: { mode: 'profile', profileId: 'missing' } }, []), { model: { mode: 'auto' }, recall: { includeSandbox: true }, proactivity: { enabled: false } });
-  assert.deepEqual(normalizeAssistantSettings({ model: { mode: 'dsh' } }, []), { model: { mode: 'dsh' }, recall: { includeSandbox: true }, proactivity: { enabled: false } });
+  const defaultPro = { enabled: false, quietHours: '23:00-08:00', idleMinutes: 25, cooldownMinutes: 180, nudgeEnabled: true, cadence: 'off' };
+  assert.deepEqual(normalizeAssistantSettings({ model: { mode: 'profile', profileId: 'missing' } }, []), { model: { mode: 'auto' }, recall: { includeSandbox: true }, proactivity: defaultPro });
+  assert.deepEqual(normalizeAssistantSettings({ model: { mode: 'dsh' } }, []), { model: { mode: 'dsh' }, recall: { includeSandbox: true }, proactivity: defaultPro });
 });
 
 test('v0.10.0 resolveEffectiveSessionModel：个人助理 4 种模式与发射台显式覆盖', () => {

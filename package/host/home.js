@@ -420,11 +420,27 @@ export function normalizeAssistantSettings(raw, profiles = []) {
   };
 
   const proRaw = isRecord(obj.proactivity) ? obj.proactivity : {};
+  let quietHours = '23:00-08:00';
+  if (typeof proRaw.quietHours === 'string') {
+    const qh = proRaw.quietHours.trim();
+    if (qh === '') {
+      quietHours = '';
+    } else if (/^\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}$/.test(qh)) {
+      quietHours = qh.replace(/\s+/g, '').slice(0, 32);
+    }
+  }
+  const rawIdle = Number(proRaw.idleMinutes);
+  const idleMinutes = Number.isFinite(rawIdle) ? Math.min(240, Math.max(5, Math.round(rawIdle))) : 25;
+  const rawCooldown = Number(proRaw.cooldownMinutes);
+  const cooldownMinutes = Number.isFinite(rawCooldown) ? Math.min(1440, Math.max(15, Math.round(rawCooldown))) : 180;
+  const cadence = ['off', 'weekly', 'daily'].includes(proRaw.cadence) ? proRaw.cadence : 'off';
   const proactivity = {
     enabled: proRaw.enabled === true,
-    ...(typeof proRaw.quietHours === 'string' && proRaw.quietHours.trim()
-      ? { quietHours: proRaw.quietHours.trim().slice(0, 32) }
-      : {}),
+    quietHours,
+    idleMinutes,
+    cooldownMinutes,
+    nudgeEnabled: proRaw.nudgeEnabled !== false,
+    cadence,
   };
 
   return { model, recall, proactivity };
@@ -691,11 +707,92 @@ export class FleetHome {
   }
 
   async readAssistantState() {
+    const normalizeCandidates = (raw) => {
+      if (!Array.isArray(raw)) return [];
+      const out = [];
+      for (const item of raw) {
+        if (!isRecord(item)) continue;
+        const key = typeof item.key === 'string' ? item.key.trim() : '';
+        const pattern = typeof item.pattern === 'string' ? item.pattern.trim() : '';
+        if (!key || !pattern) continue;
+        const count = Number.isFinite(Number(item.count)) ? Math.max(1, Math.round(Number(item.count))) : 1;
+        const evidences = Array.isArray(item.evidences)
+          ? item.evidences.map((e) => String(e ?? '').trim()).filter(Boolean).slice(-6)
+          : [];
+        out.push({
+          key: key.slice(0, 80),
+          pattern: pattern.slice(0, 200),
+          count,
+          evidences,
+          firstSeenAt: typeof item.firstSeenAt === 'string' ? item.firstSeenAt : null,
+          lastSeenAt: typeof item.lastSeenAt === 'string' ? item.lastSeenAt : null,
+          pendingPromotion: item.pendingPromotion === true || count >= 3,
+        });
+        if (out.length >= 20) break;
+      }
+      return out;
+    };
+    const normalizeStaleNotes = (raw, fallbackArr = []) => {
+      if (!Array.isArray(raw)) return fallbackArr;
+      return raw.map((x) => String(x ?? '').trim()).filter(Boolean).slice(0, 5).map((x) => x.slice(0, 360));
+    };
+    const normalizeNudgedFingerprints = (raw, fallbackObj = {}) => {
+      if (!isRecord(raw)) return fallbackObj;
+      const entries = Object.entries(raw)
+        .filter(([k, v]) => typeof k === 'string' && k.trim() && typeof v === 'string' && v.trim())
+        .map(([k, v]) => [k.trim().slice(0, 140), v.trim().slice(0, 40)])
+        .sort((a, b) => b[1].localeCompare(a[1]))
+        .slice(0, 40);
+      return Object.fromEntries(entries);
+    };
+    const normalizeRecentDreams = (raw) => {
+      if (!Array.isArray(raw)) return [];
+      const cleanStrList = (arr, limit, maxLen = 360) => (
+        Array.isArray(arr)
+          ? arr.map((x) => String(x ?? '').trim()).filter(Boolean).slice(0, limit).map((x) => x.slice(0, maxLen))
+          : []
+      );
+      const out = [];
+      for (const item of raw) {
+        if (!isRecord(item)) continue;
+        const at = typeof item.at === 'string' && item.at.trim() ? item.at.trim() : null;
+        if (!at) continue;
+        out.push({
+          id: typeof item.id === 'string' && item.id.trim() ? item.id.trim().slice(0, 64) : `dream-${at}`,
+          at,
+          trigger: typeof item.trigger === 'string' ? item.trigger.slice(0, 24) : 'auto',
+          summary: typeof item.summary === 'string' ? item.summary.slice(0, 240) : '',
+          sessionCount: Number.isFinite(Number(item.sessionCount)) ? Math.max(0, Math.round(Number(item.sessionCount))) : 0,
+          memoryDocCount: Number.isFinite(Number(item.memoryDocCount)) ? Math.max(0, Math.round(Number(item.memoryDocCount))) : 0,
+          workspaces: cleanStrList(item.workspaces, 8, 80),
+          journalBullets: cleanStrList(item.journalBullets, 5, 360),
+          inboxItems: cleanStrList(item.inboxItems, 3, 360),
+          staleMemoryNotes: cleanStrList(item.staleMemoryNotes, 5, 360),
+          blindspotNotes: cleanStrList(item.blindspotNotes, 3, 240),
+        });
+        if (out.length >= 5) break;
+      }
+      return out;
+    };
     const fallback = {
       version: 1,
       lastProcessedSessionAt: 0,
+      lastProcessedMemoryMtimeMs: 0,
       lastBootstrapAt: null,
       lastBriefingAt: null,
+      lastDreamAt: null,
+      lastDreamStatus: null,
+      lastDreamSummary: null,
+      recentDreams: [],
+      latestStaleNotes: [],
+      lastPulseFingerprint: null,
+      lastNudgeAt: null,
+      nudgedSignalFingerprints: {},
+      lastCadenceAt: null,
+      lastPrepAt: null,
+      lastPrepSessionId: null,
+      lastPrepTask: null,
+      blindspotCandidates: [],
       signalWatermark: {},
     };
     try {
@@ -706,8 +803,24 @@ export class FleetHome {
         lastProcessedSessionAt: Number.isFinite(Number(parsed.lastProcessedSessionAt))
           ? Math.max(0, Number(parsed.lastProcessedSessionAt))
           : 0,
+        lastProcessedMemoryMtimeMs: Number.isFinite(Number(parsed.lastProcessedMemoryMtimeMs))
+          ? Math.max(0, Number(parsed.lastProcessedMemoryMtimeMs))
+          : 0,
         lastBootstrapAt: typeof parsed.lastBootstrapAt === 'string' ? parsed.lastBootstrapAt : null,
         lastBriefingAt: typeof parsed.lastBriefingAt === 'string' ? parsed.lastBriefingAt : null,
+        lastDreamAt: typeof parsed.lastDreamAt === 'string' ? parsed.lastDreamAt : null,
+        lastDreamStatus: typeof parsed.lastDreamStatus === 'string' ? parsed.lastDreamStatus : null,
+        lastDreamSummary: typeof parsed.lastDreamSummary === 'string' ? parsed.lastDreamSummary : null,
+        recentDreams: normalizeRecentDreams(parsed.recentDreams),
+        latestStaleNotes: normalizeStaleNotes(parsed.latestStaleNotes, []),
+        lastPulseFingerprint: typeof parsed.lastPulseFingerprint === 'string' ? parsed.lastPulseFingerprint : null,
+        lastNudgeAt: typeof parsed.lastNudgeAt === 'string' ? parsed.lastNudgeAt : null,
+        nudgedSignalFingerprints: normalizeNudgedFingerprints(parsed.nudgedSignalFingerprints, {}),
+        lastCadenceAt: typeof parsed.lastCadenceAt === 'string' ? parsed.lastCadenceAt : null,
+        lastPrepAt: typeof parsed.lastPrepAt === 'string' ? parsed.lastPrepAt : null,
+        lastPrepSessionId: typeof parsed.lastPrepSessionId === 'string' ? parsed.lastPrepSessionId : null,
+        lastPrepTask: typeof parsed.lastPrepTask === 'string' ? parsed.lastPrepTask : null,
+        blindspotCandidates: normalizeCandidates(parsed.blindspotCandidates),
         signalWatermark: isRecord(parsed.signalWatermark) ? parsed.signalWatermark : {},
       };
     } catch {
@@ -717,16 +830,125 @@ export class FleetHome {
 
   async writeAssistantState(patch = {}) {
     const current = await this.readAssistantState();
+    const normalizeStaleNotes = (raw) => {
+      if (!Array.isArray(raw)) return current.latestStaleNotes ?? [];
+      return raw.map((x) => String(x ?? '').trim()).filter(Boolean).slice(0, 5).map((x) => x.slice(0, 360));
+    };
+    const normalizeNudgedFingerprints = (raw) => {
+      if (!isRecord(raw)) return current.nudgedSignalFingerprints ?? {};
+      const entries = Object.entries(raw)
+        .filter(([k, v]) => typeof k === 'string' && k.trim() && typeof v === 'string' && v.trim())
+        .map(([k, v]) => [k.trim().slice(0, 140), v.trim().slice(0, 40)])
+        .sort((a, b) => b[1].localeCompare(a[1]))
+        .slice(0, 40);
+      return Object.fromEntries(entries);
+    };
+    const normalizeRecentDreams = (raw) => {
+      if (!Array.isArray(raw)) return current.recentDreams ?? [];
+      const cleanStrList = (arr, limit, maxLen = 360) => (
+        Array.isArray(arr)
+          ? arr.map((x) => String(x ?? '').trim()).filter(Boolean).slice(0, limit).map((x) => x.slice(0, maxLen))
+          : []
+      );
+      const out = [];
+      for (const item of raw) {
+        if (!isRecord(item)) continue;
+        const at = typeof item.at === 'string' && item.at.trim() ? item.at.trim() : null;
+        if (!at) continue;
+        out.push({
+          id: typeof item.id === 'string' && item.id.trim() ? item.id.trim().slice(0, 64) : `dream-${at}`,
+          at,
+          trigger: typeof item.trigger === 'string' ? item.trigger.slice(0, 24) : 'auto',
+          summary: typeof item.summary === 'string' ? item.summary.slice(0, 240) : '',
+          sessionCount: Number.isFinite(Number(item.sessionCount)) ? Math.max(0, Math.round(Number(item.sessionCount))) : 0,
+          memoryDocCount: Number.isFinite(Number(item.memoryDocCount)) ? Math.max(0, Math.round(Number(item.memoryDocCount))) : 0,
+          workspaces: cleanStrList(item.workspaces, 8, 80),
+          journalBullets: cleanStrList(item.journalBullets, 5, 360),
+          inboxItems: cleanStrList(item.inboxItems, 3, 360),
+          staleMemoryNotes: cleanStrList(item.staleMemoryNotes, 5, 360),
+          blindspotNotes: cleanStrList(item.blindspotNotes, 3, 240),
+        });
+        if (out.length >= 5) break;
+      }
+      return out;
+    };
+    const normalizeCandidates = (raw) => {
+      if (!Array.isArray(raw)) return current.blindspotCandidates;
+      const out = [];
+      for (const item of raw) {
+        if (!isRecord(item)) continue;
+        const key = typeof item.key === 'string' ? item.key.trim() : '';
+        const pattern = typeof item.pattern === 'string' ? item.pattern.trim() : '';
+        if (!key || !pattern) continue;
+        const count = Number.isFinite(Number(item.count)) ? Math.max(1, Math.round(Number(item.count))) : 1;
+        const evidences = Array.isArray(item.evidences)
+          ? item.evidences.map((e) => String(e ?? '').trim()).filter(Boolean).slice(-6)
+          : [];
+        out.push({
+          key: key.slice(0, 80),
+          pattern: pattern.slice(0, 200),
+          count,
+          evidences,
+          firstSeenAt: typeof item.firstSeenAt === 'string' ? item.firstSeenAt : null,
+          lastSeenAt: typeof item.lastSeenAt === 'string' ? item.lastSeenAt : null,
+          pendingPromotion: item.pendingPromotion === true || count >= 3,
+        });
+        if (out.length >= 20) break;
+      }
+      return out;
+    };
     const next = {
       ...current,
-      ...(Number.isFinite(Number(patch.lastProcessedSessionAt))
+      ...(patch.lastProcessedSessionAt !== undefined && Number.isFinite(Number(patch.lastProcessedSessionAt))
         ? { lastProcessedSessionAt: Math.max(0, Number(patch.lastProcessedSessionAt)) }
+        : {}),
+      ...(patch.lastProcessedMemoryMtimeMs !== undefined && Number.isFinite(Number(patch.lastProcessedMemoryMtimeMs))
+        ? { lastProcessedMemoryMtimeMs: Math.max(0, Number(patch.lastProcessedMemoryMtimeMs)) }
         : {}),
       ...(patch.lastBootstrapAt !== undefined
         ? { lastBootstrapAt: typeof patch.lastBootstrapAt === 'string' ? patch.lastBootstrapAt : null }
         : {}),
       ...(patch.lastBriefingAt !== undefined
         ? { lastBriefingAt: typeof patch.lastBriefingAt === 'string' ? patch.lastBriefingAt : null }
+        : {}),
+      ...(patch.lastDreamAt !== undefined
+        ? { lastDreamAt: typeof patch.lastDreamAt === 'string' ? patch.lastDreamAt : null }
+        : {}),
+      ...(patch.lastDreamStatus !== undefined
+        ? { lastDreamStatus: typeof patch.lastDreamStatus === 'string' ? patch.lastDreamStatus : null }
+        : {}),
+      ...(patch.lastDreamSummary !== undefined
+        ? { lastDreamSummary: typeof patch.lastDreamSummary === 'string' ? patch.lastDreamSummary : null }
+        : {}),
+      ...(patch.recentDreams !== undefined
+        ? { recentDreams: normalizeRecentDreams(patch.recentDreams) }
+        : {}),
+      ...(patch.latestStaleNotes !== undefined
+        ? { latestStaleNotes: normalizeStaleNotes(patch.latestStaleNotes) }
+        : {}),
+      ...(patch.lastPulseFingerprint !== undefined
+        ? { lastPulseFingerprint: typeof patch.lastPulseFingerprint === 'string' ? patch.lastPulseFingerprint : null }
+        : {}),
+      ...(patch.lastNudgeAt !== undefined
+        ? { lastNudgeAt: typeof patch.lastNudgeAt === 'string' ? patch.lastNudgeAt : null }
+        : {}),
+      ...(patch.nudgedSignalFingerprints !== undefined
+        ? { nudgedSignalFingerprints: normalizeNudgedFingerprints(patch.nudgedSignalFingerprints) }
+        : {}),
+      ...(patch.lastCadenceAt !== undefined
+        ? { lastCadenceAt: typeof patch.lastCadenceAt === 'string' ? patch.lastCadenceAt : null }
+        : {}),
+      ...(patch.lastPrepAt !== undefined
+        ? { lastPrepAt: typeof patch.lastPrepAt === 'string' ? patch.lastPrepAt : null }
+        : {}),
+      ...(patch.lastPrepSessionId !== undefined
+        ? { lastPrepSessionId: typeof patch.lastPrepSessionId === 'string' ? patch.lastPrepSessionId : null }
+        : {}),
+      ...(patch.lastPrepTask !== undefined
+        ? { lastPrepTask: typeof patch.lastPrepTask === 'string' ? patch.lastPrepTask : null }
+        : {}),
+      ...(patch.blindspotCandidates !== undefined
+        ? { blindspotCandidates: normalizeCandidates(patch.blindspotCandidates) }
         : {}),
       ...(isRecord(patch.signalWatermark)
         ? { signalWatermark: { ...current.signalWatermark, ...patch.signalWatermark } }

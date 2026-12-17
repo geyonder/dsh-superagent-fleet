@@ -180,8 +180,15 @@ export async function callRouterModel(llm, {
 
   const started = Date.now();
   try {
+    const prepareReq = {
+      provider,
+      model,
+      ...(maxTokens != null && Number.isFinite(Number(maxTokens)) && Number(maxTokens) > 0
+        ? { maxTokens: Number(maxTokens) }
+        : {}),
+    };
     const call = await llm.prepareCall(
-      { provider, model, maxTokens },
+      prepareReq,
       ac.signal,
       (controls, resolvedModel) => {
         const lowEffort = pickLowReasoningEffort(resolvedModel);

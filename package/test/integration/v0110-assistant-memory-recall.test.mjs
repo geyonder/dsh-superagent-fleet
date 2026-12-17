@@ -313,6 +313,10 @@ test('v0.11.0 建档证据聚合、水位游标推进与 0.2.2 回退兼容', as
 
   const digest = await service.recallAssistantMemory({ mode: 'bootstrap_digest', days: 30, advanceCursor: true });
   assert.equal(digest.ok, true);
+  assert.equal(digest.truncated, false);
+  assert.equal(digest.truncationNotice, null);
+  assert.equal(digest.totalAdoptedWorkspaces, 1);
+  assert.equal(digest.totalRecentSessions, 1);
   assert.equal(digest.workspaces.length, 1);
   assert.ok(digest.workspaces[0].decisionHighlights.some((l) => l.includes('先核验再动手')));
   assert.equal(digest.recentSessions.length, 1);
@@ -456,4 +460,54 @@ test('v0.11.0 模板升级 v1→v2（含诤友协议）、panelHome 助理字段
     assert.ok(typeof zh[key] === 'string' && zh[key].length > 0, `zh.json missing ${key}`);
     assert.ok(typeof en[key] === 'string' && en[key].length > 0, `en.json missing ${key}`);
   }
+  assert.match(client, /\(!hideWorkspaceBadge \|\| cached\?\.isAssistant\) && wsLabel/);
+});
+
+test('v0.11.1 bootstrap_digest 发生截断时显式返回 truncated 与 truncationNotice', async (t) => {
+  const scratch = await mkdtemp(path.join(tmpdir(), 'fleet-v0111-trunc-'));
+  const controlRoot = path.join(scratch, 'control');
+  const workspaces = [];
+  const sessions = [];
+  const baseMs = Date.parse('2026-12-14T10:00:00Z');
+
+  for (let i = 0; i < 13; i += 1) {
+    const dir = path.join(scratch, `proj-${i}`);
+    await mkdir(dir, { recursive: true });
+    workspaces.push({ id: `ws-${i}`, title: `Proj ${i}`, path: dir, lastActiveAt: baseMs - i * 1000 });
+  }
+  for (let j = 0; j < 27; j += 1) {
+    sessions.push({
+      sessionId: `sess-${j}`,
+      cwd: workspaces[0].path,
+      title: `会话 ${j}`,
+      updatedAtMs: baseMs - j * 1000,
+    });
+  }
+
+  const rt = createRecallTestRuntime({ workspaces, sessions, eventsById: {}, disableNativeSearch: null });
+  const service = new SuperagentFleetService({
+    controlRoot,
+    workspaceRegistry: rt.workspaceRegistry,
+    sessions: new SessionAdapter(rt.ctx),
+    now: () => new Date('2026-12-14T20:00:00Z'),
+  });
+  t.after(async () => {
+    await service.closeRecallIndex();
+    await rm(scratch, { recursive: true, force: true });
+  });
+
+  await service.bootstrap();
+  for (const ws of workspaces) {
+    await service.adoptWorkspace({ workspaceId: ws.id });
+  }
+
+  const digest = await service.recallAssistantMemory({ mode: 'bootstrap_digest', days: 30 });
+  assert.equal(digest.ok, true);
+  assert.equal(digest.truncated, true);
+  assert.equal(digest.totalAdoptedWorkspaces, 13);
+  assert.equal(digest.workspaces.length, 12);
+  assert.equal(digest.totalRecentSessions, 27);
+  assert.equal(digest.recentSessions.length, 25);
+  assert.match(digest.truncationNotice, /13/);
+  assert.match(digest.truncationNotice, /27/);
 });

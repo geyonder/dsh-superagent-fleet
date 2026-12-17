@@ -797,11 +797,14 @@ export class FleetRecallIndex {
 
     const recentSessions = [];
     const activityCounts = {};
+    let totalRecentSessions = 0;
     for (const s of listedSessions) {
+      if (this.#service.isInternalSession(s.sessionId)) continue;
       const ts = Number(s.updatedAtMs || s.createdAtMs || 0);
       if (ts > 0 && ts < cutoffMs) continue;
       const info = wl.cwdInfoMap.get(path.resolve(s.cwd));
       if (!info) continue;
+      totalRecentSessions += 1;
       activityCounts[info.workspaceName] = (activityCounts[info.workspaceName] ?? 0) + 1;
       if (recentSessions.length >= 25) continue;
 
@@ -829,10 +832,29 @@ export class FleetRecallIndex {
       });
     }
 
+    const totalAdoptedWorkspaces = wl.adoptedWorkspaces.length;
+    const workspacesTruncated = totalAdoptedWorkspaces > workspaces.length;
+    const sessionsTruncated = totalRecentSessions > recentSessions.length;
+    const truncated = workspacesTruncated || sessionsTruncated;
+    const truncationParts = [];
+    if (workspacesTruncated) {
+      truncationParts.push(`已接管工作区共 ${totalAdoptedWorkspaces} 个（当前仅展示前 ${workspaces.length} 个）`);
+    }
+    if (sessionsTruncated) {
+      truncationParts.push(`近 ${windowDays} 天授权会话共 ${totalRecentSessions} 场（当前仅展示最新 ${recentSessions.length} 场）`);
+    }
+    const truncationNotice = truncated
+      ? `发生截断：${truncationParts.join('；')}。向用户汇总建档或盘点结论时请明确说明存在截断，勿将局部样本表述为全量；如需补充其余项目或更早会话，请按需调用 fleet_workspaces、fleet_workspace_memory_read 或 fleet_recall({ mode: "search" })。`
+      : null;
+
     return {
       ok: true,
       mode: 'bootstrap_digest',
       days: windowDays,
+      truncated,
+      truncationNotice,
+      totalAdoptedWorkspaces,
+      totalRecentSessions,
       workspaces,
       expertBots: wl.expertBots.map(({ bot }) => ({ id: bot.id, name: bot.name, description: bot.description ?? '' })),
       workspaceActivityCounts: activityCounts,
@@ -902,6 +924,85 @@ export class FleetRecallIndex {
       workspaceDistribution,
       signals,
       maxUpdatedAtMs,
+    };
+  }
+
+  async collectMemoryDeltasSinceCursor({ cursorMtimeMs = 0, maxMemoryDocs = 6, maxEpisodes = 6 } = {}) {
+    const cursor = Number.isFinite(Number(cursorMtimeMs)) ? Math.max(0, Number(cursorMtimeMs)) : 0;
+    const memCap = Math.min(Math.max(Number(maxMemoryDocs) || 6, 1), 20);
+    const epCap = Math.min(Math.max(Number(maxEpisodes) || 6, 1), 20);
+
+    await this.syncSources();
+    const db = await this.#ensureDb();
+
+    let rows = [];
+    if (db) {
+      rows = db.prepare(`
+        SELECT doc_key, source_type, workspace_id, workspace_name, rel_path, title, mtime_ms, content_plain
+        FROM docs_meta
+        WHERE source_type IN ('memory', 'episodes')
+        ORDER BY mtime_ms DESC
+      `).all();
+    } else {
+      rows = [...this.#memoryDocs.values()]
+        .filter((d) => d.sourceType === 'memory' || d.sourceType === 'episodes')
+        .sort((a, b) => Number(b.mtimeMs || 0) - Number(a.mtimeMs || 0))
+        .map((d) => ({
+          doc_key: d.docKey,
+          source_type: d.sourceType,
+          workspace_id: d.workspaceId,
+          workspace_name: d.workspaceName,
+          rel_path: d.relPath,
+          title: d.title,
+          mtime_ms: d.mtimeMs,
+          content_plain: d.contentPlain,
+        }));
+    }
+
+    let maxMemoryMtimeMs = cursor;
+    let memoryDeltaCount = 0;
+    let episodeDeltaCount = 0;
+    const memoryItems = [];
+    const episodeItems = [];
+
+    for (const row of rows) {
+      const mtimeMs = Number(row.mtime_ms || 0);
+      if (mtimeMs > maxMemoryMtimeMs) maxMemoryMtimeMs = mtimeMs;
+      if (mtimeMs <= cursor) continue;
+
+      const item = {
+        docKey: row.doc_key,
+        sourceType: row.source_type,
+        workspaceId: row.workspace_id ?? null,
+        workspaceName: row.workspace_name ?? null,
+        relPath: row.rel_path ?? null,
+        title: row.title ?? null,
+        mtimeMs,
+        updatedAt: mtimeMs > 0 ? new Date(mtimeMs).toISOString() : null,
+        contentPlain: row.content_plain ?? '',
+      };
+
+      if (row.source_type === 'episodes') {
+        episodeDeltaCount += 1;
+        if (episodeItems.length < epCap) {
+          episodeItems.push(item);
+        }
+      } else if (row.source_type === 'memory') {
+        memoryDeltaCount += 1;
+        if (memoryItems.length < memCap) {
+          memoryItems.push(item);
+        }
+      }
+    }
+
+    return {
+      ok: true,
+      sinceIso: cursor > 0 ? new Date(cursor).toISOString() : null,
+      memoryDeltaCount,
+      episodeDeltaCount,
+      maxMemoryMtimeMs,
+      memoryItems,
+      episodeItems,
     };
   }
 }

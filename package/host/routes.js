@@ -107,6 +107,8 @@ export const ROUTES = [
   { method: 'GET', path: '/api/superagent-fleet/pulse', handler: (s) => s.pulseSnapshot() },
   { method: 'GET', path: '/api/superagent-fleet/assistant/status', handler: (s) => s.getAssistantStatus() },
   { method: 'POST', path: '/api/superagent-fleet/assistant/recall', handler: (s, b) => s.recallAssistantMemory(b) },
+  { method: 'POST', path: '/api/superagent-fleet/assistant/dream', handler: (s, b) => s.runAssistantDream({ force: b?.force !== false, ignoreDelta: b?.ignoreDelta === true, trigger: 'manual', allowNudge: b?.allowNudge === true }) },
+  { method: 'POST', path: '/api/superagent-fleet/assistant/prep', handler: (s, b) => s.runAssistantInboxPrep({ force: b?.force !== false }) },
 ];
 
 export function buildRouteTable(service) {

@@ -1,139 +1,134 @@
 # Superagent Fleet
 
-**管理所有本地仓库的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）总控台 + 跨 Claude Code / Cursor / Codex 通用的 `.memory/` 纯 Markdown 记忆协议——手机一屏拍板、首页一句话派活，换工具或开新窗口不再「失忆」。**
+**给 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）做的一个多项目总控台：在一个页面管完所有本地目录、一句大白话直达对应项目、配一个会后台「静默整理」的个人助理，还自带一套 Claude Code / Codex / Cursor 都能共用的纯 Markdown 项目记忆（`.memory/`）。**
 
 [English README](README_EN.md) ｜ 中文文档
 
-[![Version](https://img.shields.io/badge/version-v0.11.0-blue)](#快速开始)
+[![Version](https://img.shields.io/badge/version-v0.12.0-blue)](#快速开始)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20%7C%200.3.0-informational)](#快速开始)
-[![Runtime Dependencies](https://img.shields.io/badge/dependencies-zero-brightgreen)](#文档导航)
-[![Cross-Agent Memory](https://img.shields.io/badge/.memory%2F-DSH%20%7C%20Claude%20Code%20%7C%20Codex%20%7C%20Cursor%20%7C%20Antigravity-purple)](#3-跨工具通用的-memory-分层记忆可脱离-dsh-单独使用)
+[![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-brightgreen)](#快速开始)
+[![Cross-Agent Memory](https://img.shields.io/badge/.memory%2F-DSH%20%7C%20Claude%20Code%20%7C%20Codex%20%7C%20Cursor%20%7C%20Antigravity-purple)](#4-跨工具通用的-memory-项目记忆不用-dsh-也能单独装)
 [![Blog](https://img.shields.io/badge/blog-%E8%88%B8%E6%89%AC%E5%8F%B7-orange)](https://www.geyonder.com)
 
-> 📝 三次删代码与设计复盘：《**[给 DeepSeek Harness 写了个多工作区主控台，顺便把项目记忆做成了跨工具的 Markdown](https://www.geyonder.com/posts/dsh-superagent-fleet-console)**》
+> 📝 初版设计复盘：《**[给 DeepSeek Harness 写了个多工作区主控台，顺便把项目记忆做成了跨工具的 Markdown](https://www.geyonder.com/posts/dsh-superagent-fleet-console)**》
 
 ![Superagent Fleet 主控台全景](docs/assets/launchpad-overview.png)
 
 ---
 
-## 解决什么问题？
+## 它帮你解决什么麻烦？
 
-手头同时维护十来个本地目录（代码仓、博客、文档、临时脚本），又经常在多款 AI 工具间切换时，本仓库提供两件**可合用、也可拆开单独用**的工具：
+如果你电脑里常年挂着十几个目录（代码仓库、博客、周报、脚本、调研笔记），平时还会在 DSH、Claude Code、Codex、Cursor 之间换着用，大概都遇到过这些烦心事：
 
-| 以前的多项目日常 | 用上 Superagent Fleet 之后 |
+| 以前怎么干活 | 用上 Superagent Fleet 之后 |
 | --- | --- |
-| 后台几个仓库同时跑任务，手机上得挨个切目录看哪个卡在审批/提问上 | 跨工作区的**待确认 / 刚跑完未读 / 运行中**会话一屏置顶，手机单手放行 |
-| 临时改个小问题也得先翻目录、建会话；随手写脚本怕弄脏业务仓 | 首页**敲一句话直跳目标仓库**原生会话；无归属杂事自动进统一沙箱 |
-| 长对话越聊越蠢，切到 Claude Code / Cursor 或开新窗口又彻底「失忆」 | 纯 Markdown **`.memory/` 分层记忆**跟目录走，多工具共用，每次放心开新窗口 |
-| 通用规范和其他项目经验散落各处，贴进对话容易撑爆上下文 | 任意会话打 **`@Bot` 仅注入百字目录索引**，模型按需只读调取、确认后写回 |
+| 几个项目同时在后台跑，手机上要挨个切目录，才知道哪个卡在等你确认 | 所有目录里「等你确认 / 刚跑完 / 正在跑」的会话全放在同一屏，手机单手就能处理 |
+| 突然想到件小事，得先找目录、开新窗、切模型；写个临时脚本还怕把正经仓库弄脏 | 首页直接打一句话，自动送到对应项目并选好合适的模型；临时杂活自动进沙箱 |
+| 长对话越聊越乱，新开窗口或换 Claude Code / Cursor 打开，项目背景又得从头讲 | 把项目进度和踩过的坑记在目录里的 `.memory/` 项目记忆中，换工具照样接得上 |
+| 想配个个人助理盯着全局，但又怕它每天弹早报刷屏，或者只会顺着你夸好 | 空闲时在后台「静默整理」并留存最近 5 条可回看记录（不弹多余未读），想开新坑撞上重点时先给你「提醒刹车」 |
 
 ---
 
-## 核心亮点
+## 核心功能
 
-### 1. 多工作区总控台：手机一屏拍板
-不重造聊天框，只在原生 DSH 之上加一层全局入口：
-- **待拍板会话置顶**：集中展示所有目录里「等你确认 / 刚跑完未读 / 运行中 / 近期完成」的会话，点进去仍是原汁原味的 DSH 会话，顶栏 `[🏠 Fleet]` 一键退回全局。
-- **跨项目盘点**：下半屏直接汇总各项目的 `.memory/NOW.md` 待办与 Git 未提交改动，按需一键生成跨项目简报。
+### 1. 一屏看清所有项目，手机单手就能管
+不改 DSH 原来的聊天框，只在外面套一层清爽的总入口：
+- **所有活跃会话一目了然**：哪个项目卡在等你批准、哪个刚跑完还没看、哪个正在后台跑，全部置顶；点进去还是原生对话，点顶栏 **`[🏠 Fleet]`** 一键退回。
+- **项目近况汇总**：下半屏自动列出每个项目最近的待办和没提交的代码改动。点任意一条待办，会先帮你把草稿填进目标输入框，看一眼没问题再发，绝不替你乱发消息。
 
-### 2. 碎片时间一句话派活（自动接回项目上下文）
-平时在外面、开会间隙突然冒出个念头，记在备忘录里过两天基本就沉底了。现在直接在首页随手丢一句话（如「把博客顶栏链接修一下」「家里 NAS 反代规则得调一下」），它会自动认出对应目录，连同那个项目最新的上下文一起拉起原生会话；随手查命令、写一次性脚本则自动落入独立沙箱。
-- **极省额度**：点项目胶囊或句子里带项目名 **0 Token 直跳**；走模型判断时每个项目只传 **80 字简介**，可以单独绑一个便宜的本地快模型（例如 `gemma4-4bit` 就够用），也支持通过可扩展的**模型档案（Model Profiles）**（内置 4 个核心档案 + 14 项预填模板，可自由增删并绑定推理强度）与 **Fleet 全局兜底默认模型**按任务自动匹配最合适的模型（只对当前新会话生效，不改写全局默认）。即使手动锁定了工作区，依然会自动跑纯模型档案路由；首页发射台底部明牌显示当前将用模型，随时可一键切换任意模型。
+<p align="center">
+  <img src="docs/assets/mobile-triage.png" alt="手机端一屏单手控场" width="320" />
+</p>
 
-![一句话语义路由与跳转演示](docs/assets/smart-routing-demo.gif)
+### 2. 首页一句话直达，还能按任务自动选模型
+在外面突然冒出个念头，直接在首页输入框敲一句（比如「把博客导航链接修一下」「帮我排一下今晚的优先级」）：
+- **自动分流**：属于某个项目的，直接打开那个项目；跨项目盘点和规划，自动交给 **🧭 个人助理**；随手查命令、写一次性脚本，自动放进独立沙箱，不弄脏正经仓库。
+- **自动挑合适的模型（不改全局默认）**：你可以把平时常用的模型分成「轻量速办 / 日常主力 / 深度攻坚 / 写作润色」几套档案，也可以在首页底栏随时一键切换。每次选模型**只对这一次新建的对话生效**，不会把 DSH 的全局默认模型改乱。
+- **很省额度**：点项目按钮或句子里带项目名，完全不花 Token 直接跳转；需要判断去哪时，也可以单独绑一个便宜的本地小模型。
 
-### 3. 跨工具通用的 `.memory/` 分层记忆（可脱离 DSH 单独用）
-不上向量库，也不挂后台服务，直接在项目下用控制行数的纯 Markdown 防止上下文撑爆：
-- `NOW.md`（**限 60 行以内**，每次直接覆盖，只留当前进度与卡点，开新窗口几百 Token 就能对齐）
-- `architecture.md` / `decisions.md` / `pitfalls.md`（各 **200 行以内**，开新窗口按需挑 1–2 篇读）
-- `timeline.md`（只追加里程碑）+ `episodes/`（深度讨论归档，平时写代码不加载）
+![首页一句话智能路由演示](docs/assets/smart-routing-demo.gif)
 
-配合仓库自带的无依赖脚本，**DSH、Claude Code、Codex、Cursor、Antigravity** 打开同一目录读写同一份记忆。
+### 3. 🧭 个人助理：记得住事、不盲从、会后台静默整理
+个人助理住在一个独立的目录里，可以单独给它配一个更擅长思考的大模型，平时能帮你做三件事：
 
-- **自动记忆机制**：开新会话时有脚本检查目录并提醒按需读取；改完代码提交前，模型会顺手把现状和踩坑刷新好；聊出大方案时，会在回复末尾问一句要不要归档。目前落盘前还是会让你点一下确认（主要为了看清模型到底改了哪几行），实测下来主流模型改得挺稳，后续会加自动落库开关。
-- **真实自用实测**：本插件从 `v0.1` 写到 `v0.11.0`（127 个单测与集成测试、多次大重构，含 `v0.3` 一次性删掉 9 个状态机核心文件、以及 `v0.8.1` 果断回滚过度设计保持首页极简），全程靠这个插件自动管理的上下文，每次独立任务直接新开会话直接说。
+- **跨项目翻旧账**：不管记忆记在哪个项目的项目记忆（`.memory/`）、文档里，还是之前的聊天记录里，直接问它「上个月我们为什么放弃了某某方案？」，它会自动翻出来给你看，不靠瞎猜。首次使用还能一键帮你扫描近 30 天的项目记录，快速整理出你的个人重点清单。
+- **敢给你「提醒刹车」**：很多 AI 习惯顺着人夸好——你半夜手痒想重构旧脚手架，它还鼓掌叫好。你可以把「当前重点」和「明确暂缓做的事」写进助理记忆里；以后你再冲动开新坑，它会先温和提醒你一句，顺手把好点子存进待办灵感池里防忘。如果你确认「这次就是要做」，它立刻停止劝阻，全力帮你推进。
+- **后台「静默整理」，不发早报垃圾，整理明细透明可查**：很多定时工具动不动每天早上给你推一条未读日报，三天就看烦了。Fleet 的做法很克制：
+  - **平时悄悄整理**：直接复用个人助理的思考模型。你空闲一段时间后，助理先免费检查有没有新对话或项目记忆（`.memory/`）变动（没变化直接跳过、0 消耗）；有变化时悄悄把进展记进助理纪要、把零散想法收进待办灵感池（**绝不偷偷改你的个人原则或业务代码**，也**不制造任何未读会话**）。
+  - **最近 5 次整理明细随时点开回看**：每次静默整理参考了哪几个项目、多少场对话、新增了哪些纪要与待办灵感，都会保存在设置页卡片里，随时可以点「查看记录」切过去 5 条核对，彻底告别黑盒。
+  - **偶尔真正提醒**：默认不开每日早报。只有当你连续跑偏很久、或者某个核心项目有代码改了几天一直忘提交时，它才会轻声新开一条对话提醒你（你也可以按需手动开启「每周一次」复盘提醒）。
 
-![Bot 中心查看项目 .memory/ 分层记忆与讨论归档](docs/assets/memory-workflow.png)
+![个人助理思考模型、后台静默整理与模型档案设置](docs/assets/assistant-proactivity-settings.png)
 
-### 4. 🧭 个人助理：独立思考大模型 + 跨仓记忆召回 + 防盲从诤友协议
-- **小脑与大脑解耦**：小模型（小脑）只管毫秒级意图路由；个人助理（大脑）运行在物理隔离的独立主场工作区（`global-memory/assistant/`），绑定独立的高智能思考模型，并直通宿主联网、本地浏览器及 DSH `0.3.0` 官方连接器。
-- **首轮全知 + 统一情景召回（`fleet_recall`）**：首轮 0ms 自动注入人本位核心记忆与各已接管项目实时脉冲（同时彻底剥离主控台跳转干扰）；借助 DSH `0.3.0` `ctx.sessionQuery` 冷读底座与零外部依赖的 `node:sqlite` FTS5 中文双字分词索引，一条 `fleet_recall` 即可跨已接管 `.memory/`、`episodes/`、`README/docs`、专家 Bot 与授权历史对话（含沙箱）检索或精读纯净轮次，并支持 30 天一键证据建档；`fleet_workspace_memory_read` 同步放宽至未开 `.memory/` 项目的 `README` / `docs` 安全下钻。
-- **快慢双轨沉淀与「诤友协议」**：人本位记忆采用 `4+1` 结构（`profile / focus / preferences / inbox` + `journal`），严格分离「清醒北极星准则 / 协作习惯与兴趣雷达 / 惯性盲区镜鉴」；偶发倾向经跨 `>=3` 次独立会话证据晋升，新冲动撞上 `Not Now` 红线或历史踩坑时温和踩刹车并先将灵感安全暂存 `inbox.md`，知情拍板后全力配合（Disagree & Commit）。空点 `🧭 个人助理` 默认续聊、`🧭 找助理盘点 / 助理建档` 草稿进框绝不代发。
+### 4. 跨工具通用的 `.memory/` 项目记忆（不用 DSH 也能单独装）
+不搭向量数据库，也不装后台服务，直接用纯 Markdown 把项目记忆留在目录里，换任何编辑器都能打开改：
+- `NOW.md`（控制在 60 行以内，只写当前进度和卡点，每次直接覆盖更新）
+- `architecture.md` / `decisions.md` / `pitfalls.md`（结构、决策和踩坑记录，开新窗口按需挑 1–2 篇看，不撑爆上下文）
+- `timeline.md`（只追加的大事记）+ `episodes/`（聊透大方案后的完整记录，平时写代码不读，复盘或后台静默整理时才看）
 
-### 5. `@Bot` 按需跨项目借脑
-把日常通用经验整理成独立目录的**专家 Bot**，每个已接管项目本身也是可召唤的**项目 Bot**。在任意对话打 `@` 只注入**百字目录索引**，模型真正需要哪篇再调只读工具去翻；跨会话写回经验先出提案，确认后才落盘。
+配合仓库自带的安装脚本，**DSH、Claude Code、Codex、Cursor、Antigravity** 打开同一个目录，读写的是同一份项目记忆。本插件自己从 `v0.1` 写到 `v0.12.0`，全程就是靠这套 `.memory/` 在不同窗口和工具之间接力写完的。
 
-> **为什么这套机制在 DSH 上特别顺手？** 闭源客户端用起来虽顺滑，但上下文塞了什么、工具怎么调、记忆何时触发全是黑盒。DSH 是完全开放的 Harness，上下文和运行机制全透明可调，才能把本地小模型路由、按需 `@Bot` 读取和 `.memory/` 揉成贴合自己习惯的工作流（详见 [灵感来源与设计取舍](docs/guides/landscape-and-philosophy.md)）。
+![查看项目 .memory/ 分层记忆与历史讨论归档](docs/assets/memory-workflow.png)
+
+### 5. 随时 `@` 自己的专家和项目来帮忙
+你可以把自己常用的经验（比如家庭网络折腾记录、部署规范、写作风格）建成一个个独立的「专家 Bot」，每个接管的项目也自带一个「项目 Bot」。在任意对话里打个 `@` 就能喊它们来帮忙——默认只带一段极短的目录简介，模型需要哪篇再去翻，既省上下文，又不会互相串台。
 
 ---
 
-## 目录侵入性与三档模式
+## 对原项目目录有没有改动？三档自己选
 
-放弃外部向量库换来的是零后台依赖、编辑器随手可改、Git 可看 diff；代价是开启记忆会在项目内新增文件。因此拆成三档自选：
+把记忆以纯 Markdown 放在项目目录里，好处是随时能手改、不绑定任何工具；如果你在意项目目录干净，提供三档自选：
 
-- **仅接管工作区（零改动）**：只用总控台、Git 状态汇总与一句话路由，**不碰原目录任何文件**。
-- **开启 `.memory/`（默认）**：新建 `.memory/` 目录，并在根目录 `AGENTS.md` 末尾追加 2 行引导（原文件自动备份）。
-- **团队仓无痕模式**：不改 `AGENTS.md`，自动把 `.memory/` 写入本地 `.git/info/exclude`，本地跨工具共用记忆、对远端仓库完全不可见。
+- **只接管工作区（零改动）**：只用总控台、看 Git 改动和一句话跳转，**原目录一个文件都不碰**。
+- **开启 `.memory/`（默认推荐）**：在项目里新建 `.memory/` 目录，并在 `AGENTS.md` 末尾加 2 行说明（原文件自动备份）。
+- **团队仓库无痕模式**：不改 `AGENTS.md`，把 `.memory/` 写进本地 `.git/info/exclude`，自己本地跨工具随便用，推代码时远端仓库完全看不见。
 
 ---
 
 ## 快速开始
 
-### 方式一：安装完整 DSH 插件
-兼容 DSH `0.2.2-rc.5` 与 `0.3.0`（含 `0.3.0-rc.x`）、Node.js `24.x`（DSH `0.3.0` 需 `>=24.22.3`）：
+### 方式一：安装 DSH 插件
+支持 DSH `0.2.2-rc.5` 与 `0.3.0`、Node.js `24.x`（DSH `0.3.0` 需 `>= 24.22.3`）：
 
 ```bash
 dsh plugin --profile web add dsh-superagent-fleet
 dsh web
 ```
 
-- **商店一键安装**：已在 **`dsh-market`**（插件市场「发现」页直接搜 `dsh-superagent-fleet`）与 **[1024 Store](https://deepseek1024.com)** 上架。
-- **源码链接开发**：
+- 也可以在 DSH 内置插件市场 **`dsh-market`** 或 **[1024 Store](https://deepseek1024.com)** 直接搜索 `dsh-superagent-fleet` 一键安装。
+- 本地源码链接安装：
   ```bash
   git clone https://github.com/geyonder/dsh-superagent-fleet.git
   dsh plugin --profile web add 'dsh-superagent-fleet@link:/绝对路径/dsh-superagent-fleet/package'
   ```
 
 ### 方式二：不用 DSH，单独在 Claude Code / Cursor / Codex 使用 `.memory/`
-`.memory/` 协议与 DSH 无关，一行零依赖脚本即可软链到本机全局 Skills 目录（`~/.claude/skills`、`~/.codex/skills`、`~/.agents/skills` 等）：
+这套项目记忆（`.memory/`）不依赖 DSH，一行命令就能装进本机全局 Skills 目录：
 
 ```bash
 git clone https://github.com/geyonder/dsh-superagent-fleet.git
-node dsh-superagent-fleet/skills/workspace-memory/install.mjs --dry-run   # 预览探测到的路径
-node dsh-superagent-fleet/skills/workspace-memory/install.mjs             # 一键软链安装
+node dsh-superagent-fleet/skills/workspace-memory/install.mjs --dry-run   # 先预览会装到哪
+node dsh-superagent-fleet/skills/workspace-memory/install.mjs             # 一键安装
 ```
-
----
-
-## 灵感与取舍
-
-- **[DeepSeek Super Agent 原型](https://github.com/deepseek-ai/dsh-superagent-prototype)**：沿用「少打扰人、只把需要拍板的事推到前面」，从单仓库后台 Agent 扩展为本地多目录交互总控台。
-- **[Anthropic 上下文工程](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents)（及 [Agent Memory](https://www.anthropic.com/research/components-of-agent-memory)）**：落地渐进加载与行数预算，抽离为不绑定单一工具的纯 Markdown 约定。
-- **[Mem0](https://github.com/mem0ai/mem0) / [Letta](https://github.com/letta-ai/letta) / [Hindsight](https://github.com/vectorize-io/hindsight) / [Mnemon](https://github.com/mnemon-dev/mnemon)**：放弃外部向量库与后台服务，换取零工具锁定、编辑器直改与 Git 可追踪。
-- **[DS-Bot](https://github.com/Fei2411/DS-Bot) / [OpenMausBot](https://github.com/milind-soni/OpenMausBot)**：保留目录级领域知识封装，不做常驻群聊，改为对话内 `@Bot` 按需只读引入。
-
-详见 **[灵感来源与设计取舍](docs/guides/landscape-and-philosophy.md)**。
 
 ---
 
 ## 文档导航
 
-| 文档 | 内容 |
+| 文档 | 看这篇能了解什么 |
 | --- | --- |
-| **[上手指南与日常工作流](docs/guides/getting-started.md)** | 安装、首次目录确认、工作区接管与日常用法 |
-| **[工作区记忆（`.memory/`）与跨工具同步](docs/guides/memory-system.md)** | 分层规则、行数预算、团队仓无痕模式与跨工具 Skill 安装 |
-| **[智能路由、模型分档与 `@Bot` 知识库](docs/guides/routing-and-bots.md)** | 路由配置、按难度选模型与 `@Bot` 召唤/保守写回 |
-| **[灵感来源与设计取舍](docs/guides/landscape-and-philosophy.md)** | 同类方案对比、目录侵入性边界与明确不做的事 |
-| **[命令、工具、接口与开发手册](docs/guides/reference.md)** | 斜杠命令、19 个模型工具、46 条 HTTP 接口与测试指南 |
-| **[内部产品规格说明](docs/产品说明.md)** | 对象模型、交互契约与权限确认边界（面向维护者） |
+| **[上手指南与日常用法](docs/guides/getting-started.md)** | 安装、基础配置，以及日常最常用的 5 个场景 |
+| **[项目记忆（`.memory/`）、个人助理与后台静默整理](docs/guides/memory-system.md)** | `.memory/` 怎么用、团队仓怎么无痕、个人助理怎么提醒刹车和静默整理 |
+| **[智能路由、模型档案与 `@Bot`](docs/guides/routing-and-bots.md)** | 怎么配快捷路由、怎么按任务自动选模型、怎么 `@` 专家帮忙 |
+| **[设计思路与取舍](docs/guides/landscape-and-philosophy.md)** | 为什么不用向量库、为什么砍掉每日早报、以及一路做减法的思考 |
+| **[接口与开发手册（给维护者）](docs/guides/reference.md)** | 全部命令、工具、HTTP 接口、目录结构与测试命令 |
 
 ---
 
-## 社区、友链与协议
+## 作者与协议
 
-- **作者博客**：**[舸扬号（www.geyonder.com）](https://www.geyonder.com)**
-- **友情链接**：**[LINUX DO](https://linux.do/)** — 真诚、友善、团结、专业的技术与开源交流社区
-- **开源协议**：**[MIT License](LICENSE)**（零第三方运行时依赖）
+- 作者博客：**[舸扬号（www.geyonder.com）](https://www.geyonder.com)**
+- 开源协议：**[MIT License](LICENSE)** ｜ 零第三方依赖
 
-如果这个工具对你的多项目日常有帮助，欢迎点个 **Star**，或在 [Issues](https://github.com/geyonder/dsh-superagent-fleet/issues) 提建议与反馈。
+如果你也在十几个本地目录和好几个 AI 工具之间切来切去，欢迎点个 ⭐ Star，或者在 [Issues](https://github.com/geyonder/dsh-superagent-fleet/issues) 聊聊你的用法。

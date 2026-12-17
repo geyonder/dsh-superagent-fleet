@@ -3049,7 +3049,16 @@ window.__ModuleLoader__.load({
       const [ignoredDraft, setIgnoredDraft] = React.useState('');
       const [rulesDraft, setRulesDraft] = React.useState('');
       const [advancedOpen, setAdvancedOpen] = React.useState(false);
-      const [assistantDraft, setAssistantDraft] = React.useState({ model: { mode: 'auto' } });
+      const [assistantStatus, setAssistantStatus] = React.useState(null);
+      const [dreamRunning, setDreamRunning] = React.useState(false);
+      const [dreamReviewPending, setDreamReviewPending] = React.useState(false);
+      const [proHelpOpen, setProHelpOpen] = React.useState(false);
+      const [dreamHistoryOpen, setDreamHistoryOpen] = React.useState(false);
+      const [dreamHistoryIdx, setDreamHistoryIdx] = React.useState(0);
+      const [assistantDraft, setAssistantDraft] = React.useState({
+        model: { mode: 'auto' },
+        proactivity: { enabled: false, quietHours: '23:00-08:00', cadence: 'off', nudgeEnabled: true },
+      });
       const [mrDraft, setMrDraft] = React.useState({
         routerEnabled: true,
         routerModel: null,
@@ -3065,14 +3074,16 @@ window.__ModuleLoader__.load({
 
       const load = React.useCallback(async () => {
         try {
-          const [s, r, ms] = await Promise.all([
+          const [s, r, ms, as] = await Promise.all([
             api('settings'),
             api('router'),
             api('model-routing/status').catch(() => null),
+            api('assistant/status').catch(() => null),
           ]);
           setSettings(s ?? null);
           setRouter(r ?? null);
           setRoutingStatus(ms ?? null);
+          setAssistantStatus(as ?? null);
         } catch (e) {
           showMessage(`${e.code ?? 'LOAD_FAILED'}: ${e.message}`, 'error');
         }
@@ -3095,7 +3106,10 @@ window.__ModuleLoader__.load({
         workspaceTiers: {},
         workspaceRouting: {},
       };
-      const savedAssistant = settings?.settings?.assistant ?? { model: { mode: 'auto' } };
+      const savedAssistant = settings?.settings?.assistant ?? {
+        model: { mode: 'auto' },
+        proactivity: { enabled: false, quietHours: '23:00-08:00', cadence: 'off', nudgeEnabled: true },
+      };
       const savedAssistantKey = JSON.stringify(savedAssistant);
       const savedMrKey = JSON.stringify(savedMr);
       React.useEffect(() => {
@@ -3253,7 +3267,7 @@ window.__ModuleLoader__.load({
           workspaceModels: nextWsModels,
         };
         const nextAssistant = assistantDraft?.model?.mode === 'profile' && assistantDraft.model.profileId === profileId
-          ? { model: { mode: 'auto' } }
+          ? { ...assistantDraft, model: { mode: 'auto' } }
           : null;
         persistModelRoutingPatch(nextMr, t('profileDeletedToast'), nextAssistant);
       }
@@ -3439,6 +3453,12 @@ window.__ModuleLoader__.load({
               ]),
             ]),
 
+            // 2.2 新建对话选模型顺序说明条（紧跟默认兜底模型之后，不再错放到后台整理下方）
+            h('div', { key: 'prio', className: 'fleet-priority-strip', style: { marginTop: 12 } }, [
+              h('span', { key: 't', style: { fontWeight: 600, color: T.label } }, t('routingPriorityLabel')),
+              h('span', { key: 'v' }, t('routingPriorityChain')),
+            ]),
+
             // 2.5 个人助理思考模型（与小路由模型解耦）
             (() => {
               const asstModelCfg = assistantDraft?.model ?? { mode: 'auto' };
@@ -3482,16 +3502,17 @@ window.__ModuleLoader__.load({
                   'data-active': asstMode === mKey ? 'true' : 'false',
                   onClick: () => {
                     if (mKey === 'auto') {
-                      setAssistantDraft({ model: { mode: 'auto' } });
+                      setAssistantDraft((prev) => ({ ...prev, model: { mode: 'auto' } }));
                     } else if (mKey === 'dsh') {
-                      setAssistantDraft({ model: { mode: 'dsh' } });
+                      setAssistantDraft((prev) => ({ ...prev, model: { mode: 'dsh' } }));
                     } else if (mKey === 'profile') {
                       const prefer = profiles.find((p) => p.id === 'deep' && p.provider && p.model) ?? activeProfiles[0] ?? null;
-                      setAssistantDraft({ model: { mode: 'profile', profileId: prefer ? prefer.id : '' } });
+                      setAssistantDraft((prev) => ({ ...prev, model: { mode: 'profile', profileId: prefer ? prefer.id : '' } }));
                     } else {
-                      setAssistantDraft({
+                      setAssistantDraft((prev) => ({
+                        ...prev,
                         model: { mode: 'model', model: asstModelCfg.model ?? (catalog?.default ?? null) },
-                      });
+                      }));
                     }
                   },
                 }, label))),
@@ -3502,7 +3523,7 @@ window.__ModuleLoader__.load({
                   value: asstModelCfg.profileId || '',
                   onChange: (e) => {
                     const pid = e.target.value;
-                    setAssistantDraft({ model: pid ? { mode: 'profile', profileId: pid } : { mode: 'auto' } });
+                    setAssistantDraft((prev) => ({ ...prev, model: pid ? { mode: 'profile', profileId: pid } : { mode: 'auto' } }));
                   },
                 }, [
                   h('option', { key: '__none', value: '' }, t('wsRoutingSelectProfilePlaceholder')),
@@ -3522,9 +3543,10 @@ window.__ModuleLoader__.load({
                   pickerTitle: t('assistantModelLabel'),
                   placeholder: t('modelPickerPlaceholder'),
                   clearLabel: t('assistantModelModeAuto'),
-                  onChange: (slot) => setAssistantDraft({
+                  onChange: (slot) => setAssistantDraft((prev) => ({
+                    ...prev,
                     model: slot ? { mode: 'model', model: slot } : { mode: 'auto' },
-                  }),
+                  })),
                 }) : null,
                 asstMode === 'auto' ? h('div', { key: 'auto-note', className: 'fleet-muted', style: { fontSize: 11.5, lineHeight: 1.45 } },
                   asstAutoProfile
@@ -3533,11 +3555,301 @@ window.__ModuleLoader__.load({
               ]);
             })(),
 
-            // 3. 四级优先级说明条
-            h('div', { key: 'prio', className: 'fleet-priority-strip' }, [
-              h('span', { key: 't', style: { fontWeight: 600, color: T.label } }, t('routingPriorityLabel')),
-              h('span', { key: 'v' }, t('routingPriorityChain')),
-            ]),
+            // 2.6 个人助理后台静默做梦与罕见拍肩设置
+            (() => {
+              const proCfg = assistantDraft?.proactivity ?? { enabled: false, quietHours: '23:00-08:00', cadence: 'off', nudgeEnabled: true };
+              const proEnabled = proCfg.enabled === true;
+              const proCadence = proCfg.cadence || 'off';
+              const lastDreamSummary = assistantStatus?.state?.lastDreamSummary || '';
+              const lastDreamAt = assistantStatus?.state?.lastDreamAt || '';
+              const statusLine = lastDreamAt
+                ? `${t('assistantProactivityLastPrefix')}${lastDreamSummary || lastDreamAt}`
+                : t('assistantProactivityNeverDreamed');
+              const updatePro = (patch) => {
+                setAssistantDraft((prev) => ({
+                  ...prev,
+                  proactivity: {
+                    enabled: false,
+                    quietHours: '23:00-08:00',
+                    cadence: 'off',
+                    nudgeEnabled: true,
+                    ...(prev?.proactivity ?? {}),
+                    ...patch,
+                  },
+                }));
+              };
+              const recentDreams = Array.isArray(assistantStatus?.state?.recentDreams) ? assistantStatus.state.recentDreams : [];
+              const safeHistoryIdx = recentDreams.length > 0 ? Math.min(dreamHistoryIdx, recentDreams.length - 1) : 0;
+              const selectedDream = recentDreams[safeHistoryIdx] || null;
+              const fmtDreamAt = (iso) => {
+                if (!iso) return '';
+                const d = new Date(iso);
+                if (!Number.isFinite(d.getTime())) return String(iso).slice(5, 16);
+                const mm = String(d.getMonth() + 1).padStart(2, '0');
+                const dd = String(d.getDate()).padStart(2, '0');
+                const hh = String(d.getHours()).padStart(2, '0');
+                const mi = String(d.getMinutes()).padStart(2, '0');
+                return `${mm}-${dd} ${hh}:${mi}`;
+              };
+              const runDreamNow = async () => {
+                if (dreamRunning) return;
+                setDreamRunning(true);
+                try {
+                  const res = await api('assistant/dream', { method: 'POST', body: { force: true, allowNudge: false } });
+                  if (res?.skipped) {
+                    const msg = res.reason === 'no_delta'
+                      ? t('assistantProactivityDreamNoDeltaToast')
+                      : t('assistantProactivityDreamSkippedToast').replace('{reason}', res.reason || 'skipped');
+                    showMessage(msg, 'info');
+                  } else {
+                    showMessage(t('assistantProactivityDreamDoneToast').replace('{summary}', res?.summary || 'ok'), 'ok');
+                    setDreamHistoryIdx(0);
+                    setDreamHistoryOpen(true);
+                  }
+                  await load();
+                } catch (e) {
+                  showMessage(`${e.code ?? 'DREAM_FAILED'}: ${e.message}`, 'error');
+                } finally {
+                  setDreamRunning(false);
+                }
+              };
+              const openDreamReviewDraft = async (rec) => {
+                if (!rec || dreamReviewPending) return;
+                setDreamReviewPending(true);
+                try {
+                  const lines = [t('assistantDreamReviewDraftHeader')];
+                  const staleList = Array.isArray(rec.staleMemoryNotes) ? rec.staleMemoryNotes.slice(0, 5) : [];
+                  const inboxList = Array.isArray(rec.inboxItems) ? rec.inboxItems.slice(0, 3) : [];
+                  const blindList = Array.isArray(rec.blindspotNotes) ? rec.blindspotNotes.slice(0, 3) : [];
+                  if (staleList.length > 0) {
+                    lines.push('', t('assistantDreamReviewDraftStale'), ...staleList.map((x) => `- ${x}`));
+                  }
+                  if (inboxList.length > 0) {
+                    lines.push('', t('assistantDreamReviewDraftInbox'), ...inboxList.map((x) => `- ${x}`));
+                  }
+                  if (blindList.length > 0) {
+                    lines.push('', t('assistantDreamReviewDraftBlindspots'), ...blindList.map((x) => `- ${x}`));
+                  }
+                  const res = await api('launch', {
+                    method: 'POST',
+                    body: {
+                      useAssistant: true,
+                      text: lines.join('\n'),
+                      draftOnly: true,
+                    },
+                  });
+                  if (res?.mode === 'session' && res.sessionId) {
+                    recordRoutedJump({
+                      sessionId: res.sessionId,
+                      workspaceId: res.workspaceId ?? null,
+                      workspaceName: res.workspaceName ?? '',
+                      isSandbox: false,
+                      isAssistant: true,
+                      mode: 'session',
+                      matchReason: 'assistant',
+                    });
+                    navigateToSession(res.sessionId, {
+                      workspaceId: res.workspaceId,
+                      workspaceName: res.workspaceName,
+                      title: res.title,
+                    }, showMessage);
+                  } else if (res?.mode === 'blank' && res.workspaceId) {
+                    navigateToWorkspaceBlank(res.workspaceId, res.draftPrompt ?? '', showMessage, blankModelHintFromResult(res));
+                  }
+                } catch (e) {
+                  showMessage(`${e.code ?? 'ASSISTANT_FAILED'}: ${e.message}`, 'error');
+                } finally {
+                  setDreamReviewPending(false);
+                }
+              };
+              return h('div', {
+                key: 'asst-pro-box',
+                className: 'fleet-routing-box',
+                'data-testid': 'fleet-setting-assistant-proactivity',
+                style: { marginTop: 12 },
+              }, [
+                h('div', { key: 'hd', className: 'fleet-between', style: { marginBottom: proHelpOpen || proEnabled ? 8 : 4, gap: 8 } }, [
+                  h('div', { key: 'l', className: 'fleet-row', style: { gap: 6 } }, [
+                    h('span', { key: 'nm', style: { fontSize: 13, fontWeight: 600 } }, t('assistantProactivityLabel')),
+                    h(Chip, { key: 'st', tone: proEnabled ? 'active' : 'neutral' }, proEnabled ? t('assistantProactivityBadgeOn') : t('assistantProactivityBadgeOff')),
+                    h('button', {
+                      key: 'help-btn',
+                      type: 'button',
+                      'data-testid': 'fleet-assistant-proactivity-help-btn',
+                      'aria-label': t('assistantProactivityHelpLabel'),
+                      'aria-expanded': proHelpOpen ? 'true' : 'false',
+                      title: t('assistantProactivityHelpLabel'),
+                      onClick: () => setProHelpOpen((v) => !v),
+                      style: {
+                        width: 18,
+                        height: 18,
+                        padding: 0,
+                        borderRadius: '50%',
+                        border: `1px solid ${proHelpOpen ? T.brand : T.border2}`,
+                        background: proHelpOpen ? T.brandSoft : 'transparent',
+                        color: proHelpOpen ? T.brand : T.label2,
+                        fontSize: 11,
+                        fontWeight: 700,
+                        lineHeight: 1,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        cursor: 'pointer',
+                      },
+                    }, '?'),
+                  ]),
+                  h(Switch, {
+                    key: 'sw',
+                    checked: proEnabled,
+                    disabled: pending,
+                    label: t('assistantProactivityLabel'),
+                    onChange: (next) => updatePro({ enabled: next }),
+                  }),
+                ]),
+                proHelpOpen ? h('div', {
+                  key: 'help-box',
+                  'data-testid': 'fleet-assistant-proactivity-help-box',
+                  style: {
+                    marginBottom: 10,
+                    padding: '8px 10px',
+                    borderRadius: 8,
+                    background: T.bgLayer1,
+                    border: `1px solid ${T.border2}`,
+                    fontSize: 11.5,
+                    lineHeight: 1.55,
+                    color: T.label2,
+                  },
+                }, [
+                  h('div', { key: 'h', style: { marginBottom: 4 } }, t('assistantProactivityHint')),
+                  h('div', { key: 'cost' }, t('assistantProactivityCostHint')),
+                ]) : null,
+                proEnabled ? h('div', { key: 'body', style: { display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 8 } }, [
+                  h('div', { key: 'qh-row', className: 'fleet-between', style: { gap: 8 } }, [
+                    h('span', { key: 'l', className: 'fleet-muted', style: { fontSize: 12 } }, t('assistantProactivityQuietHoursLabel')),
+                    h('input', {
+                      key: 'inp',
+                      className: 'fleet-input',
+                      style: { width: 150, padding: '4px 8px', fontSize: 12 },
+                      value: proCfg.quietHours ?? '23:00-08:00',
+                      placeholder: t('assistantProactivityQuietHoursPlaceholder'),
+                      onChange: (e) => updatePro({ quietHours: e.target.value }),
+                    }),
+                  ]),
+                  h('div', { key: 'cad-row', className: 'fleet-between', style: { gap: 8 } }, [
+                    h('span', { key: 'l', className: 'fleet-muted', style: { fontSize: 12 } }, t('assistantProactivityCadenceLabel')),
+                    h('div', { key: 'seg', className: 'fleet-pill-group' }, [
+                      ['off', t('assistantProactivityCadenceOff')],
+                      ['weekly', t('assistantProactivityCadenceWeekly')],
+                      ['daily', t('assistantProactivityCadenceDaily')],
+                    ].map(([cKey, label]) => h('button', {
+                      key: cKey,
+                      type: 'button',
+                      className: 'fleet-pill',
+                      style: { fontSize: 11.5, padding: '3px 8px' },
+                      'data-active': proCadence === cKey ? 'true' : 'false',
+                      onClick: () => updatePro({ cadence: cKey }),
+                    }, label))),
+                  ]),
+                  h('div', { key: 'nudge-row', className: 'fleet-between', style: { gap: 8 } }, [
+                    h('span', { key: 'l', className: 'fleet-muted', style: { fontSize: 12 } }, t('assistantProactivityNudgeLabel')),
+                    h(Switch, {
+                      key: 'sw',
+                      checked: proCfg.nudgeEnabled !== false,
+                      disabled: pending,
+                      label: t('assistantProactivityNudgeLabel'),
+                      onChange: (next) => updatePro({ nudgeEnabled: next }),
+                    }),
+                  ]),
+                ]) : null,
+                h('div', { key: 'ft', className: 'fleet-between', style: { gap: 8, paddingTop: 4, flexWrap: 'wrap' } }, [
+                  h('span', { key: 'st', className: 'fleet-muted', style: { fontSize: 11.5 } }, statusLine),
+                  h('div', { key: 'acts', className: 'fleet-row', style: { gap: 6 } }, [
+                    recentDreams.length > 0 ? h(Button, {
+                      key: 'hist-btn',
+                      small: true,
+                      disabled: pending,
+                      testid: 'fleet-assistant-dream-history-toggle',
+                      onClick: () => setDreamHistoryOpen((v) => !v),
+                    }, dreamHistoryOpen
+                      ? t('assistantDreamHistoryHide')
+                      : t('assistantDreamHistoryShow').replace('{n}', String(recentDreams.length))) : null,
+                    h(Button, {
+                      key: 'btn',
+                      small: true,
+                      pending: dreamRunning,
+                      disabled: pending || dreamRunning,
+                      testid: 'fleet-assistant-dream-now-btn',
+                      onClick: runDreamNow,
+                    }, dreamRunning ? t('assistantProactivityDreamRunning') : t('assistantProactivityDreamNowBtn')),
+                  ]),
+                ]),
+                dreamHistoryOpen && selectedDream ? h('div', {
+                  key: 'hist-box',
+                  'data-testid': 'fleet-assistant-dream-history',
+                  style: {
+                    marginTop: 8,
+                    padding: '10px 12px',
+                    borderRadius: 8,
+                    background: T.bgLayer1,
+                    border: `1px solid ${T.border2}`,
+                    fontSize: 12,
+                    lineHeight: 1.55,
+                    color: T.label,
+                  },
+                }, [
+                  h('div', { key: 'tabs', className: 'fleet-row', style: { gap: 6, flexWrap: 'wrap', marginBottom: 8 } }, [
+                    h('div', { key: 'pg', className: 'fleet-pill-group' }, recentDreams.map((rec, idx) => h('button', {
+                      key: rec.id || idx,
+                      type: 'button',
+                      className: 'fleet-pill',
+                      'data-testid': `fleet-assistant-dream-pill-${idx}`,
+                      'data-active': safeHistoryIdx === idx ? 'true' : 'false',
+                      style: { fontSize: 11, padding: '2px 8px' },
+                      onClick: () => setDreamHistoryIdx(idx),
+                    }, fmtDreamAt(rec.at)))),
+                  ]),
+                  h('div', { key: 'meta', className: 'fleet-muted', style: { fontSize: 11.5, marginBottom: 8 } }, [
+                    t('assistantDreamHistorySources')
+                      .replace('{sessions}', String(selectedDream.sessionCount || 0))
+                      .replace('{memories}', String(selectedDream.memoryDocCount || 0)),
+                    Array.isArray(selectedDream.workspaces) && selectedDream.workspaces.length > 0
+                      ? `${t('assistantDreamHistoryWorkspaces')}${selectedDream.workspaces.join(' / ')}`
+                      : '',
+                  ].join('')),
+                  (() => {
+                    const sections = [
+                      ['journal', t('assistantDreamHistoryJournal'), selectedDream.journalBullets],
+                      ['inbox', t('assistantDreamHistoryInbox'), selectedDream.inboxItems],
+                      ['stale', t('assistantDreamHistoryStale'), selectedDream.staleMemoryNotes],
+                      ['blind', t('assistantDreamHistoryBlindspots'), selectedDream.blindspotNotes],
+                    ].filter(([, , items]) => Array.isArray(items) && items.length > 0);
+                    if (sections.length === 0) {
+                      return h('div', { key: 'empty', className: 'fleet-muted', style: { fontSize: 11.5 } }, t('assistantDreamHistoryEmpty'));
+                    }
+                    return h('div', { key: 'secs', style: { display: 'flex', flexDirection: 'column', gap: 8 } }, [
+                      ...sections.map(([sKey, title, items]) => h('div', { key: sKey }, [
+                        h('div', { key: 't', style: { fontSize: 11.5, fontWeight: 600, color: T.label2, marginBottom: 2 } }, title),
+                        h('ul', { key: 'ul', style: { margin: 0, paddingLeft: 16, display: 'flex', flexDirection: 'column', gap: 2 } }, items.map((line, i) => h('li', { key: i, style: { fontSize: 12, color: T.label } }, line))),
+                      ])),
+                      ((selectedDream.staleMemoryNotes?.length || 0) > 0
+                        || (selectedDream.inboxItems?.length || 0) > 0
+                        || (selectedDream.blindspotNotes?.length || 0) > 0)
+                        ? h('div', { key: 'rev-row', style: { display: 'flex', justifyContent: 'flex-end', paddingTop: 4 } }, [
+                          h(Button, {
+                            key: 'rev-btn',
+                            small: true,
+                            pending: dreamReviewPending,
+                            disabled: pending || dreamReviewPending,
+                            testid: 'fleet-assistant-dream-review-btn',
+                            onClick: () => openDreamReviewDraft(selectedDream),
+                          }, t('assistantDreamReviewBtn')),
+                        ])
+                        : null,
+                    ]);
+                  })(),
+                ]) : null,
+              ]);
+            })(),
 
             // 4. 模型档案画廊
             h('div', { key: 'prof-hd', className: 'fleet-between', style: { marginBottom: 10, paddingTop: 4 } }, [
@@ -5464,7 +5776,7 @@ window.__ModuleLoader__.load({
       }, [liveSessionsState, liveStatusMap, activeId]);
 
       return h('div', { className: 'fleet-header-utils', 'data-testid': 'fleet-session-header' }, [
-        (!hideWorkspaceBadge && wsLabel) ? h('span', {
+        ((!hideWorkspaceBadge || cached?.isAssistant) && wsLabel) ? h('span', {
           key: 'ws',
           className: `fleet-header-ws-badge${cached?.isSandbox ? ' fleet-header-ws-sandbox' : ''}`,
           style: cached?.isAssistant ? { borderColor: T.borderSelected, background: T.brandSoft, color: T.brand } : undefined,
@@ -5979,8 +6291,8 @@ window.__ModuleLoader__.load({
         defaultModelDshWarnHasProfiles: 'Currently follows DSH\'s last used model. Click "Set default" on any profile card below to lock a predictable default.',
         defaultModelDshWarnEmpty: 'Currently follows DSH\'s last used model. Bind a model to any profile below or pick a specific model here to lock it.',
         defaultModelLockedToast: 'Fleet fallback default model updated.',
-        routingPriorityLabel: 'Priority:',
-        routingPriorityChain: 'Launcher override › Workspace pin › Auto profile › Fleet fallback',
+        routingPriorityLabel: 'New chat model order: ',
+        routingPriorityChain: 'Home override › Assistant / project setting › Auto profile › Default fallback',
         routingTieringShortLabel: 'Auto pick',
         routingTestPassBadge: 'Matched',
         routingTestFailBadge: 'Fallback',
@@ -6078,7 +6390,7 @@ window.__ModuleLoader__.load({
         assistantBootstrapDraftPrompt: 'Please run fleet_recall({ mode: "bootstrap_digest" }) to inspect my adopted projects and recent sessions over the past 30 days, then propose initial drafts for my profile, current focus (including Not Now guardrails), and preferences/blind-spot mirror for my confirmation.',
         liveFailedBadge: 'Run failed',
         assistantModelLabel: '🧭 Personal Assistant Thinking Model',
-        assistantModelHint: 'Used for cross-project priority planning, progress reviews, and deep research in Personal Assistant sessions (global-memory/assistant/). Independent from the fast router model.',
+        assistantModelHint: 'Pick a stronger thinking model for Personal Assistant reviews and research, separate from the fast router.',
         assistantModelModeAuto: 'Auto (prefer Deep)',
         assistantModelModeProfile: 'Bind profile',
         assistantModelModeSpecific: 'Specific model',
@@ -6088,6 +6400,40 @@ window.__ModuleLoader__.load({
         assistantModelBadgeLocked: 'Locked',
         assistantModelBadgeDsh: 'DSH Default',
         launcherModelAssistantAuto: 'Assistant',
+        assistantProactivityLabel: '🌙 Silent Background Organize & Reminders',
+        assistantProactivityHelpLabel: 'How it works & token cost',
+        assistantProactivityHint: 'Uses the Personal Assistant Thinking Model above. Quietly organizes recent chats and project memory (.memory/) while you are idle — saves highlights to your assistant journal and ideas to your inbox with no unread spam. Only nudges when you go off-track or leave changes uncommitted.',
+        assistantProactivityCostHint: 'How it works & token cost: First checks for new chats or project memory (.memory/) changes at 0 token cost (skips if nothing changed). When needed, sends 1 compact summary request — typically ~2k–8k tokens (long archives are trimmed to ≤2KB excerpts).',
+        assistantProactivityQuietHoursLabel: 'Quiet hours',
+        assistantProactivityQuietHoursPlaceholder: '23:00-08:00',
+        assistantProactivityCadenceLabel: 'Scheduled check-in',
+        assistantProactivityCadenceOff: 'Off',
+        assistantProactivityCadenceWeekly: 'Weekly',
+        assistantProactivityCadenceDaily: 'Daily',
+        assistantProactivityNudgeLabel: 'Remind me when off-track or changes sit uncommitted',
+        assistantProactivityDreamNowBtn: 'Organize now',
+        assistantProactivityDreamRunning: 'Organizing…',
+        assistantProactivityNeverDreamed: 'Not organized yet',
+        assistantProactivityLastPrefix: 'Last run: ',
+        assistantProactivityDreamDoneToast: 'Done: {summary}',
+        assistantProactivityDreamSkippedToast: 'Skipped ({reason})',
+        assistantProactivityDreamNoDeltaToast: 'No new chats or project memory changes since last run — skipped (0 tokens).',
+        assistantProactivityBadgeOn: 'Enabled',
+        assistantProactivityBadgeOff: 'Paused',
+        assistantDreamHistoryShow: 'History ({n}) ▾',
+        assistantDreamHistoryHide: 'Hide history ▴',
+        assistantDreamHistorySources: 'Reviewed {sessions} chats & {memories} project memory (.memory/) docs',
+        assistantDreamHistoryWorkspaces: ' · Projects: ',
+        assistantDreamHistoryJournal: '📝 Saved to assistant journal',
+        assistantDreamHistoryInbox: '💡 Added to ideas & inbox',
+        assistantDreamHistoryStale: '📌 Project memory update reminders',
+        assistantDreamHistoryBlindspots: '👀 Observed habits & reminder candidates',
+        assistantDreamHistoryEmpty: 'No new entries needed this run — your personal assistant memory is already up to date.',
+        assistantDreamReviewBtn: '🧭 Review with assistant',
+        assistantDreamReviewDraftHeader: 'Please help me review and reconcile these findings from the latest background organization, confirm each item with me before updating focus.md / inbox.md / preferences.md:',
+        assistantDreamReviewDraftStale: '[Needs reconciliation]',
+        assistantDreamReviewDraftInbox: '[Ideas to triage]',
+        assistantDreamReviewDraftBlindspots: '[Habit / blindspot candidates]',
       },
       zh: {
         meta: { title: 'Superagent Fleet', description: '统一多工作区发射台：一句话极速直达工作区、拇指胶囊横跳与全局记忆智能参谋' },
@@ -6457,8 +6803,8 @@ window.__ModuleLoader__.load({
         defaultModelDshWarnHasProfiles: '当前仍跟随 DSH 上一次使用的模型。点击下方任意已启用档案卡片的「设为兜底」即可锁定确定默认。',
         defaultModelDshWarnEmpty: '当前仍跟随 DSH 上一次使用的模型。给下方档案绑定模型或在此指定具体模型即可锁定。',
         defaultModelLockedToast: '已更新 Fleet 默认兜底模型。',
-        routingPriorityLabel: '生效顺序：',
-        routingPriorityChain: '发射台本次手选 › 工作区固定 › 智能档案匹配 › Fleet 兜底默认',
+        routingPriorityLabel: '新建对话选模型顺序：',
+        routingPriorityChain: '首页临时手选 › 个人助理/项目单独指定 › 自动选档案 › 默认兜底',
         routingTieringShortLabel: '自动选档案',
         routingTestPassBadge: '命中',
         routingTestFailBadge: '已降级',
@@ -6556,7 +6902,7 @@ window.__ModuleLoader__.load({
         assistantBootstrapDraftPrompt: '请调用 fleet_recall({ mode: "bootstrap_digest" }) 扫描我近 30 天已接管项目与近期会话的真实证据，帮我提炼个人画像、当前主线与 Not Now 防分心清单，以及清醒准则与惯性盲区草稿供我确认。',
         liveFailedBadge: '执行异常',
         assistantModelLabel: '🧭 个人助理思考模型',
-        assistantModelHint: '用于个人助理会话（global-memory/assistant/）的跨项目盘点、进度评审与深度推演；与小路由模型彻底分离。',
+        assistantModelHint: '给个人助理单独指定一个更擅长思考的模型，用于跨项目排优先级、复盘和调研；不影响路由小模型。',
         assistantModelModeAuto: '自动推荐（优先深度）',
         assistantModelModeProfile: '绑定档案',
         assistantModelModeSpecific: '具体模型',
@@ -6566,6 +6912,40 @@ window.__ModuleLoader__.load({
         assistantModelBadgeLocked: '已指定',
         assistantModelBadgeDsh: '跟随 DSH',
         launcherModelAssistantAuto: '个人助理',
+        assistantProactivityLabel: '🌙 后台静默整理与提醒',
+        assistantProactivityHelpLabel: '查看运行逻辑与 Token 耗费说明',
+        assistantProactivityHint: '直接复用上方「🧭 个人助理思考模型」。你空闲时悄悄整理最近的对话和各项目的项目记忆（.memory/），把进展记进助理纪要、把零散想法收进待办灵感池，不弹窗、不制造多余未读；只有连续跑偏或改动很久没提交时才会提醒你。',
+        assistantProactivityCostHint: '怎么跑与耗多少额度：每轮先免费检查是否有新对话或项目记忆（.memory/）变动（没变化直接跳过，0 消耗）；有变化时只挑摘要和讨论要点发 1 次后台请求，通常约 2千–8千 Token（单篇长记录会自动裁成 2KB 内摘要）。',
+        assistantProactivityQuietHoursLabel: '免打扰时段',
+        assistantProactivityQuietHoursPlaceholder: '23:00-08:00',
+        assistantProactivityCadenceLabel: '定期复盘提醒',
+        assistantProactivityCadenceOff: '关闭',
+        assistantProactivityCadenceWeekly: '每周一次',
+        assistantProactivityCadenceDaily: '每天一次',
+        assistantProactivityNudgeLabel: '连续跑偏或改动很久没提交时提醒我',
+        assistantProactivityDreamNowBtn: '立即静默整理',
+        assistantProactivityDreamRunning: '整理中…',
+        assistantProactivityNeverDreamed: '还没有整理过',
+        assistantProactivityLastPrefix: '上次整理：',
+        assistantProactivityDreamDoneToast: '静默整理完成：{summary}',
+        assistantProactivityDreamSkippedToast: '本次已跳过（{reason}）',
+        assistantProactivityDreamNoDeltaToast: '近期无新对话或项目记忆变更，暂无需整理（0 消耗）',
+        assistantProactivityBadgeOn: '已开启',
+        assistantProactivityBadgeOff: '未开启',
+        assistantDreamHistoryShow: '查看记录 ({n}) ▾',
+        assistantDreamHistoryHide: '收起记录 ▴',
+        assistantDreamHistorySources: '本次参考了 {sessions} 场对话、{memories} 份项目记忆（.memory/）',
+        assistantDreamHistoryWorkspaces: ' · 涉及项目：',
+        assistantDreamHistoryJournal: '📝 记进助理纪要（journal）',
+        assistantDreamHistoryInbox: '💡 收进待办灵感池（inbox）',
+        assistantDreamHistoryStale: '📌 项目记忆更新提醒',
+        assistantDreamHistoryBlindspots: '👀 观察到的习惯与提醒候选',
+        assistantDreamHistoryEmpty: '本次检查后没有需要新增的条目，个人助理记忆已是最新。',
+        assistantDreamReviewBtn: '🧭 带给助理对账/消化',
+        assistantDreamReviewDraftHeader: '请帮我对账并消化这轮后台静默整理的结果，逐项用选择题向我确认后，再更新 focus.md / inbox.md / preferences.md：',
+        assistantDreamReviewDraftStale: '【待对账项】',
+        assistantDreamReviewDraftInbox: '【待筛选灵感】',
+        assistantDreamReviewDraftBlindspots: '【待确认习惯/盲区】',
       },
     };
 

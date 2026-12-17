@@ -28,6 +28,7 @@ import {
   extractMeaningfulAssistantBody,
 } from './templates.js';
 import { FleetRecallIndex } from './recall-index.js';
+import { AssistantDreamer, parsePendingPrepItems } from './assistant-dreamer.js';
 import {
   FleetServiceError,
   atomicWriteAbs,
@@ -458,6 +459,9 @@ export class SuperagentFleetService {
     this.#routerDirectoryKey = '';
     this.#assistantBriefingCache = { text: '', updatedAt: 0 };
     this.#recallIndex = new FleetRecallIndex(this);
+    this.#assistantDreamer = new AssistantDreamer(this);
+    this.#lastUserActivityAtMs = this.now().getTime();
+    this.#assistantBgTimer = null;
     this.#routeCache = new RouteCache({ now: () => this.now().getTime() });
     this.#routeLog = new RouteLog({ controlRoot: this.controlRoot, now: this.now });
     this.#pulseState = {
@@ -489,6 +493,21 @@ export class SuperagentFleetService {
   #botGrants;
   #lastRouterDiagnostic;
   #assistantRootCache;
+  #assistantDreamer;
+  #lastUserActivityAtMs;
+  #assistantBgTimer;
+
+  touchUserActivity() {
+    this.#lastUserActivityAtMs = this.now().getTime();
+  }
+
+  getLastUserActivityAtMs() {
+    return this.#lastUserActivityAtMs;
+  }
+
+  getRecallIndex() {
+    return this.#recallIndex;
+  }
 
   markInternalSession(sessionId) {
     if (typeof sessionId === 'string' && sessionId) {
@@ -1194,6 +1213,11 @@ export class SuperagentFleetService {
     });
   }
 
+  async ensureAssistantWorkspace() {
+    const settings = await this.home.readSettings();
+    return this.#ensureAssistantWorkspace(settings);
+  }
+
   async #ensureAssistantWorkspace(settings) {
     const assistantPath = this.home.effectiveAssistantPath(settings);
     await this.home.ensureAssistantScaffold({
@@ -1853,6 +1877,7 @@ export class SuperagentFleetService {
     if (text !== undefined && text !== null && typeof text !== 'string') {
       throw new FleetServiceError('INVALID_INPUT', 'text must be a string');
     }
+    this.touchUserActivity();
     const cleanText = String(text ?? '').trim();
     if (cleanText.length > MAX_LAUNCH_TEXT_CHARS) {
       throw new FleetServiceError('INVALID_INPUT', `text exceeds ${MAX_LAUNCH_TEXT_CHARS} chars`);
@@ -2727,6 +2752,7 @@ export class SuperagentFleetService {
   }
 
   async handleAgentCreated({ agent, source } = {}) {
+    this.touchUserActivity();
     try {
       if (!agent?.id || !agent?.model || typeof agent.model.select !== 'function') {
         return { applied: false, reason: 'invalid-agent' };
@@ -3013,17 +3039,58 @@ export class SuperagentFleetService {
           '- 用户尚无个人画像与主线记录（仍为初始模板）。首次对话请主动建议执行一次 `fleet_recall({ mode: "bootstrap_digest" })`，基于近 30 天各项目与会话真实证据生成画像/主线/红线草稿供确认。',
         ].join('\n'));
       } else {
+        const extractInboxForBriefing = (raw) => {
+          const compact = extractMeaningfulAssistantBody(raw);
+          if (!compact) return null;
+          const sectionsByHeading = [];
+          let curHeading = '';
+          let curItems = [];
+          for (const line of compact.split(/\r?\n/)) {
+            const t = line.trim();
+            if (!t) continue;
+            if (/^##\s+/.test(t)) {
+              if (curItems.length > 0) sectionsByHeading.push({ heading: curHeading, items: curItems });
+              curHeading = t;
+              curItems = [];
+            } else if (t.startsWith('- ') || t.startsWith('* ')) {
+              curItems.push(t);
+            }
+          }
+          if (curItems.length > 0) sectionsByHeading.push({ heading: curHeading, items: curItems });
+          if (sectionsByHeading.length === 0) return compact;
+
+          const out = [];
+          const todoSec = sectionsByHeading.find((s) => /待推进/.test(s.heading));
+          const poolSec = sectionsByHeading.find((s) => /灵感暂存池/.test(s.heading));
+          const otherSecs = sectionsByHeading.filter((s) => s !== todoSec && s !== poolSec);
+
+          if (todoSec && todoSec.items.length > 0) {
+            out.push(todoSec.heading, ...todoSec.items.slice(0, 4));
+          }
+          if (poolSec && poolSec.items.length > 0) {
+            // 从尾部取最新 4 条灵感，确保后台静默刚捞入的新想法永远进入助理视野
+            out.push('## 灵感暂存池（最新）', ...poolSec.items.slice(-4));
+          }
+          for (const sec of otherSecs) {
+            if (sec.heading) out.push(sec.heading);
+            out.push(...sec.items.slice(0, 2));
+          }
+          return out.join('\n').trim() || compact;
+        };
+
         const memParts = [];
         for (const [fname, label, cap] of [
           ['profile.md', 'Profile', 520],
           ['focus.md', 'Focus', 620],
           ['preferences.md', 'Preferences', 720],
-          ['inbox.md', 'Inbox', 480],
+          ['inbox.md', 'Inbox', 620],
         ]) {
           const fpath = path.join(memDir, fname);
           if (!existsSync(fpath)) continue;
           const raw = await readFile(fpath, 'utf8').catch(() => '');
-          const compact = extractMeaningfulAssistantBody(raw);
+          const compact = fname === 'inbox.md'
+            ? extractInboxForBriefing(raw)
+            : extractMeaningfulAssistantBody(raw);
           if (!compact) continue;
           const redacted = await this.redactText(compact, { maxChars: cap });
           memParts.push(`### ${label}\n${redacted}`);
@@ -3034,9 +3101,13 @@ export class SuperagentFleetService {
           const jFiles = (await readdir(jDir).catch(() => [])).filter((n) => n.endsWith('.md')).sort();
           if (jFiles.length > 0) {
             const latestJ = await readFile(path.join(jDir, jFiles[jFiles.length - 1]), 'utf8').catch(() => '');
-            const bullets = latestJ.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith('- ')).slice(-3);
+            const bullets = latestJ
+              .split(/\r?\n/)
+              .map((l) => l.trim())
+              .filter((l) => (l.startsWith('- ') || l.startsWith('* ')) && !l.includes('[对账]'))
+              .slice(-5);
             if (bullets.length > 0) {
-              memParts.push(`### 近期纪要（${jFiles[jFiles.length - 1]}）\n${await this.redactText(bullets.join('\n'), { maxChars: 420 })}`);
+              memParts.push(`### 近期纪要（${jFiles[jFiles.length - 1]}）\n${await this.redactText(bullets.join('\n'), { maxChars: 680 })}`);
             }
           }
         }
@@ -3088,10 +3159,25 @@ export class SuperagentFleetService {
           sections.push(`## 跨仓水位差提示\n- 距上次记忆水位已有 ${newCount} 个跨项目/沙箱更新会话，可按需调用 \`fleet_recall({ mode: "user_signals_since_cursor" })\` 提炼近期偏好与兴趣信号。`);
         }
       }
+      const latestStale = (state.latestStaleNotes ?? []).slice(0, 3);
+      if (latestStale.length > 0) {
+        sections.push([
+          '## 后台静默发现的待对账项',
+          ...latestStale.map((n) => `- ${n}`),
+          '- （与用户盘点时可顺手确认并核销：经确认后更新 focus.md 或提示对应仓库刷新项目记忆。）',
+        ].join('\n'));
+      }
+      const pendingBlindspots = (state.blindspotCandidates ?? []).filter((c) => c?.pendingPromotion).slice(0, 3);
+      if (pendingBlindspots.length > 0) {
+        sections.push([
+          '## 待确认的惯性盲区晋升',
+          ...pendingBlindspots.map((c) => `- 「${c.pattern}」（已跨 ${c.count} 次出现）：请先当面请示用户确认后再决定是否写入 preferences.md`),
+        ].join('\n'));
+      }
 
       let finalText = sections.join('\n\n');
-      if (finalText.length > 4096) {
-        finalText = `${finalText.slice(0, 4050)}\n…（上下文已按 4KB 截断，需要更多细节请调 fleet_recall 或 fleet_workspace_memory_read）`;
+      if (finalText.length > 5200) {
+        finalText = `${finalText.slice(0, 5140)}\n…（上下文已按 5.2KB 截断，需要更多细节请调 fleet_recall 或 fleet_workspace_memory_read）`;
       }
       this.#assistantBriefingCache = { text: finalText, updatedAt: Date.now() };
       return finalText;
@@ -3114,6 +3200,12 @@ export class SuperagentFleetService {
     const assistantPath = this.home.effectiveAssistantPath(settings);
     const isColdStart = await this.inspectAssistantColdStart(assistantPath);
     const state = await this.home.readAssistantState();
+    const inboxPath = path.join(assistantPath, '.memory', 'inbox.md');
+    let pendingPrepCount = 0;
+    if (existsSync(inboxPath)) {
+      const inboxRaw = await readFile(inboxPath, 'utf8').catch(() => '');
+      pendingPrepCount = parsePendingPrepItems(inboxRaw).length;
+    }
     return {
       ok: true,
       assistantPath,
@@ -3122,6 +3214,7 @@ export class SuperagentFleetService {
       agentsDocCurrent: ASSISTANT_AGENTS_DOC_VERSION,
       recall: settings.assistant?.recall ?? { includeSandbox: true },
       proactivity: settings.assistant?.proactivity ?? { enabled: false },
+      pendingPrepCount,
       state,
     };
   }
@@ -3140,6 +3233,7 @@ export class SuperagentFleetService {
     advanceCursor = false,
     callerSessionId = null,
   } = {}) {
+    this.touchUserActivity();
     const resolvedMode = typeof mode === 'string' && mode.trim()
       ? mode.trim()
       : (typeof sessionId === 'string' && sessionId.trim() ? 'read_session' : 'search');
@@ -3260,7 +3354,34 @@ export class SuperagentFleetService {
     throw new FleetServiceError('INVALID_INPUT', `unsupported recall mode: ${resolvedMode}`);
   }
 
+  async runAssistantDream(opts = {}) {
+    return this.#assistantDreamer.runTick(opts);
+  }
+
+  async runAssistantInboxPrep(opts = {}) {
+    return this.#assistantDreamer.runInboxPrepTick(opts);
+  }
+
+  startAssistantBackgroundLoop({ intervalMs = 10 * 60 * 1000 } = {}) {
+    this.stopAssistantBackgroundLoop();
+    const ms = Math.max(10_000, Number(intervalMs) || 10 * 60 * 1000);
+    const timer = setInterval(() => {
+      this.runAssistantDream({ force: false, trigger: 'auto' }).catch(() => {});
+    }, ms);
+    if (typeof timer.unref === 'function') timer.unref();
+    this.#assistantBgTimer = timer;
+    return timer;
+  }
+
+  stopAssistantBackgroundLoop() {
+    if (this.#assistantBgTimer) {
+      clearInterval(this.#assistantBgTimer);
+      this.#assistantBgTimer = null;
+    }
+  }
+
   async closeRecallIndex() {
+    this.stopAssistantBackgroundLoop();
     await this.#recallIndex.close();
   }
 
