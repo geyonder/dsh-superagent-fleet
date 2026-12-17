@@ -47,7 +47,7 @@
 | **初始化与工作区** | `GET /bootstrap/preview`、`POST /bootstrap/confirm`、`POST /bootstrap`、`GET /discovered`、`POST /workspaces/adopt-preview`、`POST /workspaces/adopt`、`POST /workspaces/unadopt` | 首次路径确认与初始化、工作区发现、接管与取消接管 |
 | **项目记忆与名片** | `POST /workspaces/memory-preview`、`POST /workspaces/memory-init`、`POST /workspaces/profile-refresh`、`POST /workspace/dream` | `.memory/` 预览与开启、从 README 刷新名片、工作区受控 `chore(memory)` 整理 |
 | **设置** | `GET /settings`、`POST /settings` | 读写 `defaultHomeScreen`、`routingRules`、`modelRouting`、`assistant`（思考模型 `model`、`recall.includeSandbox` 与 `proactivity` 静默做梦/免打扰/节拍器/拍肩开关）、`ignoredWorkspacePaths`、`sensitivePaths` |
-| **个人助理召回与后台整理** | `GET /assistant/status`、`POST /assistant/recall`、`POST /assistant/dream`、`POST /assistant/prep`（实验性内部接口，暂未在设置页暴露） | 读取助理冷启动/双水位与 `recentDreams`（最近 5 条整理明细）；调用统一召回引擎；手动触发一次 0 会话垃圾静默整理；实验性预研任务接口 |
+| **个人助理召回与后台整理** | `GET /assistant/status`、`POST /assistant/recall`、`POST /assistant/dream`、`POST /assistant/prep`（实验性内部接口，暂未在设置页暴露） | 读取助理冷启动/双水位与 `recentDreams`（最近 5 条整理明细）；调用统一召回引擎；手动触发静默整理（默认遵守双水位增量闸门，传 `ignoreDelta: true` 可强制忽略增量）；实验性预研任务接口 |
 | **目录型 Bot 与记忆** | `GET /fleet-bots`、`GET /fleet-bot/read`、`POST /fleet-bots/create`、`POST /fleet-bot/update`、`GET /fleet-bot/memory`、`GET /fleet-bot/context`、`POST /fleet-bot/memory/{add,revoke,unrevoke,update,delete}` | Bot CRUD、L0/单文档按需只读、名片更新、记忆只读预览、条目增删改与撤回/恢复 |
 | **提案、整理与文档收编** | `GET /fleet-bot/memory-patches`、`POST /fleet-bot/memory-patch/{apply,reject}`、`POST /fleet-bot/dream`、`POST /fleet-bot/ingest` | 记忆提案审批、专家目录记忆整理、零散 Markdown 文档收编 |
 | **Bot 直聊与建 Bot 提案** | `GET /fleet-bot/chat`、`POST /fleet-bot/chat/ensure`、`GET /fleet-bot/create-proposals`、`POST /fleet-bot/create/{confirm,reject}` | 打开专家或项目直聊会话、建 Bot 提案确认与拒绝 |
@@ -60,7 +60,7 @@
 | 路径 | 职责 |
 | --- | --- |
 | `~/superagent-fleet/` | Fleet 主工作区与控制目录（`settings.json`、`AGENTS.md`、`bots/`、`routing/`、`backups/`、`pulse/`、`.fleet/`） |
-| `~/superagent-fleet/.fleet/assistant-state.json` | 个人助理双水位状态（`lastProcessedSessionAt`、`lastProcessedMemoryMtimeMs`、`lastPulseFingerprint`、`lastDreamAt/Status/Summary`、`recentDreams` 最近 5 条整理明细、`lastNudgeAt`、`lastCadenceAt`、`blindspotCandidates`） |
+| `~/superagent-fleet/.fleet/assistant-state.json` | 个人助理双水位状态（`lastProcessedSessionAt`、`lastProcessedMemoryMtimeMs`、`lastPulseFingerprint`、`lastDreamAt/Status/Summary`、`recentDreams` 最近 5 条整理明细、`latestStaleNotes` 最新待对账快照、`lastNudgeAt`、`nudgedSignalFingerprints` 7 天指纹去重、`lastCadenceAt`、`blindspotCandidates`） |
 | `~/superagent-fleet/.fleet/recall-index.sqlite` | 零外部依赖 `node:sqlite` FTS5 派生全文检索缓存（可随时删重建） |
 | `~/superagent-fleet/.fleet/session-bot-grants.json` | 会话级 `@Bot` 授权表（用于跨会话保守提案写回鉴权） |
 | `~/superagent-fleet/routing/route-log.jsonl` | 智能路由决策与用户改选纠偏日志（自动保留最新 500–1000 条） |
@@ -102,7 +102,7 @@
 | 现象 | 原因与处理 |
 | --- | --- |
 | 想恢复 DSH 原生空白页为默认首屏？ | 进入 Fleet「**设置**」，关闭「打开 DSH 时默认显示 Fleet 主控台」（`defaultHomeScreen: false`）。 |
-| 开启后台静默整理后，为什么没有每天生成新会话？ | 这是刻意设计：第一层静默整理直调 `prepareCall` 只更新 `journal/` 与 `inbox.md`，**0 会话垃圾**；仅在连续偏航、未提交改动静置 ≥3 天或开启周/日节拍器时才会新建未读会话。可在设置页点击「查看记录」回看最近 5 条整理明细，或点击「立即静默整理」。 |
+| 开启后台静默整理后，为什么没有每天生成新会话？ | 这是刻意设计：第一层静默整理直调 `prepareCall` 只更新 `journal/`、`inbox.md` 与 `latestStaleNotes`，**0 会话垃圾**；仅在连续偏航、未提交改动静置 ≥3 天（同一仓库 7 天内不重复提醒）或开启周/日节拍器时才会新建未读会话。可在设置页点击「查看记录」回看最近 5 条整理明细，或点击「立即静默整理」（无新变更时 0 消耗跳过）。 |
 | 发射台为什么总显示某个固定模型或不跟 DSH 上一次的模型走？ | 可在「**设置 → 智能路由与模型**」调整 **Fleet 兜底默认模型**，并在下方**模型档案画廊**中启用/绑定所需档案。 |
 | 在某项目对话想快速回到主控台？ | 点会话顶栏右侧的 **`[🏠 Fleet]`** 按钮（有其他待确认或未读会话时会显示数字角标）；空白会话同样在 hero 栏提供 `[🏠 Fleet]` 与 `🧭 个人助理` 徽标。 |
 | 改了 `README.md` 后智能路由没识别到新描述？ | 在「**Bot 中心**」找到对应项目点「**从 README 刷新**」，或在对话中调用 `fleet_workspace_profile_refresh`。 |
