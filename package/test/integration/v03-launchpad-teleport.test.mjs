@@ -740,3 +740,51 @@ test('single-flight 连坐：preview abort 时 launch 侧收到带 routerCode �
   );
   assert.match(logRaw, /"routerErrorCode":"LLM_ABORTED"/);
 });
+
+test('防丢指令守卫：小路由模型对真实任务误报 isPureNav=true 时，routeIntent 与 launchSession 绝不丢弃用户指令', async (t) => {
+  const env = await setupEnv(t, {
+    getLlm: () => makeFakeLlm(() => ({
+      target: 1,
+      profile: 2,
+      isPureNav: true, // 模拟 2B 小模型对长指令误报 isPureNav: true
+      confidence: 0.95,
+      reason: '命中项目',
+    })),
+  });
+  await env.service.updateSettings({
+    modelRouting: {
+      routerEnabled: true,
+      routerModel: { provider: 'mock', model: 'gemma-2b' },
+      tieringEnabled: true,
+    },
+  });
+
+  const task1 = 'fleet 插件有点问题，子代理生成的会话能不能过滤一下呢，不需要显示在主界面的会话与动态。你帮我记录成一条待办。';
+  const task2 = '帮我记录一个待办，fleet 里，子代理自动运行的会话不需要显示在主界面的会话与动态里。';
+
+  // 1. routeIntent 必须把误报的 isPureNav 钳制为 false
+  const prev1 = await env.service.routeIntent({ text: task1 });
+  assert.equal(prev1.kind, 'workspace');
+  assert.equal(prev1.isPureNav, false, '有实质任务内容的指令绝不可被小模型误判为纯导航');
+
+  // 2. launchSession 即便收到前端带回的陈旧 preRouted.isPureNav=true，也必须建会话并发送指令
+  env.sessions.calls.prompts.length = 0;
+  const r1 = await env.service.launchSession({
+    workspaceId: prev1.workspaceId,
+    text: task1,
+    preRouted: { isPureNav: true, matchReason: 'llm', source: 'llm' },
+  });
+  assert.equal(r1.mode, 'session', '严禁退化成 blank 丢弃指令');
+  assert.ok(r1.sessionId);
+  assert.equal(env.sessions.calls.prompts.at(-1).text, task1);
+
+  // 3. 走完整 routeIntent + launchSession（无 preRouted）也必须发出去
+  const r2 = await env.service.launchSession({ text: task2 });
+  assert.equal(r2.mode, 'session');
+  assert.equal(env.sessions.calls.prompts.at(-1).text, task2);
+
+  // 4. 真正的极短纯导航（如「打开那个研究项目」）仍正常进入空白会话
+  const navRes = await env.service.launchSession({ text: '打开那个研究项目' });
+  assert.equal(navRes.mode, 'blank');
+  assert.equal(navRes.draftPrompt, '');
+});

@@ -104,6 +104,26 @@ function detectPureNavigationIntent(text, matchedNames) {
   return rest.length === 0;
 }
 
+/**
+ * 严格的纯导航安全门禁：绝不盲信小模型返回的 isPureNav=true，防止误删用户的真实指令。
+ * 只有以下两类才允许被视为「纯导航（不创建会话、丢弃文本）」：
+ * 1) 空文本或精确命中 detectPureNavigationIntent（导航词 + 工作区名/别名 + 尾部语气词）；
+ * 2) 极短口语导航（<= 16 字、无分句标点/换行、无任务动词，且以明确导航动词开头，如「打开视频那个项目」「去个人助理」）。
+ */
+export function isStrictlyPureNavigation(text, matchedNames = []) {
+  const clean = String(text ?? '').trim();
+  if (!clean) return true;
+  if (Array.isArray(matchedNames) && matchedNames.length > 0 && detectPureNavigationIntent(clean, matchedNames)) {
+    return true;
+  }
+  if (clean.length > 16) return false;
+  if (/[，,。；;：:\n？?！!]/.test(clean)) return false;
+  if (/(帮我|记录|待办|问题|修复|排查|分析|搜索|查一下|看看为什么|怎么|能不能|可以吗|写一个|优化|部署|升级|重构|评审|总结|调研|过滤|显示|修改|创建|删除|安装|运行|测试|整理|盘点)/.test(clean)) {
+    return false;
+  }
+  return /^(我想去|我要去|想去|先去|直接去|去|帮我打开|打开|进入|切换到|切到|切去|跳到|跳去|回到|open\s+|go\s+to\s+|switch\s+to\s+)/i.test(clean);
+}
+
 function baseNameOfPath(p) {
   return String(p ?? '').replace(/[/\\]+$/, '').split(/[/\\]/).pop() || '';
 }
@@ -1689,7 +1709,7 @@ export class SuperagentFleetService {
               kind: 'assistant',
               workspaceId: 'assistant',
               workspaceName: '个人助理',
-              isPureNav: llmRes.isPureNav,
+              isPureNav: Boolean(llmRes.isPureNav) && isStrictlyPureNavigation(cleanText, ['个人助理', '助理', 'assistant']),
               tier: tieringActive ? llmRes.tier : null,
               confidence: llmRes.confidence,
               reason: llmRes.reason,
@@ -1724,7 +1744,7 @@ export class SuperagentFleetService {
               workspace: hit,
               workspaceId: hit.id,
               workspaceName: hit.title || baseNameOfPath(hit.path),
-              isPureNav: llmRes.isPureNav,
+              isPureNav: Boolean(llmRes.isPureNav) && isStrictlyPureNavigation(cleanText, workspaceCandidateNames(hit)),
               tier: tieringActive ? llmRes.tier : null,
               confidence: llmRes.confidence,
               reason: llmRes.reason,
@@ -1918,6 +1938,7 @@ export class SuperagentFleetService {
 
     // 2. 目标工作区解析
     let target = null;
+    let targetCandidateNames = [];
     let isPureNav = false;
     let matchReason = 'explicit';
     const preRoutedFromRouter = !preRouted?.modelSource || preRouted.modelSource === 'router-profile';
@@ -1936,8 +1957,10 @@ export class SuperagentFleetService {
     if (useAssistant === true || workspaceId === 'assistant') {
       workspaceExplicitlyLocked = !preRouted;
       target = await this.#ensureAssistantWorkspace(settings);
+      targetCandidateNames = ['个人助理', '助理', 'assistant'];
       await this.refreshAssistantBriefingCache().catch(() => {});
-      isPureNav = preRouted?.isPureNav !== undefined ? Boolean(preRouted.isPureNav) : cleanText.length === 0;
+      isPureNav = cleanText.length === 0
+        || (Boolean(preRouted?.isPureNav) && isStrictlyPureNavigation(cleanText, targetCandidateNames));
       matchReason = typeof preRouted?.matchReason === 'string' ? preRouted.matchReason : 'assistant';
       if (preRouted?.routerDegraded) {
         routerDegraded = true;
@@ -1949,7 +1972,7 @@ export class SuperagentFleetService {
     } else if (useSandbox === true || workspaceId === 'sandbox') {
       workspaceExplicitlyLocked = !preRouted;
       target = await this.#ensureSandboxWorkspace(settings);
-      isPureNav = preRouted?.isPureNav !== undefined ? Boolean(preRouted.isPureNav) : cleanText.length === 0;
+      isPureNav = cleanText.length === 0;
       matchReason = typeof preRouted?.matchReason === 'string' ? preRouted.matchReason : 'sandbox';
       if (preRouted?.routerDegraded) {
         routerDegraded = true;
@@ -1969,9 +1992,11 @@ export class SuperagentFleetService {
         throw new FleetServiceError('WORKSPACE_NOT_FOUND', `workspace not found: ${q}`);
       }
       target = { id: hit.id, path: hit.path, title: hit.title || path.basename(hit.path), isSandbox: false };
-      isPureNav = preRouted?.isPureNav !== undefined
-        ? Boolean(preRouted.isPureNav)
-        : (cleanText.length === 0 || detectPureNavigationIntent(cleanText, workspaceCandidateNames(hit)));
+      targetCandidateNames = workspaceCandidateNames(hit);
+      isPureNav = cleanText.length === 0
+        || (preRouted?.isPureNav !== undefined
+          ? (Boolean(preRouted.isPureNav) && isStrictlyPureNavigation(cleanText, targetCandidateNames))
+          : detectPureNavigationIntent(cleanText, targetCandidateNames));
       matchReason = typeof preRouted?.matchReason === 'string' ? preRouted.matchReason : 'explicit';
       if (preRouted?.routerDegraded) {
         routerDegraded = true;
@@ -2018,8 +2043,9 @@ export class SuperagentFleetService {
         routedProfileId = routed.modelSource === 'router-profile' ? (routed.profileId ?? null) : null;
       } else if (routed.kind === 'assistant') {
         target = await this.#ensureAssistantWorkspace(settings);
+        targetCandidateNames = ['个人助理', '助理', 'assistant'];
         await this.refreshAssistantBriefingCache().catch(() => {});
-        isPureNav = routed.isPureNav;
+        isPureNav = Boolean(routed.isPureNav) && isStrictlyPureNavigation(cleanText, targetCandidateNames);
         matchReason = routed.matchReason;
         routedTier = routed.modelSource === 'router-profile' ? (routed.tier ?? null) : null;
         routedProfileId = routed.modelSource === 'router-profile' ? (routed.profileId ?? null) : null;
@@ -2030,7 +2056,8 @@ export class SuperagentFleetService {
       } else if (routed.kind === 'workspace') {
         const hit = routed.workspace;
         target = { id: hit.id, path: hit.path, title: hit.title || path.basename(hit.path), isSandbox: false };
-        isPureNav = routed.isPureNav;
+        targetCandidateNames = workspaceCandidateNames(hit);
+        isPureNav = Boolean(routed.isPureNav) && isStrictlyPureNavigation(cleanText, targetCandidateNames);
         matchReason = routed.matchReason;
         routedTier = routed.modelSource === 'router-profile' ? (routed.tier ?? null) : null;
         routedProfileId = routed.modelSource === 'router-profile' ? (routed.profileId ?? null) : null;
@@ -2139,8 +2166,10 @@ export class SuperagentFleetService {
     };
 
     // 3. 分支一：空白会话 / 仅预填草稿（不发废话消息；切入目标工作区后同步预设模型）
+    // 终极防丢指令守卫：任何有实质任务文本的请求绝不允许被误判为纯导航丢弃
+    const safePureNav = Boolean(isPureNav) && isStrictlyPureNavigation(cleanText, targetCandidateNames);
     const attachedBotsSummary = resolvedBots.map((b) => ({ id: b.id, name: b.name, kind: b.kind }));
-    if (draftOnly === true || (isPureNav && resolvedBots.length === 0)) {
+    if (draftOnly === true || (safePureNav && resolvedBots.length === 0)) {
       const botNamesPrefix = resolvedBots.map((b) => `@${b.name}`).join(' ');
       const draftPrompt = draftOnly === true ? [botNamesPrefix, cleanText].filter(Boolean).join(' ') : '';
       await recordRouteDecision(effectiveTier, effectiveProfileId);
