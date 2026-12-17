@@ -351,30 +351,34 @@ export function buildRouterSystemPrompt({
     if (Array.isArray(examples) && examples.length > 0) {
       const profileExamples = [];
       for (const ex of examples) {
-        const t = String(ex?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+        const sugPid = ex?.suggested?.profileId ?? LEGACY_TIER_ALIAS[ex?.suggested?.tier] ?? '';
         const rawPid = ex?.final?.profileId ?? LEGACY_TIER_ALIAS[ex?.final?.tier ?? ex?.finalTier] ?? '';
+        if (sugPid && rawPid && sugPid === rawPid) continue;
+        const t = String(ex?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 40);
         const mapped = rawPid ? profileIdToLabel.get(rawPid) : null;
         if (t && mapped) profileExamples.push(`${t} → ${mapped}`);
       }
-      if (profileExamples.length > 0) {
-        lines.push('', '[用户纠正示例]', ...profileExamples);
+      const trimmedProfileExamples = profileExamples.slice(-5);
+      if (trimmedProfileExamples.length > 0) {
+        lines.push('', '[用户纠正示例]', ...trimmedProfileExamples);
       }
     }
     return lines.join('\n');
   }
 
   const schemaLine = useProfiles
-    ? '{"target":0,"profile":1,"isPureNav":false,"confidence":0.9,"reason":"≤12字中文"}'
+    ? '{"target":0,"profile":1,"confidence":0.9,"reason":"≤12字中文"}'
     : (includeTier
-      ? '{"target":0,"isPureNav":false,"tier":"fast|standard|deep","confidence":0.9,"reason":"≤12字中文"}'
-      : '{"target":0,"isPureNav":false,"confidence":0.9,"reason":"≤12字中文"}');
+      ? '{"target":0,"tier":"fast|standard|deep","confidence":0.9,"reason":"≤12字中文"}'
+      : '{"target":0,"confidence":0.9,"reason":"≤12字中文"}');
   const lines = [
     useProfiles
-      ? '你是工作区与模型档案路由器。根据用户一句话，判断该去哪个工作区（target 填编号）、是否只是想打开该工作区，以及最匹配哪个模型档案（profile 填编号）。'
-      : '你是工作区路由器。根据用户一句话，判断该去哪个工作区（填编号）以及是否只是想打开该工作区。',
+      ? '你是工作区与模型档案路由器。根据用户一句话，判断该去哪个工作区（target 填编号）以及最匹配哪个模型档案（profile 填编号）。'
+      : '你是工作区路由器。根据用户一句话，判断该去哪个工作区（填编号）。',
     '直接输出一行合法 JSON，不要输出思考过程或额外文字：',
     schemaLine,
-    `规则：target 填下方工作区编号（无明确归属填 0${includeAssistant ? '；跨项目盘点、问"今天/接下来先干嘛"、全局优先级排序与进度评审填 A' : ''}）；随口提及某库名≠要去该库，以"在哪里做事"为准；isPureNav 默认填 false，只有整句话仅仅是"去/打开某库"且完全没有任何任务、问题或待办内容时才填 true。`,
+    '规则1（强先验）：通用科普、上网搜索、第三方软件或其他插件排障、日常闲聊 → 优先填 0（临时沙箱）；只有明确要修改、排查或推进某个自有本地项目本身时，才填该项目编号。',
+    `规则2：target 填下方工作区编号（${includeAssistant ? '跨项目盘点、问"今天/接下来先干嘛"、全局优先级排序与进度评审填 A；' : ''}随口提及某库名≠要去该库，以"在哪里做事"为准）。`,
   ];
   if (useProfiles) {
     lines.push('profile：填下方模型档案清单编号（1..N），按任务性质与复杂度选最合适的一项。');
@@ -400,7 +404,7 @@ export function buildRouterSystemPrompt({
       const topics = Array.isArray(w.topics)
         ? w.topics.map((x) => String(x ?? '').trim()).filter(Boolean)
         : (Array.isArray(w.routingTopics) ? w.routingTopics.map((x) => String(x ?? '').trim()).filter(Boolean) : []);
-      const profile = String(w.routingProfile ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
+      const profile = String(w.routingProfile ?? '').replace(/\s+/g, ' ').trim().slice(0, 140);
 
       const parts = [`${num} | ${title}${dirName && dirName !== title ? ` (${dirName})` : ''}`];
       if (aliases.length > 0) parts.push(`别名: ${aliases.join('、')}`);
@@ -430,21 +434,28 @@ export function buildRouterSystemPrompt({
   }
 
   if (Array.isArray(examples) && examples.length > 0) {
-    lines.push('', '[用户纠正示例]');
+    const wsExamples = [];
     for (const ex of examples) {
-      const t = String(ex?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+      const sugWs = ex?.suggested?.workspaceId ?? null;
       const ws = ex?.final?.workspaceId ?? ex?.finalWorkspaceId ?? '';
+      // 完整路由模式下只保留真正纠偏过工作区的短样本，过滤纯改模型档位的噪声
+      if (sugWs && ws && sugWs === ws) continue;
+      const t = String(ex?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 40);
       const tr = ex?.final?.tier ?? ex?.finalTier ?? '';
       const rawPid = ex?.final?.profileId ?? LEGACY_TIER_ALIAS[tr] ?? '';
       if (t && ws) {
         const mappedWs = idToLabel.get(ws) ?? ws;
         if (useProfiles) {
           const mappedProfile = rawPid ? profileIdToLabel.get(rawPid) : null;
-          lines.push(`${t} → ${mappedWs}${mappedProfile ? `, ${mappedProfile}` : ''}`);
+          wsExamples.push(`${t} → ${mappedWs}${mappedProfile ? `, ${mappedProfile}` : ''}`);
         } else {
-          lines.push(`${t} → ${mappedWs}${includeTier && tr ? `, ${tr}` : ''}`);
+          wsExamples.push(`${t} → ${mappedWs}${includeTier && tr ? `, ${tr}` : ''}`);
         }
       }
+    }
+    const trimmedWsExamples = wsExamples.slice(-5);
+    if (trimmedWsExamples.length > 0) {
+      lines.push('', '[用户纠正示例]', ...trimmedWsExamples);
     }
   }
 
@@ -610,7 +621,8 @@ export function parseRouterOutput(text, validIdsOrDirectory, { profiles = [], wo
   return {
     workspaceId,
     alternatives,
-    isPureNav: workspaceId === 'sandbox' ? false : obj.isPureNav === true,
+    // 路由模型不再输出/决定 isPureNav，统一由确定性规则判定，彻底杜绝小模型误判丢指令
+    isPureNav: false,
     profileId,
     tier,
     confidence,

@@ -313,8 +313,28 @@ function cleanMarkdownSnippet(raw) {
     .trim();
 }
 
-// 只读提取工作区路由名片（优先 README.md 首段摘要，回退 package.json description），严格拦截疑似密钥。
-export async function extractWorkspaceRoutingProfile(workspacePath, { maxChars = 80 } = {}) {
+async function extractNowSummarySnippet(root, maxChars = 60) {
+  const nowText = await readTextOrNull(path.join(root, '.memory', 'NOW.md'));
+  if (!nowText) return null;
+  if (detectSecret(nowText)) return 'SECRET_DETECTED';
+  const lines = nowText.split(/\r?\n/);
+  const picked = [];
+  for (const raw of lines) {
+    const t = raw.trim();
+    if (!t || t.startsWith('#') || t.startsWith('>')) continue;
+    if (/^[-*_]{3,}$/.test(t)) continue;
+    const body = cleanMarkdownSnippet(t.replace(/^[-*]\s+/, ''));
+    if (!body || body.length < 4 || /^（待/.test(body)) continue;
+    picked.push(body);
+    if (picked.join('；').length >= maxChars) break;
+  }
+  if (picked.length === 0) return null;
+  const joined = picked.join('；').replace(/\s+/g, ' ').trim();
+  return joined.length > maxChars ? `${joined.slice(0, maxChars - 1).trim()}…` : joined;
+}
+
+// 只读提取工作区活路由名片（融合 README.md 首段摘要 + .memory/NOW.md 最新基线摘要，回退 package.json description），严格拦截疑似密钥。
+export async function extractWorkspaceRoutingProfile(workspacePath, { maxChars = 140 } = {}) {
   const root = path.resolve(workspacePath);
   const candidates = ['README.md', 'readme.md', 'Readme.md'];
   let rawSummary = null;
@@ -367,14 +387,34 @@ export async function extractWorkspaceRoutingProfile(workspacePath, { maxChars =
     }
   }
 
-  if (!rawSummary) {
-    return { summary: null, source: null, skippedSecret: false };
-  }
-  if (detectSecret(rawSummary)) {
+  if (rawSummary && detectSecret(rawSummary)) {
     return { summary: null, source: null, skippedSecret: true };
   }
-  const cap = Math.max(20, Number(maxChars) || 80);
-  const summary = rawSummary.length > cap ? `${rawSummary.slice(0, cap - 1).trim()}…` : rawSummary;
+
+  const cap = Math.max(20, Number(maxChars) || 140);
+  const nowSnippet = await extractNowSummarySnippet(root, Math.min(60, Math.floor(cap * 0.45)));
+  if (nowSnippet === 'SECRET_DETECTED') {
+    return { summary: null, source: null, skippedSecret: true };
+  }
+
+  if (!rawSummary && !nowSnippet) {
+    return { summary: null, source: null, skippedSecret: false };
+  }
+
+  let combined = rawSummary || '';
+  if (nowSnippet) {
+    if (!combined) {
+      combined = nowSnippet;
+      source = '.memory/NOW.md';
+    } else if (!combined.includes(nowSnippet.slice(0, 12))) {
+      const baseCap = Math.max(30, cap - nowSnippet.length - 4);
+      const basePart = combined.length > baseCap ? `${combined.slice(0, baseCap - 1).trim()}…` : combined;
+      combined = `${basePart}｜近况：${nowSnippet}`;
+      source = `${source}+NOW.md`;
+    }
+  }
+
+  const summary = combined.length > cap ? `${combined.slice(0, cap - 1).trim()}…` : combined;
   return { summary, source, skippedSecret: false };
 }
 

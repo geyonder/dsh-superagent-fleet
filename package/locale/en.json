@@ -54,7 +54,7 @@
   "routingLlmUnavailableHint": "Host LLM service is unavailable; falls back to workspace name matching.",
   "routingTierUseDefault": "Use DSH default model",
   "routingRouterModelLabel": "Router model",
-  "routingRouterModelHint": "Used only to decide target workspace; leave default to reuse DSH's default model, or pick your fastest model.",
+  "routingRouterModelHint": "Used only to decide target workspace; leave default to reuse DSH's default model, or pick a fast model (7B+ or lightweight MoE recommended if you have >5 projects).",
   "routingEffectiveModel": "Effective model",
   "routingLastErrorNote": "Last router error: {err}",
   "routingMinCharsLabel": "Pre-warm threshold (chars)",

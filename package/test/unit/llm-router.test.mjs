@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, mkdir, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { extractWorkspaceRoutingProfile } from '../../host/workspace-memory.js';
 
 import {
   buildRouterSystemPrompt,
@@ -277,6 +278,27 @@ test('buildRouterSystemPrompt 与 normalizeModelCatalog：提示词确定性、�
   assert.match(p1, /灵感类话题 → my-deep-research/);
   assert.match(p1, /写个脚本 → 0 \(sandbox\)/);
   assert.doesNotMatch(p1, /fast\|standard\|deep/, '未开模型分档时不注入 tier 字段说明');
+  assert.doesNotMatch(p1, /isPureNav/, '路由模型 Prompt 不再包含 isPureNav');
+  assert.match(p1, /强先验/, '路由模型 Prompt 应包含沙箱强先验规则');
+
+  // 纠错样本过滤：完整路由模式下过滤仅改模型档位的样本，且只保留最近 5 条 <= 40 字短样本
+  const noisyPrompt = buildRouterSystemPrompt({
+    directory: [{ id: 'ws-1', title: 'proj', dirName: 'proj', aliases: [], topics: [], routingProfile: '' }],
+    examples: [
+      { text: '只是改档位不改工作区的长样本应该被过滤掉', suggested: { workspaceId: 'ws-1', profileId: 'deep' }, final: { workspaceId: 'ws-1', profileId: 'standard' } },
+      { text: '样本1超长文本截断验证一二三四五六七八九十零一二三四五六七八九十零', suggested: { workspaceId: 'ws-1' }, final: { workspaceId: 'sandbox' } },
+      { text: '样本2', suggested: { workspaceId: 'ws-1' }, final: { workspaceId: 'sandbox' } },
+      { text: '样本3', suggested: { workspaceId: 'ws-1' }, final: { workspaceId: 'sandbox' } },
+      { text: '样本4', suggested: { workspaceId: 'ws-1' }, final: { workspaceId: 'sandbox' } },
+      { text: '样本5', suggested: { workspaceId: 'ws-1' }, final: { workspaceId: 'sandbox' } },
+      { text: '样本6', suggested: { workspaceId: 'ws-1' }, final: { workspaceId: 'sandbox' } },
+    ],
+    includeProfiles: true,
+    profiles: [{ id: 'standard', name: '日常主力', whenToUse: '常规' }],
+  });
+  assert.doesNotMatch(noisyPrompt, /只是改档位不改工作区/);
+  assert.doesNotMatch(noisyPrompt, /样本1超长文本/);
+  assert.match(noisyPrompt, /样本6 → 0 \(sandbox\)/);
 
   const pTier = buildRouterSystemPrompt({ ...args, includeTier: true });
   assert.match(pTier, /fast\|standard\|deep/);
@@ -293,4 +315,27 @@ test('buildRouterSystemPrompt 与 normalizeModelCatalog：提示词确定性、�
   assert.equal(cat.groups[0].provider, 'ds');
   assert.equal(cat.groups[0].models[0].model, 'deepseek-chat');
   assert.deepEqual(cat.groups[0].models[0].efforts, ['none', 'high']);
+});
+
+test('extractWorkspaceRoutingProfile: 融合 README 与 .memory/NOW.md 生成活名片并拦截密钥', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'fleet-profile-'));
+  try {
+    await writeFile(path.join(dir, 'README.md'), '# Demo\n\n跨项目调度与路由网关。\n', 'utf8');
+    await mkdir(path.join(dir, '.memory'), { recursive: true });
+    await writeFile(path.join(dir, '.memory', 'NOW.md'), '# NOW\n\n## 当前基线\n- 已上线个人助理与静默整理引擎\n', 'utf8');
+
+    const res = await extractWorkspaceRoutingProfile(dir);
+    assert.equal(res.skippedSecret, false);
+    assert.match(res.summary, /跨项目调度与路由网关/);
+    assert.match(res.summary, /近况：已上线个人助理与静默整理引擎/);
+    assert.ok(res.summary.length <= 140);
+
+    // NOW.md 含疑似密钥时必须拦截
+    await writeFile(path.join(dir, '.memory', 'NOW.md'), '# NOW\n\n- token: sk-proj-secret1234567890abcdef1234\n', 'utf8');
+    const sec = await extractWorkspaceRoutingProfile(dir);
+    assert.equal(sec.skippedSecret, true);
+    assert.equal(sec.summary, null);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

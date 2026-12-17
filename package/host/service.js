@@ -987,7 +987,7 @@ export class SuperagentFleetService {
     if (!ws.path || !existsSync(ws.path)) {
       throw new FleetServiceError('WORKSPACE_PATH_MISSING', `workspace path missing: ${ws.path}`);
     }
-    const extracted = await extractWorkspaceRoutingProfile(ws.path, { maxChars: 80 });
+    const extracted = await extractWorkspaceRoutingProfile(ws.path, { maxChars: 140 });
     if (extracted.skippedSecret) {
       throw new FleetServiceError('SECRET_DETECTED', 'README/package.json 摘要包含疑似密钥，已拒绝写入路由名片');
     }
@@ -1282,7 +1282,7 @@ export class SuperagentFleetService {
       dirName: baseNameOfPath(w.path),
       aliases: Array.isArray(w.routingAliases) ? w.routingAliases : [],
       topics: Array.isArray(w.routingTopics) ? w.routingTopics : [],
-      routingProfile: String(w.routingProfile ?? '').replace(/\s+/g, ' ').trim().slice(0, 80),
+      routingProfile: String(w.routingProfile ?? '').replace(/\s+/g, ' ').trim().slice(0, 140),
     }));
   }
 
@@ -1487,7 +1487,7 @@ export class SuperagentFleetService {
             const llmRes = await this.#routeCache.getOrRun(
               cacheKey,
               async () => {
-                const examples = await this.#routeLog.recentCorrections(10).catch(() => []);
+                const examples = await this.#routeLog.recentCorrections(20).catch(() => []);
                 const system = buildRouterSystemPrompt({
                   profiles: profilesSnapshot,
                   rules: settings.routingRules ?? [],
@@ -1661,7 +1661,7 @@ export class SuperagentFleetService {
           const llmRes = await this.#routeCache.getOrRun(
             cacheKey,
             async () => {
-              const examples = await this.#routeLog.recentCorrections(10).catch(() => []);
+              const examples = await this.#routeLog.recentCorrections(20).catch(() => []);
               const system = buildRouterSystemPrompt({
                 directory: directorySnapshot,
                 profiles: profilesSnapshot,
@@ -1709,7 +1709,7 @@ export class SuperagentFleetService {
               kind: 'assistant',
               workspaceId: 'assistant',
               workspaceName: '个人助理',
-              isPureNav: Boolean(llmRes.isPureNav) && isStrictlyPureNavigation(cleanText, ['个人助理', '助理', 'assistant']),
+              isPureNav: isStrictlyPureNavigation(cleanText, ['个人助理', '助理', 'assistant']),
               tier: tieringActive ? llmRes.tier : null,
               confidence: llmRes.confidence,
               reason: llmRes.reason,
@@ -1744,7 +1744,7 @@ export class SuperagentFleetService {
               workspace: hit,
               workspaceId: hit.id,
               workspaceName: hit.title || baseNameOfPath(hit.path),
-              isPureNav: Boolean(llmRes.isPureNav) && isStrictlyPureNavigation(cleanText, workspaceCandidateNames(hit)),
+              isPureNav: isStrictlyPureNavigation(cleanText, workspaceCandidateNames(hit)),
               tier: tieringActive ? llmRes.tier : null,
               confidence: llmRes.confidence,
               reason: llmRes.reason,

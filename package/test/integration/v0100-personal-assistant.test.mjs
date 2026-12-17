@@ -282,7 +282,7 @@ test('v0.10.0 llm-router：includeAssistant 三分法兼容与解析', () => {
 
   const parsedA = parseRouterOutput('{"target":"A","isPureNav":true,"confidence":0.95,"reason":"全局盘点"}', dir, { includeAssistant: true });
   assert.equal(parsedA.workspaceId, 'assistant');
-  assert.equal(parsedA.isPureNav, true);
+  assert.equal(parsedA.isPureNav, false, '路由器模型输出不再决定 isPureNav，交由确定性规则判定');
 
   const parsedZh = parseRouterOutput('{"target":"个人助理","isPureNav":false,"confidence":0.9}', dir, { includeAssistant: true });
   assert.equal(parsedZh.workspaceId, 'assistant');
