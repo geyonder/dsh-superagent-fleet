@@ -1,5 +1,5 @@
 // 脱敏（阶段 4）。
-// 契约来源：docs/MVP开发蓝图.md 第 9.1 节 Redaction 与第 8 节权限基线；
+// 契约来源：dev/archive/mvp/MVP开发蓝图.md 第 9.1 节 Redaction 与第 8 节权限基线；
 // 决策 D-012（flight log 限长）。规则来自控制目录 .fleet/redaction-rules.json
 // （阶段 1 templates.redactionRulesSeed 生成的 6 条内置规则，用户可编辑），
 // 外加确定性兜底：长输出截断与省略标记。绝不把密钥本身写进规则文件。

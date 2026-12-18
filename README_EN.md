@@ -6,9 +6,11 @@
 
 [![Version](https://img.shields.io/badge/version-v0.12.0-blue)](#quick-start)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](https://github.com/geyonder/dsh-superagent-fleet/blob/main/LICENSE)
-[![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20%7C%200.3.0-informational)](#quick-start)
+[![DSH](https://img.shields.io/badge/DSH-0.3.0%20%7C%200.2.2--rc.5%2B-success)](#quick-start)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-brightgreen)](#quick-start)
 [![Cross-Agent Memory](https://img.shields.io/badge/.memory%2F-DSH%20%7C%20Claude%20Code%20%7C%20Codex%20%7C%20Cursor%20%7C%20Antigravity-purple)](docs/guides/memory-system.md)
+
+> ✅ **v0.12.0 supports DSH `0.3.0`** (also compatible with DSH ≥ `0.2.2-rc.5`, Node.js `24.x`) — upgrade with `dsh plugin --profile web add dsh-superagent-fleet@latest`
 
 ![Superagent Fleet overview](https://raw.githubusercontent.com/geyonder/dsh-superagent-fleet/main/docs/assets/launchpad-overview.png)
 

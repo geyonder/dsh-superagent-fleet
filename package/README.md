@@ -2,6 +2,8 @@
 
 **给 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）做的一个多项目总控台：一屏管完所有本地目录、一句大白话直达对应项目、自带后台静默整理的个人助理，还支持跨 Claude Code / Codex / Cursor 共用纯 Markdown 项目记忆（`.memory/`）。**
 
+> ✅ **v0.12.0 已支持 DSH `0.3.0`**（兼容 DSH ≥ `0.2.2-rc.5`，Node.js `24.x`）
+
 ![Superagent Fleet 主控台全景](https://raw.githubusercontent.com/geyonder/dsh-superagent-fleet/main/docs/assets/launchpad-overview.png)
 
 - **安装**：`dsh plugin --profile web add dsh-superagent-fleet`（兼容 DSH `0.2.2-rc.5` 与 `0.3.0`，Node.js `24.x`）

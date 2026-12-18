@@ -1,5 +1,5 @@
 // FleetHome：新主目录 ~/superagent-fleet/ 的设置、Bot 与记忆存储（重设计第一阶段）。
-// 契约来源：docs/产品体验重设计.md 第 9、11 节。
+// 契约来源：dev/archive/2026-11-重设计契约与调研/产品体验重设计.md 第 9、11 节。
 // 原则：
 // - 主目录默认 ~/superagent-fleet；旧目录 ~/workspaces/00-superagent-fleet 存在时整体迁移（rename）。
 // - settings.json 集中保存接管状态等用户决定；不用 registry.json 存产品状态。

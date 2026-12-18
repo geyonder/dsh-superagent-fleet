@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 
 // 静态包契约检查（随 D-009 原地升级为正式包 dsh-superagent-fleet）。
 // 历史版本（spike 包 @local/dsh-superagent-fleet-spike）的通过记录见
-// docs/archive/p0/evidence/P0-BUNDLE.md；本文件检查当前正式包契约。
+// dev/archive/p0/evidence/P0-BUNDLE.md；本文件检查当前正式包契约。
 // 这不是安装、Host 激活或浏览器结果。
 
 const root = new URL('../..', import.meta.url);

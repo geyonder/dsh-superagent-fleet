@@ -1,5 +1,5 @@
 // 主动化 v1 批次 4 集成测试（2026-11-21）：B1 项目事实采集——手动实验。
-// 对应 docs/主动化v1设计说明-A与B-2026-11-20.md 第 8 节（验收 §8.7）与第 10 节批次 4。
+// 对应 dev/archive/2026-11-主动化v1/主动化v1设计说明-A与B-2026-11-20.md 第 8 节（验收 §8.7）与第 10 节批次 4。
 // 运行：node --test package/test/integration/proactive-v1-batch4.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';

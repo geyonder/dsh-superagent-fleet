@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 // 正式包 dsh-superagent-fleet 的合成 smoke：不启动 DSH、不写真实目录。
-// 历史版本（spike 包）的通过记录见 docs/archive/p0/evidence/P0-BUNDLE.md。
+// 历史版本（spike 包）的通过记录见 dev/archive/p0/evidence/P0-BUNDLE.md。
 
 const host = await import('../../package/index.js');
 const { apply, inject, name } = host;

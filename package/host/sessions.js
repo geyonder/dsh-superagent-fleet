@@ -1,6 +1,6 @@
 // SessionController 适配器（阶段 2）。
-// 契约来源：docs/MVP开发蓝图.md 第 5.1 节运行时投影、7.1 节主链路；
-// API 结论：docs/MVP实现设计.md 第 2 节 + docs/archive/p0/evidence/P0-SESSION.md。
+// 契约来源：dev/archive/mvp/MVP开发蓝图.md 第 5.1 节运行时投影、7.1 节主链路；
+// API 结论：dev/archive/mvp/MVP实现设计.md 第 2 节 + dev/archive/p0/evidence/P0-SESSION.md。
 // 运行状态优先读原生 sessionController.list()/state()；不使用内存 sessions.create
 // 冒充持久 Agent。本适配器只做形状收敛与有界输出，业务校验在 service.js。
 

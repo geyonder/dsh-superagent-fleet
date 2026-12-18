@@ -1,5 +1,5 @@
 // 第三阶段 M3 集成测试：一句话建 Bot、Bot 直接对话、多 Bot 负责人、记忆边界。
-// 契约来源：docs/archive/phase3/第三阶段技术方案.md 第 7-11 节。
+// 契约来源：dev/archive/phase3/第三阶段技术方案.md 第 7-11 节。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, readFile, writeFile } from 'node:fs/promises';

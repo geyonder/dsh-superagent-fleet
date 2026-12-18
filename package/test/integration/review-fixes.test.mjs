@@ -1,4 +1,4 @@
-// 评审修复回归（2026-11-19）：docs/archive/评审与实测-2026-11-19/评审报告-2026-11-19.md §2.1 / §2.2 / §2.3。
+// 评审修复回归（2026-11-19）：dev/archive/评审与实测-2026-11-19/评审报告-2026-11-19.md §2.1 / §2.2 / §2.3。
 // 每条测试对应报告里的一个阻塞缺陷，防止修过的洞再开。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -136,7 +136,7 @@ test('§4 补丁中断后重放从断点续跑，不重复 add', async (t) => {
   assert.notEqual(memory.entries[0].dormantAt, null, '续跑的第 2 条（dormant）已生效');
 });
 
-// ---------- ROUTER_ONLY 守卫放宽（2026-11-19，docs/archive/评审与实测-2026-11-19/2026-11-19-技术拆解-ROUTER守卫放宽.md） ----------
+// ---------- ROUTER_ONLY 守卫放宽（2026-11-19，dev/archive/评审与实测-2026-11-19/2026-11-19-技术拆解-ROUTER守卫放宽.md） ----------
 // 规则：登记会话（老规则）或 cwd 在主目录下的会话都可派发；其它仍拒绝。
 
 import { buildToolDefinitions } from '../../host/tools.js';

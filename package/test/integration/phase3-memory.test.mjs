@@ -1,5 +1,5 @@
 // 第三阶段 M2 集成测试：记忆 v2 迁移、三个写入口、做梦提案、衰减去重、按需检索。
-// 契约来源：docs/archive/phase3/第三阶段技术方案.md 第 2-6 节、第 14 节测试计划。
+// 契约来源：dev/archive/phase3/第三阶段技术方案.md 第 2-6 节、第 14 节测试计划。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, readFile, writeFile } from 'node:fs/promises';

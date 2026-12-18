@@ -2,14 +2,16 @@
 
 **给 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）做的一个多项目总控台：在一个页面管完所有本地目录、一句大白话直达对应项目、配一个会后台「静默整理」的个人助理，还自带一套 Claude Code / Codex / Cursor 都能共用的纯 Markdown 项目记忆（`.memory/`）。**
 
-[English README](README_EN.md) ｜ 中文文档
+[English README](README_EN.md) ｜ [中文文档](docs/README.md)
 
 [![Version](https://img.shields.io/badge/version-v0.12.0-blue)](#快速开始)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20%7C%200.3.0-informational)](#快速开始)
+[![DSH](https://img.shields.io/badge/DSH-0.3.0%20%7C%200.2.2--rc.5%2B-success)](#快速开始)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-brightgreen)](#快速开始)
 [![Cross-Agent Memory](https://img.shields.io/badge/.memory%2F-DSH%20%7C%20Claude%20Code%20%7C%20Codex%20%7C%20Cursor%20%7C%20Antigravity-purple)](#4-跨工具通用的-memory-项目记忆不用-dsh-也能单独装)
 [![Blog](https://img.shields.io/badge/blog-%E8%88%B8%E6%89%AC%E5%8F%B7-orange)](https://www.geyonder.com)
+
+> ✅ **v0.12.0 已支持 DSH `0.3.0`**（同时兼容 DSH ≥ `0.2.2-rc.5`，Node.js `24.x`）—— 升级命令：`dsh plugin --profile web add dsh-superagent-fleet@latest`
 
 > 📝 初版设计复盘：《**[给 DeepSeek Harness 写了个多工作区主控台，顺便把项目记忆做成了跨工具的 Markdown](https://www.geyonder.com/posts/dsh-superagent-fleet-console)**》
 
