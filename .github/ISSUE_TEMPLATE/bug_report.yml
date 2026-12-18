@@ -1,0 +1,49 @@
+name: Bug Report / 问题反馈
+description: Report a bug or unexpected behavior in Superagent Fleet / 反馈使用中遇到的 Bug 或异常行为
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened? / 发生了什么？
+      description: A clear description of the bug and what you expected to happen. / 请简述实际表现与预期行为。
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce / 复现步骤
+      placeholder: |
+        1. Open Launchpad / 打开主控台
+        2. ...
+    validations:
+      required: false
+  - type: input
+    id: fleet_version
+    attributes:
+      label: Superagent Fleet version / 插件版本
+      placeholder: e.g. 0.12.0
+    validations:
+      required: true
+  - type: input
+    id: dsh_version
+    attributes:
+      label: DSH version / DSH 版本
+      placeholder: e.g. 0.3.0 or 0.2.2-rc.5
+    validations:
+      required: true
+  - type: input
+    id: node_version
+    attributes:
+      label: Node.js version & OS / Node 版本与操作系统
+      placeholder: e.g. Node v24.24.0 on macOS / Ubuntu
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots / 相关日志或截图
+      description: Please redact any tokens, API keys, or private paths before pasting. / 粘贴前请务必脱敏令牌、密钥与隐私路径。
+    validations:
+      required: false

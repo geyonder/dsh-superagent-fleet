@@ -1,0 +1,26 @@
+name: Feature Request / 功能建议
+description: Suggest an idea or improvement for Superagent Fleet / 提出新功能想法或体验改进建议
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case / 想解决什么痛点或使用场景？
+      description: Describe the workflow friction or goal. / 描述你日常使用中遇到的卡点或想达成的目标。
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution / 期望的交互或方案（可选）
+      description: How would you like this to work? / 你希望它怎么工作？
+    validations:
+      required: false
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context / 补充说明
+      description: DSH version, model setup, or screenshots if relevant. / 如有相关 DSH 版本、模型配置或截图可补充在此。
+    validations:
+      required: false

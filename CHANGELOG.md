@@ -1,0 +1,69 @@
+# Changelog
+
+All notable releases of **Superagent Fleet** (`dsh-superagent-fleet`) are documented in this file.
+
+## [0.12.0] - 2026-12-17
+
+### Added
+- **Background Silent Organize**: Reuses the Personal Assistant Thinking Model to quietly distill highlights from recent chats and `.memory/` updates into your assistant journal and idea pool—with zero unread chat clutter, 0-token skip when nothing changed, and a clickable 5-run history log.
+- **Reconcile & Review in Chat**: One-click **"🧭 Review with assistant"** prefill draft to reconcile stale notes or triage ideas in the assistant conversation.
+- **DSH `0.3.0` Ready**: Verified compatibility with DSH `0.3.0` (while retaining compatibility with DSH `>= 0.2.2-rc.5` on Node.js `24.x`).
+
+### Changed & Fixed
+- **Router Reliability**: Removed model-side `isPureNav` guessing in favor of deterministic navigation gating, strengthened sandbox routing priors for general Q&A, fused `README.md` + `.memory/NOW.md` into 140-character workspace routing profiles, and normalized correction samples.
+- **Plain-Language UX**: Rewrote UI copy, prompts, and guides into clear, everyday language; moved silent-organize details and token estimates into an expandable `?` popover.
+
+## [0.11.0] - 2026-12-14
+
+### Added
+- **Unified Cross-Project Recall (`fleet_recall`)**: Built-in lazy-loaded SQLite FTS5 index with CJK Bigram search over `.memory/` files, docs, expert folders, and past DSH sessions.
+- **Personal Assistant Memory & Gentle Brake**: Structured assistant memory (`focus`, `preferences`, `blindspots`, `inbox`, `journal`), first-turn briefing (`fleet-assistant-briefing`), and gentle priority reminders with safe `inbox` parking.
+
+### Changed
+- **DSH `0.3.0-rc` Compatibility**: Added `ctx.modelController.catalog()` support alongside `sessionController.modelCatalog()`, updated `sessionController.list()` signatures, and added `@deepseek-ai/dsh-client-ui-slots` to `dsh.client.inject`.
+
+## [0.9.1] - 2026-12-11
+
+### Added
+- **Blank & Draft Session Preset Models**: Automatically applies workspace or sandbox default models when creating blank or prefilled DSH sessions via `agent/created` and `POST /api/superagent-fleet/sessions/preset-model`, without overriding explicit manual selections.
+
+## [0.9.0] - 2026-12-10
+
+### Added
+- **Customizable Model Profiles**: Visual 2-column Model Profile gallery in Settings with 14 one-click category templates, searchable `ModelPickerModal` (with independent `reasoningEffort` selector), per-workspace model strategies, and a Fleet fallback default model.
+
+## [0.8.1] - 2026-12-09
+
+### Changed
+- Restored the clean 3-section Launchpad baseline after `v0.8.0` usability feedback, keeping complex assistant analysis in native DSH sessions rather than oversized dashboard cards.
+
+## [0.8.0] - 2026-12-09
+
+### Added
+- Experimental read-only Scout Mode, auto-relay, `ME.md` observer, and `fleet-brain-mcp` prototype (later reverted in `v0.8.1` in favor of native-session assistant workflows).
+
+## [0.4.5] - 2026-12-03
+
+### Fixed
+- Fixed 8 smart-routing concurrency and reliability issues: workspace directory snapshotting during in-flight LLM calls, launch re-entrancy guards, stale preview invalidation, `AbortSignal` propagation, `timeoutMs` clamping, and dead branch cleanup.
+
+## [0.4.4] - 2026-12-02
+
+### Changed
+- Removed `ROUTER_ONLY` restrictions across all 19 tools in favor of risk-tiered confirmation (direct write in a Bot's own session vs. confirmation proposal from other sessions).
+
+## [0.4.3] - 2026-12-02
+
+### Fixed
+- Allowed Bot creation tools (`fleet_bot_create`, `fleet_bot_confirm`, `fleet_bot_reject`) to be invoked from routed project and sandbox sessions while preserving two-step user confirmation.
+
+## [0.4.2] - 2026-11-29
+
+### Added
+- Added DSH plugin market assets (`icon-180.png`, `screenshots.json`) and aligned `engines.dsh` to `>=0.2.2-rc.5`.
+
+## [0.4.1] - 2026-11-29
+
+### Added
+- **Initial Public Release** on npm (`dsh-superagent-fleet`) and GitHub under the MIT License.
+- Unified Launchpad for multi-workspace sessions, smart LLM routing, `@Bot` on-demand knowledge agents, and cross-tool `.memory/` workspace memory.

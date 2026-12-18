@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Run unit and integration tests
+        run: cd package && npm test
+      - name: Run bundle static contract check
+        run: node spikes/bundle/static-check.mjs
+      - name: Run host smoke check
+        run: node spikes/bundle/host-smoke.mjs
+      - name: Dry-run cross-tool memory skill installer
+        run: node skills/workspace-memory/install.mjs --dry-run

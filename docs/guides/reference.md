@@ -114,7 +114,7 @@
 > 插件代码在 `package/`，无第三方运行时依赖；`package/client.js` 为单文件无构建，词典键位须与 `package/locale/{zh,en}.json` 保持同步。Node 24 下务必进入 `package/` 目录执行 `npm test`（不要直接向 `node --test` 传裸目录名）。
 
 ```bash
-# 1. 插件单元与集成测试（当前 139 项）
+# 1. 插件单元与集成测试（当前 143 项）
 cd package && npm test
 
 # 2. DSH 底层接口回归探针（当前 29 项，含 J2.2 无值守 approval/policy='never' 探针）
