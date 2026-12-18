@@ -10,11 +10,15 @@ import { SessionAdapter } from '../../host/sessions.js';
 import { buildRouteTable } from '../../host/routes.js';
 import { ASSISTANT_SEED_MARKER, assistantAgentsDoc, assistantMemorySeedDocs } from '../../host/templates.js';
 
+function localIso(year, month, day, hour, minute = 0, second = 0) {
+  return new Date(year, month - 1, day, hour, minute, second).toISOString();
+}
+
 function createDreamTestEnv({
   workspaces = [],
   sessions = [],
   surfaceById = {},
-  nowIso = '2026-12-16T14:00:00+08:00',
+  nowIso = localIso(2026, 12, 16, 14, 0, 0),
   llmHandler = null,
 } = {}) {
   let currentNowMs = Date.parse(nowIso);
@@ -170,14 +174,14 @@ test('AssistantDreamer: 0-Token 闸门（开关关闭 / 免打扰 / 冷却期 / 
     });
 
     // 2. 免打扰时段
-    env.setNow('2026-12-16T23:30:00+08:00');
+    env.setNow(localIso(2026, 12, 16, 23, 30, 0));
     const rQuiet = await service.runAssistantDream({ force: false, trigger: 'auto' });
     assert.equal(rQuiet.skipped, true);
     assert.equal(rQuiet.reason, 'quiet_hours');
     assert.equal(env.getLlmCallCount(), 0);
 
     // 3. 用户刚活跃（未满 25 分钟）
-    env.setNow('2026-12-16T14:00:00+08:00');
+    env.setNow(localIso(2026, 12, 16, 14, 0, 0));
     service.touchUserActivity();
     const rActive = await service.runAssistantDream({ force: false, trigger: 'idle' });
     assert.equal(rActive.skipped, true);
@@ -604,7 +608,7 @@ test('AssistantDreamer: 同一未提交仓库硬信号在 7 天内不因 24h 冷
 
     const env = createDreamTestEnv({
       workspaces: [{ id: 'stale', path: repoDir, title: 'StaleRepo' }],
-      nowIso: '2026-12-16T14:00:00+08:00',
+      nowIso: localIso(2026, 12, 16, 14, 0, 0),
     });
     const fakeGit = async (args) => {
       const cmd = args[0];
