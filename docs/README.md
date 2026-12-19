@@ -1,15 +1,19 @@
 # 文档索引
 
-这里收录 Superagent Fleet 对外发布的全部文档：面向使用者的指南、面向维护者的接口手册，以及仓库与插件包主页。
+这里收录 Superagent Fleet 对外发布的全部文档。按你的使用方式挑着看就行，不用从头翻到尾：
+
+- **只用 Claude Code / Codex / Cursor，不装 DSH**：直接看 [`.memory/` 跨工具项目记忆指南](guides/workspace-memory.md)
+- **装了 DSH 完整版插件**：按顺序看 [DSH 完整版上手指南](guides/getting-started.md) 和 [个人助理、静默整理与 `@Bot`](guides/assistant-and-bots.md)
+- **好奇为什么做成这样**：看 [设计思路与“我们故意不做什么”](guides/philosophy.md)
 
 | 文档 | 内容 |
 | --- | --- |
-| [上手指南与日常用法](guides/getting-started.md) | 安装、目录确认、模型与个人助理设置，以及 5 个最常用的日常场景 |
-| [项目记忆（`.memory/`）、个人助理与后台静默整理](guides/memory-system.md) | `.memory/` 项目记忆怎么用、团队仓怎么无痕、个人助理怎么提醒刹车和后台静默整理 |
-| [智能路由、模型档案与 `@Bot`](guides/routing-and-bots.md) | 一句话跳转怎么配、怎么按任务自动选模型、怎么随时 `@` 专家或项目来帮忙 |
-| [设计思路与取舍](guides/landscape-and-philosophy.md) | 为什么不用向量库、为什么砍掉每日早报、目录侵入性边界与一路做减法的思考 |
-| [接口与开发手册](guides/reference.md) | 全部斜杠命令、模型工具、HTTP 接口、目录结构、架构与测试命令 |
-| [插件包说明](../package/README.md) | 面向 npm 与插件市场的简介 |
+| [`.memory/` 跨工具项目记忆指南](guides/workspace-memory.md) | `.memory/` 几个文件各写什么、怎么在 Claude Code / Codex / Cursor 里单独安装、团队仓库怎么无痕使用 |
+| [DSH 完整版上手指南](guides/getting-started.md) | 安装插件（本地或服务器）、零改动接管目录、一句话跳转、模型档案与手机日常用法 |
+| [个人助理、静默整理与 `@Bot`](guides/assistant-and-bots.md) | 个人助理怎么记重点和提醒刹车、后台静默整理怎么查明细和核销、怎么建自己的专家 `@Bot` |
+| [设计思路与“我们故意不做什么”](guides/philosophy.md) | 和常见工具的取舍对比、为什么不用向量库、为什么砍掉早报，以及刻意保持简单的底线 |
+| [命令、接口与开发手册](guides/reference.md) | 全部斜杠命令、模型工具、HTTP 接口、目录结构、架构与测试命令（面向维护者） |
+| [插件包说明](../package/README.md) | 面向 npm 与插件市场的精简简介 |
 | [仓库主页](../README.md) | 项目首页概览与快速开始 |
 
-> 开发内部文档（内部产品规格与历史冷归档）保存在开发仓库的 `dev/` 目录中，不随公开仓库发布。
+> 开发内部文档（内部规格与历史归档）保存在开发仓库的 `dev/` 目录中，不随公开仓库发布。
