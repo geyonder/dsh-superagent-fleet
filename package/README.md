@@ -39,8 +39,8 @@ dsh web
 
 完整中文文档请见仓库 [docs/guides/](https://github.com/geyonder/dsh-superagent-fleet)：
 
-- `.memory/` 跨工具项目记忆指南（`docs/guides/workspace-memory.md`）
+- [`.memory/` 跨工具项目记忆指南](https://github.com/geyonder/dsh-superagent-fleet/blob/main/docs/guides/workspace-memory.md)
 - [DSH 完整版上手指南](https://github.com/geyonder/dsh-superagent-fleet/blob/main/docs/guides/getting-started.md)
-- 个人助理、静默整理与 `@Bot`（`docs/guides/assistant-and-bots.md`）
-- 设计思路与“我们故意不做什么”（`docs/guides/philosophy.md`）
+- [个人助理、静默整理与 `@Bot`](https://github.com/geyonder/dsh-superagent-fleet/blob/main/docs/guides/assistant-and-bots.md)
+- [设计思路与“我们故意不做什么”](https://github.com/geyonder/dsh-superagent-fleet/blob/main/docs/guides/philosophy.md)
 - [命令、接口与开发手册](https://github.com/geyonder/dsh-superagent-fleet/blob/main/docs/guides/reference.md)
