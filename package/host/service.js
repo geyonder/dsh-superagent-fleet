@@ -2721,7 +2721,7 @@ export class SuperagentFleetService {
       try {
         const list = await this.sessions.list();
         const main = list
-          .filter((s) => typeof s?.cwd === 'string' && path.resolve(s.cwd) === controlRoot && !this.isInternalSession(s.sessionId))
+          .filter((s) => typeof s?.cwd === 'string' && s.origin !== 'subagent' && path.resolve(s.cwd) === controlRoot && !this.isInternalSession(s.sessionId))
           .sort((a, b) => Number(b.updatedAt ?? 0) - Number(a.updatedAt ?? 0));
         sessionCount = main.length;
         latestSessionId = main[0]?.sessionId ?? null;

@@ -410,6 +410,7 @@ async function latestWorkspaceChatSession(svc, ws) {
   const candidates = (Array.isArray(list) ? list : []).filter((s) =>
     typeof s?.cwd === 'string'
     && s.blank !== true
+    && s.origin !== 'subagent'
     && (ids.has(s.sessionId) || path.resolve(s.cwd) === wsPath));
   candidates.sort((a, b) => Number(b.updatedAt ?? 0) - Number(a.updatedAt ?? 0));
   return candidates[0] ?? null;

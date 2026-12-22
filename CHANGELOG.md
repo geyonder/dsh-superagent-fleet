@@ -2,6 +2,15 @@
 
 All notable releases of **Superagent Fleet** (`dsh-superagent-fleet`) are documented in this file.
 
+## [0.12.1] - 2026-12-22
+
+### Fixed
+- **Subagent Session Filtering**: Preserved `origin` and `parentSessionId` in `SessionAdapter.list()`, excluded `origin === 'subagent'` sessions from `panelHome()`, Bot direct chat, `routerStatus()`, and `listSessionsForRecall()` fallback, and added client-side guards in `LiveFocusSection` and the header attention badge (`isSubagentLiveSession`) to filter both `origin === 'subagent'` rows and non-catalog retained subagent fallbacks in `SessionListState.byId`.
+
+### Changed
+- **Chinese Brand Naming & UI Copy**: Introduced the Chinese display name **DSH轻舰队** alongside **Superagent Fleet** (`dsh-superagent-fleet` package and English names unchanged) and refreshed the plugin's `meta.description`.
+- **Cross-Tool Memory Skill (`superagent-fleet-memory`)**: Renamed the standalone `.memory/` skill to `superagent-fleet-memory` (**Fleet 轻记忆**), added a minimal `NOW.md` initialization template aligned with `readWorkspaceNowDigest`, removed dangling `.memory/PROTOCOL.md` references, and expanded installer support for WorkBuddy, TRAE, Cursor, and CodeBuddy.
+
 ## [0.12.0] - 2026-12-17
 
 ### Added

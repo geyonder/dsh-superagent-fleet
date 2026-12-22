@@ -5133,7 +5133,14 @@ window.__ModuleLoader__.load({
     }
 
     // ---- 2. 会话与任务动态（进行中 / 未读 / 待拍板 + 近期已完成含沙箱）----
-    function LiveFocusSection({ t, home, liveSessionsMap, liveStatusMap, showMessage }) {
+    function isSubagentLiveSession(sid, liveMeta, liveSessionIdSet) {
+      if (liveMeta?.origin === 'subagent') return true;
+      // DSH SessionListState: byId 同时包含主列表行与 retained subagent 兜底行；仅 ids 表示宿主主会话列表成员。
+      if (liveSessionIdSet && liveSessionIdSet.size > 0 && !liveSessionIdSet.has(sid)) return true;
+      return false;
+    }
+
+    function LiveFocusSection({ t, home, liveSessionsMap, liveSessionIds, liveStatusMap, showMessage }) {
       const [showAllRecent, setShowAllRecent] = React.useState(false);
       const activeSessions = home?.activeSessions ?? [];
       const controlRootNorm = normalizePath(home?.controlRoot ?? '');
@@ -5141,8 +5148,13 @@ window.__ModuleLoader__.load({
       const assistantNorm = normalizePath(home?.assistantWorkspacePath ?? '');
 
       const { urgent, recentDone } = React.useMemo(() => {
+        const liveSessionIdSet = Array.isArray(liveSessionIds) && liveSessionIds.length > 0
+          ? new Set(liveSessionIds)
+          : null;
         const byId = new Map();
         for (const s of activeSessions) {
+          if (s?.origin === 'subagent') continue;
+          if (liveSessionsMap?.[s.sessionId]?.origin === 'subagent') continue;
           byId.set(s.sessionId, {
             ...s,
             updatedAtMs: s.updatedAt ? Date.parse(s.updatedAt) || 0 : 0,
@@ -5153,6 +5165,11 @@ window.__ModuleLoader__.load({
             if (!st) return;
             const hostRow = byId.get(sid);
             const liveMeta = liveSessionsMap?.[sid];
+            if (liveMeta?.origin === 'subagent') {
+              byId.delete(sid);
+              return;
+            }
+            if (!hostRow && isSubagentLiveSession(sid, liveMeta, liveSessionIdSet)) return;
             if (liveMeta?.blank) return;
             if (!hostRow && (!liveMeta || !liveMeta.cwd)) return;
             if (liveMeta?.cwd && controlRootNorm && normalizePath(liveMeta.cwd) === controlRootNorm) return;
@@ -5200,7 +5217,7 @@ window.__ModuleLoader__.load({
           .sort((a, b) => b.updatedAtMs - a.updatedAtMs)
           .slice(0, 12);
         return { urgent: urg, recentDone: rec };
-      }, [activeSessions, liveSessionsMap, liveStatusMap, controlRootNorm, sandboxNorm, assistantNorm, t]);
+      }, [activeSessions, liveSessionsMap, liveSessionIds, liveStatusMap, controlRootNorm, sandboxNorm, assistantNorm, t]);
 
       if (urgent.length === 0 && recentDone.length === 0) return null;
 
@@ -5639,6 +5656,7 @@ window.__ModuleLoader__.load({
             t,
             home,
             liveSessionsMap: liveSessionsState?.byId ?? null,
+            liveSessionIds: liveSessionsState?.ids ?? null,
             liveStatusMap,
             showMessage,
           }),
@@ -5761,11 +5779,15 @@ window.__ModuleLoader__.load({
       const attentionCount = React.useMemo(() => {
         if (!liveStatusMap || typeof liveStatusMap.forEach !== 'function') return 0;
         const byId = liveSessionsState?.byId ?? {};
+        const idSet = Array.isArray(liveSessionsState?.ids) && liveSessionsState.ids.length > 0
+          ? new Set(liveSessionsState.ids)
+          : null;
         let count = 0;
         liveStatusMap.forEach((st, sid) => {
           if (!st || sid === activeId) return;
           const meta = byId[sid];
           if (meta?.blank) return;
+          if (isSubagentLiveSession(sid, meta, idSet)) return;
           const mCwd = normalizePath(meta?.cwd ?? '');
           const mCached = mCwd ? workspaceMetaCache.get(mCwd) : null;
           if (mCached?.isMain) return;

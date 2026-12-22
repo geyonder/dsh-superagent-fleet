@@ -119,6 +119,7 @@ export async function panelHome(svc) {
       .filter((s) => {
         if (!s?.sessionId) return false;
         if (s.blank === true) return false;
+        if (s.origin === 'subagent') return false;
         if (svc.isInternalSession?.(s.sessionId)) return false;
         if (typeof s.title === 'string' && s.title.startsWith('[fleet-internal]')) return false;
         if (typeof s.cwd === 'string' && path.resolve(s.cwd) === controlCanon) return false;

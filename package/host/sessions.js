@@ -132,7 +132,7 @@ export class SessionAdapter {
     const items = await this.list();
     return items
       .filter((item) => {
-        if (!item?.sessionId || item.blank === true || typeof item.cwd !== 'string' || !item.cwd) return false;
+        if (!item?.sessionId || item.blank === true || item.origin === 'subagent' || typeof item.cwd !== 'string' || !item.cwd) return false;
         if (!allowedSet) return true;
         return allowedSet.has(path.resolve(item.cwd));
       })
@@ -308,6 +308,8 @@ export class SessionAdapter {
       running: item.running === true,
       agentAvailable: item.agentAvailable === true,
       blank: item.blank === true,
+      origin: typeof item.origin === 'string' ? item.origin : null,
+      parentSessionId: typeof item.parentSessionId === 'string' ? item.parentSessionId : null,
       updatedAt: typeof item.updatedAt === 'number' ? item.updatedAt : null,
     }));
   }
