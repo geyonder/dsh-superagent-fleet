@@ -1,10 +1,10 @@
 {
   "meta": {
-    "title": "Superagent Fleet",
-    "description": "统一多工作区发射台：一句话极速直达工作区、拇指胶囊横跳与全局记忆智能参谋"
+    "title": "DSH轻舰队（Superagent Fleet）",
+    "description": "多项目 AI 主控台、克制个人助理与跨工具纯文本项目记忆（.memory/）"
   },
-  "panelLabel": "Fleet",
-  "title": "Superagent Fleet",
+  "panelLabel": "轻舰队",
+  "title": "DSH轻舰队",
   "loading": "加载中…",
   "retry": "重试",
   "refresh": "刷新",

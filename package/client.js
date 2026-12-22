@@ -5920,7 +5920,7 @@ window.__ModuleLoader__.load({
     // ---- 语言包（与 locale/*.json 导出保持同键同值）----
     const localeDictionaries = {
       en: {
-        meta: { title: 'Superagent Fleet', description: 'Unified multi-workspace launchpad, instant session teleport, and workspace memory panorama' },
+        meta: { title: 'Superagent Fleet', description: 'Multi-project AI console, quiet personal assistant, and portable plain-Markdown .memory/ across tools' },
         panelLabel: 'Fleet',
         title: 'Superagent Fleet',
         loading: 'Loading…',
@@ -6436,9 +6436,9 @@ window.__ModuleLoader__.load({
         assistantDreamReviewDraftBlindspots: '[Repeated habit reminders]',
       },
       zh: {
-        meta: { title: 'Superagent Fleet', description: '统一多工作区发射台：一句话极速直达工作区、拇指胶囊横跳与全局记忆智能参谋' },
-        panelLabel: 'Fleet',
-        title: 'Superagent Fleet',
+        meta: { title: 'DSH轻舰队（Superagent Fleet）', description: '多项目 AI 主控台、克制个人助理与跨工具纯文本项目记忆（.memory/）' },
+        panelLabel: '轻舰队',
+        title: 'DSH轻舰队',
         loading: '加载中…',
         retry: '重试',
         refresh: '刷新',

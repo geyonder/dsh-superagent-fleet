@@ -1,4 +1,4 @@
-# Superagent Fleet
+# Superagent Fleet（DSH轻舰队）
 
 **在自己的电脑或服务器上，用最简单、看得见的方式，管好十几个项目的进度和记忆——不用数据库、不绑云端、不挑模型，换了 AI 工具也能接着干。**
 
@@ -13,7 +13,7 @@ node dsh-superagent-fleet/skills/superagent-fleet-memory/install.mjs --dry-run
 node dsh-superagent-fleet/skills/superagent-fleet-memory/install.mjs
 ```
 
-### 方式二：安装完整版 DSH 插件
+### 方式二：安装完整版 DSH 插件（DSH轻舰队）
 兼容 DSH `0.2.2-rc.5` 与 `0.3.0`，需要 Node.js `24.x`：
 
 ```bash

@@ -1,6 +1,6 @@
-# DSH 完整版上手指南
+# DSH轻舰队（Superagent Fleet）上手指南
 
-这篇文档带你从零装好 Superagent Fleet 插件，把手头的项目接管进来，并配顺手日常最常用的几个功能：手机一屏看全局、一句话直达对应项目、以及按任务自动选模型。
+这篇文档带你从零装好 **DSH轻舰队（Superagent Fleet）** 插件，把手头的项目接管进来，并配顺手日常最常用的几个功能：手机一屏看全局、一句话直达对应项目、以及按任务自动选模型。
 
 > 如果你不打算用 DSH，只想在 Claude Code / Codex / Cursor 里用 `.memory/` 项目记忆，直接看 [`.memory/` 跨工具项目记忆指南](workspace-memory.md) 就够了。
 

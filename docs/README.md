@@ -1,9 +1,9 @@
 # 文档索引
 
-这里收录 Superagent Fleet 对外发布的全部文档。按你的使用方式挑着看就行，不用从头翻到尾：
+这里收录 **DSH轻舰队（Superagent Fleet）** 对外发布的全部文档。按你的使用方式挑着看就行，不用从头翻到尾：
 
-- **只用 Claude Code / Codex / Cursor，不装 DSH**：直接看 [`.memory/` 跨工具项目记忆指南](guides/workspace-memory.md)
-- **装了 DSH 完整版插件**：按顺序看 [DSH 完整版上手指南](guides/getting-started.md) 和 [个人助理、静默整理与 `@Bot`](guides/assistant-and-bots.md)
+- **只用 WorkBuddy / TRAE / Claude Code / Codex / Cursor，不装 DSH**：直接看 [`.memory/` 跨工具项目记忆指南（Fleet 轻记忆）](guides/workspace-memory.md)
+- **装了 DSH 完整版插件（DSH轻舰队）**：按顺序看 [DSH轻舰队上手指南](guides/getting-started.md) 和 [个人助理、静默整理与 `@Bot`](guides/assistant-and-bots.md)
 - **好奇为什么做成这样**：看 [设计思路与“我们故意不做什么”](guides/philosophy.md)
 
 | 文档 | 内容 |

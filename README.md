@@ -1,4 +1,4 @@
-# Superagent Fleet
+# Superagent Fleet（DSH轻舰队）
 
 **在自己的电脑或服务器上，用最简单、看得见的方式，管好十几个项目的进度和记忆——不用数据库、不绑云端、不挑模型，换了 AI 工具也能接着干。**
 
@@ -25,7 +25,7 @@ node dsh-superagent-fleet/skills/superagent-fleet-memory/install.mjs --dry-run  
 node dsh-superagent-fleet/skills/superagent-fleet-memory/install.mjs             # 一键安装
 ```
 
-### 方式二：安装完整版 DSH 插件
+### 方式二：安装完整版 DSH 插件（DSH轻舰队）
 适合 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）用户，支持本地电脑或自己的常开服务器，需要 Node.js `24.x`（DSH `0.3.0` 需 `>= 24.22.3`；[详细上手指南](docs/guides/getting-started.md)）：
 
 ```bash
@@ -41,7 +41,7 @@ dsh web
 
 这套东西主要解决的是**个人（或极小团队）同时推进多条工作线、手头摊子多**的麻烦，而不是大团队、大型项目的工程协作问题。它不是为了取代市面上的专业工具，只是选了一条更简单、更透明的路：
 
-| 对比对象 | 它们的强项 | Superagent Fleet 的取舍 |
+| 对比对象 | 它们的强项 | DSH轻舰队（Superagent Fleet）的取舍 |
 | --- | --- | --- |
 | **Muse / Grok Bot 等云端助理** | 开箱即用，24 小时在云端帮你对接外部网页和服务 | 跑在自己的电脑或服务器上，能直接改本地代码仓和文档，所有记录都在自己手里，不绑云端、随时能换工具 |
 | **T3 Code / Orca 等多 Agent 工作台** | 自由聚合多个 Agent 订阅，在一个界面里并行开分支写代码、看改动、合 PR | 更关心十几个长期项目怎么不丢线头、怎么配一个看全局的个人助理（两者完全可以一起用） |
