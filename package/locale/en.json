@@ -194,7 +194,7 @@
   "memInitContentSection": "Initial content",
   "memInitContentEmpty": "Enable marker only (zero tokens; docs created lazily as you work)",
   "memInitContentScan": "Enable and scan project now (launches a clean read-only onboarding chat)",
-  "memInitSkillTip": "Tip: install skills/workspace-memory globally so Antigravity, Claude Code, and Codex behave identically whenever .memory/ is present.",
+  "memInitSkillTip": "Tip: install skills/superagent-fleet-memory globally so Antigravity, Claude Code, Codex, Cursor, and WorkBuddy behave identically whenever .memory/ is present.",
   "memInitConfirmBtn": "Enable .memory/",
   "memInitRunning": "Enabling…",
   "memInitDone": ".memory/ workspace memory enabled.",

@@ -6,7 +6,7 @@ Thank you for your interest in contributing to **Superagent Fleet**!
 
 - `package/` — The DSH plugin (`dsh-superagent-fleet`), containing host services (`package/host/`), single-file web UI (`package/client.js`), i18n dictionaries (`package/locale/{zh,en}.json`), and unit/integration tests (`package/test/`).
 - `docs/` — Public user guides (`docs/guides/`), API/developer reference (`docs/guides/reference.md`), and visual assets (`docs/assets/`).
-- `skills/` — Standalone cross-tool `.memory/` skill and hook installer (`skills/workspace-memory/`).
+- `skills/` — Standalone cross-tool `.memory/` skill and hook installer (`skills/superagent-fleet-memory/`).
 - `spikes/` — Static contract checks, host smoke tests, and DSH host API probes.
 
 ## Key Engineering Invariants
@@ -28,7 +28,7 @@ node spikes/bundle/static-check.mjs
 node spikes/bundle/host-smoke.mjs
 
 # 3. Dry-run the standalone .memory/ skill installer
-node skills/workspace-memory/install.mjs --dry-run
+node skills/superagent-fleet-memory/install.mjs --dry-run
 ```
 
 > Note on Node 24: Always run `npm test` inside `package/` (do not pass bare directory names directly to `node --test`).

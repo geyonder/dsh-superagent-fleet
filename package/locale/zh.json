@@ -194,7 +194,7 @@
   "memInitContentSection": "初始内容",
   "memInitContentEmpty": "仅开启记忆标记（零 Token 消耗，随用随记）",
   "memInitContentScan": "开启并顺便扫描项目现状（拉起只读调研会话，生成真实 NOW / architecture）",
-  "memInitSkillTip": "提示：安装本仓库 skills/workspace-memory 全局 Skill 后，在 Antigravity / Claude Code / Codex 打开该项目将自动保持一致行为。",
+  "memInitSkillTip": "提示：安装本仓库 skills/superagent-fleet-memory 全局 Skill（Fleet 轻记忆）后，在 Antigravity / Claude Code / Codex / Cursor / WorkBuddy 打开该项目将自动保持一致行为。",
   "memInitConfirmBtn": "确认开启 .memory/",
   "memInitRunning": "开启中…",
   "memInitDone": "已开启 .memory/ 工作区记忆。",

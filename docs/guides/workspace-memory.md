@@ -28,14 +28,14 @@
 
 这套分工的核心在于**克制**：平时开新对话，模型只需要先扫一眼 60 行以内的 `NOW.md`，再按任务挑 1–2 篇相关文档看，不会一上来就把几万字历史塞进上下文。
 
-## 3. 不用 DSH，怎么在 Claude Code / Codex / Cursor 里安装？
+## 3. 不用 DSH，怎么安装「Fleet 轻记忆」（`superagent-fleet-memory`）？
 
-运行仓库自带的安装脚本，一行命令就能把这套 Skill 装进本机全局目录：
+运行仓库自带的安装脚本，一行命令就能把这套 Skill（技术标识 `superagent-fleet-memory`）装进本机全局目录（支持 WorkBuddy、TRAE、Cursor、Claude Code、Codex、Antigravity 等）：
 
 ```bash
 git clone https://github.com/geyonder/dsh-superagent-fleet.git
-node dsh-superagent-fleet/skills/workspace-memory/install.mjs --dry-run   # 先预览会装到哪
-node dsh-superagent-fleet/skills/workspace-memory/install.mjs             # 一键安装
+node dsh-superagent-fleet/skills/superagent-fleet-memory/install.mjs --dry-run   # 先预览会装到哪
+node dsh-superagent-fleet/skills/superagent-fleet-memory/install.mjs             # 一键安装
 ```
 
 装好之后，配合自带的启动检查脚本，每次新开对话时会在后台花约 1 毫秒看一眼当前目录：

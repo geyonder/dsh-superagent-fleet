@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// 零依赖跨机安装脚本：将 workspace-memory Skill 安装到本机全局 Agent 目录（默认优先软链）。
-// 用法：node skills/workspace-memory/install.mjs [--dry-run] [--copy] [--targets dir1,dir2]
+// 零依赖跨机安装脚本：将「Fleet 轻记忆」（superagent-fleet-memory）Skill 安装到本机全局 Agent 目录（默认优先软链）。
+// 用法：node skills/superagent-fleet-memory/install.mjs [--dry-run] [--copy] [--targets dir1,dir2]
 import { cpSync, existsSync, lstatSync, mkdirSync, rmSync, symlinkSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const SKILL_NAME = 'workspace-memory';
+const SKILL_NAME = 'superagent-fleet-memory';
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 
 function parseArgs(argv) {
@@ -31,8 +31,12 @@ function detectTargetRoots(explicitTargets) {
   const candidates = [
     path.join(home, '.agents', 'skills'),
     path.join(home, '.claude', 'skills'),
-    path.join(home, '.gemini', 'antigravity', 'skills'),
     path.join(home, '.codex', 'skills'),
+    path.join(home, '.cursor', 'skills'),
+    path.join(home, '.workbuddy', 'skills'),
+    path.join(home, '.codebuddy', 'skills'),
+    path.join(home, '.trae', 'skills'),
+    path.join(home, '.gemini', 'antigravity', 'skills'),
   ];
   const existing = candidates.filter((dir) => existsSync(path.dirname(dir)));
   return existing.length > 0 ? existing : [candidates[0]];
@@ -79,7 +83,7 @@ function main() {
     dryRun: opts.dryRun,
     installed: results,
     hookSnippet: {
-      'workspace-memory-check': {
+      'superagent-fleet-memory-check': {
         SessionStart: [
           {
             type: 'command',

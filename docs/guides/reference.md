@@ -125,6 +125,6 @@ node spikes/bundle/static-check.mjs
 node spikes/bundle/host-smoke.mjs
 
 # 4. 验证跨工具 Skill 包与条件 Hook（只读干跑）
-node skills/workspace-memory/install.mjs --dry-run
-echo '{"cwd":"/tmp"}' | node skills/workspace-memory/hooks/check-memory.mjs
+node skills/superagent-fleet-memory/install.mjs --dry-run
+echo '{"cwd":"/tmp"}' | node skills/superagent-fleet-memory/hooks/check-memory.mjs
 ```

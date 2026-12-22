@@ -15,13 +15,13 @@
 
 Both options share the same plain-Markdown `.memory/` project memory — take only what you need:
 
-### Option 1: Standalone `.memory/` Skill (no DSH required)
-For **Claude Code, Codex, Cursor, and Antigravity** users who want to stop re-explaining project context in every new window ([Guide (中文)](docs/guides/workspace-memory.md)):
+### Option 1: Standalone `.memory/` Skill — `superagent-fleet-memory` (no DSH required)
+For **WorkBuddy, TRAE, Claude Code, Codex, Cursor, and Antigravity** users who want to stop re-explaining project context in every new window ([Guide (中文)](docs/guides/workspace-memory.md)):
 
 ```bash
 git clone https://github.com/geyonder/dsh-superagent-fleet.git
-node dsh-superagent-fleet/skills/workspace-memory/install.mjs --dry-run
-node dsh-superagent-fleet/skills/workspace-memory/install.mjs
+node dsh-superagent-fleet/skills/superagent-fleet-memory/install.mjs --dry-run
+node dsh-superagent-fleet/skills/superagent-fleet-memory/install.mjs
 ```
 
 ### Option 2: Full DSH plugin

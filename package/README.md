@@ -4,13 +4,13 @@
 
 ## 快速开始
 
-### 方式一：只装跨工具 `.memory/` 项目记忆（不用 DSH）
-适合 **Claude Code / Codex / Cursor / Antigravity** 用户：
+### 方式一：只装「Fleet 轻记忆」跨工具 `.memory/` Skill（不用 DSH）
+适合 **WorkBuddy / TRAE / Claude Code / Codex / Cursor / Antigravity** 用户：
 
 ```bash
 git clone https://github.com/geyonder/dsh-superagent-fleet.git
-node dsh-superagent-fleet/skills/workspace-memory/install.mjs --dry-run
-node dsh-superagent-fleet/skills/workspace-memory/install.mjs
+node dsh-superagent-fleet/skills/superagent-fleet-memory/install.mjs --dry-run
+node dsh-superagent-fleet/skills/superagent-fleet-memory/install.mjs
 ```
 
 ### 方式二：安装完整版 DSH 插件

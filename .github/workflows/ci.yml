@@ -25,4 +25,4 @@ jobs:
       - name: Run host smoke check
         run: node spikes/bundle/host-smoke.mjs
       - name: Dry-run cross-tool memory skill installer
-        run: node skills/workspace-memory/install.mjs --dry-run
+        run: node skills/superagent-fleet-memory/install.mjs --dry-run

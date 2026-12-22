@@ -49,7 +49,7 @@ async function main() {
       hints.push(`本仓已启用 .memory/episodes/ 冷原片归档（当前 ${files.length} 篇）；平时开发请勿读取 episodes/，仅复盘或顺 timeline.md 链接召回。`);
     }
   } else {
-    hints.push('本仓已启用 .memory/ 渐进记忆；请按需读取相关文件，勿一次全读，收尾按 .memory/PROTOCOL.md 维护。');
+    hints.push('本仓已启用 .memory/ 渐进记忆（Fleet 轻记忆）；请先看 NOW.md 再按需读取 1–2 篇相关文件，勿一次全读，收尾记得顺手刷新。');
   }
 
   const nowPath = path.join(memoryDir, 'NOW.md');

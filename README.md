@@ -16,13 +16,13 @@
 
 这套东西共用同一套纯 Markdown 项目记忆（`.memory/`），你可以只装最轻的记忆 Skill，也可以装完整版 DSH 插件：
 
-### 方式一：只装跨工具 `.memory/` 项目记忆（不用 DSH）
-适合 **Claude Code / Codex / Cursor / Antigravity** 用户，装进本机全局 Skills 目录，换工具、开新窗不再重讲项目背景（[详细说明](docs/guides/workspace-memory.md)）：
+### 方式一：只装「Fleet 轻记忆」跨工具 `.memory/` Skill（不用 DSH）
+适合 **WorkBuddy / TRAE / Claude Code / Codex / Cursor / Antigravity** 用户，装进本机全局 Skills 目录，换工具、开新窗不再重讲项目背景（[详细说明](docs/guides/workspace-memory.md)）：
 
 ```bash
 git clone https://github.com/geyonder/dsh-superagent-fleet.git
-node dsh-superagent-fleet/skills/workspace-memory/install.mjs --dry-run   # 先预览会装到哪
-node dsh-superagent-fleet/skills/workspace-memory/install.mjs             # 一键安装
+node dsh-superagent-fleet/skills/superagent-fleet-memory/install.mjs --dry-run   # 先预览会装到哪
+node dsh-superagent-fleet/skills/superagent-fleet-memory/install.mjs             # 一键安装
 ```
 
 ### 方式二：安装完整版 DSH 插件
