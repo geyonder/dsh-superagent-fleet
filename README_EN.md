@@ -5,7 +5,7 @@
 [中文文档](README.md)
 
 [![CI](https://github.com/geyonder/dsh-superagent-fleet/actions/workflows/ci.yml/badge.svg)](https://github.com/geyonder/dsh-superagent-fleet/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-v0.12.1-blue)](#quick-start)
+[![Version](https://img.shields.io/badge/version-v0.13.0-blue)](#quick-start)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](https://github.com/geyonder/dsh-superagent-fleet/blob/main/LICENSE)
 [![DSH](https://img.shields.io/badge/DSH-0.3.0%20%7C%200.2.2--rc.5%2B-success)](#quick-start)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-brightgreen)](#quick-start)
@@ -49,8 +49,8 @@ Superagent Fleet is built for **individuals (or tiny teams) juggling many parall
 ## Highlights
 
 1. **Portable `.memory/` project memory** — short, line-capped Markdown files (`NOW.md` under 60 lines, plus architecture, decisions, pitfalls, timeline, and discussion archives) shared across **DSH, Claude Code, Codex, Cursor, and Antigravity**. It creates a `.memory/` folder inside your repo by default (a small, deliberate footprint so memory travels with the project), or you can pick zero-touch adopt-only mode or stealth team mode (`.git/info/exclude`).
-2. **One screen for all projects (desktop & mobile)** — surfaces waiting approvals, unread completions, running sessions, and per-project todos in one view. Type one sentence to jump to the right project, your **🧭 Personal Assistant**, or a scratch sandbox, with per-session Model Profiles that never overwrite DSH's global default.
-3. **Quiet Personal Assistant & `@Bot` helpers** — silently organizes recent chats and `.memory/` updates while you're idle (**zero unread spam**, 0-token skip when nothing changed, clickable 5-run history log), gently brakes when a late-night side quest clashes with your priorities, and lets you `@` reusable expert folders or other projects on demand.
+2. **One screen for all projects (desktop & mobile)** — surfaces waiting approvals, unread completions, running sessions, and per-project todos in one view. Type one sentence to jump to the right project or your **🧭 Personal Assistant** (including quick one-off tasks, with temporary files isolated in `scratch/`), with per-session Model Profiles that never overwrite DSH's global default.
+3. **Quiet Personal Assistant & `@Bot` helpers** — backed by a 4-layer live Markdown memory (`core.md`, `active.md`, on-demand topics/people/artifacts, and append-only `evidence/`) with full-pipeline forget support; silently organizes recent chats and `.memory/` updates while you're idle (**zero unread spam**, 0-token skip when nothing changed, clickable 5-run history log), gently brakes when a late-night side quest clashes with your priorities, and lets you `@` reusable expert folders or other projects on demand.
 
 ![One-line smart routing demo](https://raw.githubusercontent.com/geyonder/dsh-superagent-fleet/main/docs/assets/smart-routing-demo.gif)
 

@@ -5,7 +5,7 @@
 [English README](README_EN.md) ｜ [中文文档](docs/README.md)
 
 [![CI](https://github.com/geyonder/dsh-superagent-fleet/actions/workflows/ci.yml/badge.svg)](https://github.com/geyonder/dsh-superagent-fleet/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-v0.12.1-blue)](#快速开始)
+[![Version](https://img.shields.io/badge/version-v0.13.0-blue)](#快速开始)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![DSH](https://img.shields.io/badge/DSH-0.3.0%20%7C%200.2.2--rc.5%2B-success)](#快速开始)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-brightgreen)](#快速开始)
@@ -61,7 +61,7 @@ dsh web
 ### 2. 一屏管完十几个项目，手机单手也能用
 不改 DSH 原来的聊天框，只在外面套一层清爽的总入口：
 - **所有活跃会话一目了然**：哪个项目卡在等你确认、哪个刚跑完还没看、哪个正在跑，全部置顶；点进去还是原生对话，点顶栏 **`[🏠 Fleet]`** 一键退回。
-- **一句话直达 + 按任务自动选模型**：在首页直接说想干嘛，自动送到对应项目、交给 **🧭 个人助理**，或放进临时沙箱；还能按任务自动切模型档案，只对这一次新开的对话生效，不改乱全局默认。
+- **一句话直达 + 按任务自动选模型**：在首页直接说想干嘛，自动送到对应项目，或直接交给 **🧭 个人助理**（随手杂事也归助理，临时文件自动隔离在独立 `scratch/`）；还能按任务自动切模型档案（个人助理自动模式同样生效），只对这一次新开的对话生效，不改乱全局默认。
 
 <p align="center">
   <img src="docs/assets/mobile-triage.png" alt="手机端一屏单手控场" width="320" />
@@ -71,7 +71,8 @@ dsh web
 
 ### 3. 安静克制的个人助理与 `@Bot`
 个人助理住在一个独立的目录里，平时不刷屏、不讨好，主要帮你做三件事：
-- **后台静默整理，绝不发早报垃圾**：你空闲时先免费检查有没有新对话或 `.memory/` 变动（没变化直接跳过、0 消耗）；有变化时悄悄整理进纪要和灵感池，不弹未读会话，最近 5 次整理明细随时可点开回看，也能一键带草稿进对话核销。
+- **4 层活记忆 + 真正可遗忘**：个人助理把你的长期原则（`core.md`）、当前重点与到期事项（`active.md`）、按需专题（`people/topics/artifacts`）和月度证据（`evidence/`）分层存放；每次开启干净新窗口也能靠活记忆无缝续接，你明确说「忘掉某件事」时会从正文与检索索引全链路清理并拦截复活。
+- **后台静默整理，绝不发早报垃圾**：你空闲时先免费检查有没有新对话或 `.memory/` 变动（没变化直接跳过、0 消耗）；有变化时悄悄整理进月度证据与活跃事项，不弹未读会话，最近 5 次整理明细随时可点开回看，也能一键带草稿进对话核销。
 - **手痒想开新坑时，先帮你提醒刹车**：把「当前重点」和「最近先不碰的事」写进助理笔记。以后半夜冲动想开新坑，它会先温和提醒一句、顺手把点子存进灵感池；如果你确认「这次就是要做」，它立刻全力配合。
 - **随时 `@` 自己的专家或其他项目帮忙**：把常用经验整理成独立文件夹，在任意对话里打个 `@` 就能请进来，默认只带一段简短目录，不撑爆上下文。
 
