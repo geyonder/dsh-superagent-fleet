@@ -28,7 +28,7 @@ import {
   extractMeaningfulAssistantBody,
 } from './templates.js';
 import { FleetRecallIndex } from './recall-index.js';
-import { AssistantDreamer, parsePendingPrepItems } from './assistant-dreamer.js';
+import { AssistantDreamer, countAssistantPendingPrepItems } from './assistant-dreamer.js';
 import { AssistantMemoryStore } from './assistant-memory.js';
 import {
   FleetServiceError,
@@ -3064,6 +3064,10 @@ export class SuperagentFleetService {
     return this.#assistantMemory.forget(opts);
   }
 
+  appendAssistantPausedIdeas(items, opts = {}) {
+    return this.#assistantMemory.appendPausedIdeas(items, opts);
+  }
+
   readAssistantBriefingSection(context) {
     const cwd = context?.agent?.session?.header?.cwd;
     if (typeof cwd !== 'string' || cwd.length === 0) return '';
@@ -3078,12 +3082,7 @@ export class SuperagentFleetService {
     const assistantPath = this.home.effectiveAssistantPath(settings);
     const isColdStart = await this.inspectAssistantColdStart(assistantPath);
     const state = await this.home.readAssistantState();
-    const inboxPath = path.join(assistantPath, '.memory', 'inbox.md');
-    let pendingPrepCount = 0;
-    if (existsSync(inboxPath)) {
-      const inboxRaw = await readFile(inboxPath, 'utf8').catch(() => '');
-      pendingPrepCount = parsePendingPrepItems(inboxRaw).length;
-    }
+    const pendingPrepCount = await countAssistantPendingPrepItems(assistantPath);
     return {
       ok: true,
       assistantPath,

@@ -7,10 +7,14 @@ import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { callRouterModel } from './llm-router.js';
-import { parseDueActiveItems } from './assistant-memory.js';
+import {
+  isOwnedAssistantLayerFile,
+  migrateLegacyAssistantMemoryIfNeeded,
+  parseActiveItems,
+  parseDueActiveItems,
+} from './assistant-memory.js';
 import { resolveEffectiveSessionModel } from './service.js';
 import { newRequestId } from './service-shared.js';
-import { ASSISTANT_SEED_MARKER } from './templates.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
@@ -374,59 +378,6 @@ async function appendJournalBullets(assistantDir, date, bullets) {
   return { appended: toAppend.length, addedItems, file };
 }
 
-async function appendInboxPoolItems(assistantDir, items) {
-  if (!Array.isArray(items) || items.length === 0) return { appended: 0, addedItems: [], file: null };
-  const file = path.join(assistantDir, '.memory', 'inbox.md');
-  let raw = '';
-  if (existsSync(file)) {
-    raw = await readFile(file, 'utf8').catch(() => '');
-  }
-  if (!raw.trim()) {
-    raw = '# Inbox（跨项目待办、暂存灵感与非工程事务）\n\n## 待推进\n\n## 灵感暂存池（被主线拦截但值得保留的想法）\n';
-  }
-
-  const existingNorm = new Set(
-    raw
-      .split(/\r?\n/)
-      .map((l) => l.trim().replace(/^-\s*/, '').toLowerCase())
-      .filter(Boolean),
-  );
-
-  const fresh = [];
-  const addedItems = [];
-  for (const item of items) {
-    const clean = String(item ?? '').trim();
-    if (!clean) continue;
-    if (existingNorm.has(clean.toLowerCase())) continue;
-    existingNorm.add(clean.toLowerCase());
-    fresh.push(`- ${clean}`);
-    addedItems.push(clean);
-  }
-  if (fresh.length === 0) return { appended: 0, addedItems: [], file };
-
-  let next = raw.replace(`${ASSISTANT_SEED_MARKER}\n`, '').replace(ASSISTANT_SEED_MARKER, '');
-  next = next.replace(/^-\s*（待补充）\s*\n?/gm, '');
-
-  const sectionMatch = next.match(/^##\s*灵感暂存池[^\n]*$/m);
-  if (sectionMatch && sectionMatch.index !== undefined) {
-    const afterHeaderIdx = sectionMatch.index + sectionMatch[0].length;
-    const rest = next.slice(afterHeaderIdx);
-    const nextHeading = rest.match(/\n##\s+/);
-    const insertIdx = nextHeading && nextHeading.index !== undefined
-      ? afterHeaderIdx + nextHeading.index
-      : next.length;
-    const before = next.slice(0, insertIdx).trimEnd();
-    const after = next.slice(insertIdx);
-    next = `${before}\n${fresh.join('\n')}\n${after.replace(/^\n+/, '')}`;
-  } else {
-    const sep = next.endsWith('\n') ? '' : '\n';
-    next = `${next}${sep}\n## 灵感暂存池（被主线拦截但值得保留的想法）\n${fresh.join('\n')}\n`;
-  }
-
-  await writeFile(file, `${next.trimEnd()}\n`, 'utf8');
-  return { appended: fresh.length, addedItems, file };
-}
-
 async function readRecentJournalBullets(assistantDir, limit = 8) {
   const journalDir = path.join(assistantDir, '.memory', 'journal');
   if (!existsSync(journalDir)) return [];
@@ -443,16 +394,52 @@ async function readRecentJournalBullets(assistantDir, limit = 8) {
 }
 
 async function readExistingInboxItems(assistantDir, limit = 25) {
-  const file = path.join(assistantDir, '.memory', 'inbox.md');
-  if (!existsSync(file)) return [];
-  const raw = await readFile(file, 'utf8').catch(() => '');
-  return raw
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => (l.startsWith('- ') || l.startsWith('* ')) && !/^[-*]\s*（待/.test(l))
-    .map((l) => l.replace(/^[-*]\s*/, '').trim())
-    .filter(Boolean)
-    .slice(0, limit);
+  const memDir = path.join(assistantDir, '.memory');
+  const activeFile = path.join(memDir, 'active.md');
+  const activeRaw = existsSync(activeFile) ? await readFile(activeFile, 'utf8').catch(() => '') : '';
+  const seen = new Set();
+  const out = [];
+  const pushUnique = (text) => {
+    const clean = String(text ?? '').trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(clean);
+  };
+  if (activeRaw) {
+    for (const item of parseActiveItems(activeRaw)) {
+      if (!item.superseded) pushUnique(item.title);
+    }
+  }
+  if (!isOwnedAssistantLayerFile(activeRaw)) {
+    const legacyInboxFile = path.join(memDir, 'inbox.md');
+    if (existsSync(legacyInboxFile)) {
+      const raw = await readFile(legacyInboxFile, 'utf8').catch(() => '');
+      for (const l of raw.split(/\r?\n/)) {
+        const trimmed = l.trim();
+        if (!trimmed.startsWith('- ') && !trimmed.startsWith('* ')) continue;
+        if (/^[-*]\s*（待/.test(trimmed)) continue;
+        pushUnique(trimmed.replace(/^[-*]\s*/, ''));
+      }
+    }
+  }
+  return out.slice(0, limit);
+}
+
+export async function countAssistantPendingPrepItems(assistantDir) {
+  const memDir = path.join(assistantDir, '.memory');
+  const activePath = path.join(memDir, 'active.md');
+  const activeRaw = existsSync(activePath) ? await readFile(activePath, 'utf8').catch(() => '') : '';
+  let count = parsePendingPrepItems(activeRaw).length;
+  if (!isOwnedAssistantLayerFile(activeRaw)) {
+    const inboxPath = path.join(memDir, 'inbox.md');
+    if (existsSync(inboxPath)) {
+      const inboxRaw = await readFile(inboxPath, 'utf8').catch(() => '');
+      count += parsePendingPrepItems(inboxRaw).length;
+    }
+  }
+  return count;
 }
 
 function mergeBlindspotCandidates(existing, incoming, nowIso) {
@@ -654,12 +641,15 @@ export class AssistantDreamer {
 
     const assistantDir = svc.home.effectiveAssistantPath(settings);
     await svc.home.ensureSkeleton();
+    await migrateLegacyAssistantMemoryIfNeeded(assistantDir, { now: nowDate }).catch(() => {});
     const coreRaw = await readFile(path.join(assistantDir, '.memory', 'core.md'), 'utf8').catch(() => '');
     const activeRaw = await readFile(path.join(assistantDir, '.memory', 'active.md'), 'utf8').catch(() => '');
-    const focusRaw = activeRaw.trim()
+    const ownedActive = isOwnedAssistantLayerFile(activeRaw);
+    const ownedCore = isOwnedAssistantLayerFile(coreRaw);
+    const focusRaw = ownedActive
       ? activeRaw
       : await readFile(path.join(assistantDir, '.memory', 'focus.md'), 'utf8').catch(() => '');
-    const prefRaw = coreRaw.trim()
+    const prefRaw = ownedCore
       ? coreRaw
       : await readFile(path.join(assistantDir, '.memory', 'preferences.md'), 'utf8').catch(() => '');
     const recentJournal = await readRecentJournalBullets(assistantDir, 8);
@@ -752,10 +742,10 @@ export class AssistantDreamer {
       };
     }
 
-    // 4. 严格分级写权限落盘（仅允许 journal / inbox 暂存池 / assistant-state.json）
+    // 4. 严格分级写权限落盘（仅允许 journal / active.md 暂缓灵感 / assistant-state.json）
     // 注意：staleMemoryNotes 是易失的当前状态快照，写入 assistant-state.json.latestStaleNotes 覆盖更新，不再污染 append-only 的月度 journal。
     const journalRes = await appendJournalBullets(assistantDir, nowDate, parsed.journalBullets);
-    const inboxRes = await appendInboxPoolItems(assistantDir, parsed.inboxItems);
+    const inboxRes = await svc.appendAssistantPausedIdeas(parsed.inboxItems, { source: 'dream' });
     const nextCandidates = mergeBlindspotCandidates(state.blindspotCandidates, parsed.blindspotCandidates, nowIso);
 
     const nextSessionCursor = Math.max(state.lastProcessedSessionAt, Number(sessionRes.maxUpdatedAtMs || 0));
@@ -803,7 +793,7 @@ export class AssistantDreamer {
     // 5. 第二层：到期事项提醒与可选周期复盘（同指纹 7 天内不重复打扰）
     const effectiveAllowNudge = allowNudge !== null ? Boolean(allowNudge) : !force;
     const hardSignals = detectHardNudgeSignals({
-      activeText: activeRaw,
+      activeText: ownedActive ? activeRaw : focusRaw,
       nowMs,
     });
     const freshHardSignals = filterFreshHardNudgeSignals(
@@ -887,13 +877,8 @@ export class AssistantDreamer {
     const state = await svc.home.readAssistantState();
 
     const assistantDir = svc.home.effectiveAssistantPath(settings);
-    const inboxPath = path.join(assistantDir, '.memory', 'inbox.md');
-    if (!existsSync(inboxPath)) {
-      return { ok: true, skipped: true, reason: 'no_prep_items' };
-    }
-    const inboxRaw = await readFile(inboxPath, 'utf8').catch(() => '');
-    const pending = parsePendingPrepItems(inboxRaw);
-    if (pending.length === 0) {
+    const initialPendingCount = await countAssistantPendingPrepItems(assistantDir);
+    if (initialPendingCount === 0) {
       return { ok: true, skipped: true, reason: 'no_prep_items' };
     }
 
@@ -912,8 +897,34 @@ export class AssistantDreamer {
       }
     }
 
-    const item = pending[0];
     const target = await svc.ensureAssistantWorkspace();
+    const memDir = path.join(target.path || assistantDir, '.memory');
+    const activePath = path.join(memDir, 'active.md');
+    const activeRaw = existsSync(activePath) ? await readFile(activePath, 'utf8').catch(() => '') : '';
+    const activePending = parsePendingPrepItems(activeRaw);
+
+    let targetPath = activePath;
+    let targetRaw = activeRaw;
+    let pending = activePending;
+    let remainingTotal = activePending.length;
+
+    if (!isOwnedAssistantLayerFile(activeRaw)) {
+      const legacyInboxPath = path.join(memDir, 'inbox.md');
+      const legacyRaw = existsSync(legacyInboxPath) ? await readFile(legacyInboxPath, 'utf8').catch(() => '') : '';
+      const legacyPending = parsePendingPrepItems(legacyRaw);
+      remainingTotal += legacyPending.length;
+      if (activePending.length === 0 && legacyPending.length > 0) {
+        targetPath = legacyInboxPath;
+        targetRaw = legacyRaw;
+        pending = legacyPending;
+      }
+    }
+
+    if (pending.length === 0) {
+      return { ok: true, skipped: true, reason: 'no_prep_items' };
+    }
+
+    const item = pending[0];
     const sessions = svc.requireSessions();
     const created = await sessions.create({ workspaceId: target.id });
     const title = `🧭 提前调研：${item.cleanTask.slice(0, 36)}`;
@@ -954,8 +965,8 @@ export class AssistantDreamer {
       text: prepPrompt,
     });
 
-    const nextInbox = markInboxItemPrepared(inboxRaw, item.rawLine, created.sessionId);
-    await writeFile(inboxPath, nextInbox, 'utf8');
+    const nextContent = markInboxItemPrepared(targetRaw, item.rawLine, created.sessionId);
+    await writeFile(targetPath, nextContent, 'utf8');
     await svc.home.writeAssistantState({
       lastPrepAt: nowIso,
       lastPrepSessionId: created.sessionId,
@@ -968,18 +979,18 @@ export class AssistantDreamer {
       skipped: false,
       sessionId: created.sessionId,
       task: item.cleanTask,
-      remainingCount: pending.length - 1,
+      remainingCount: Math.max(0, remainingTotal - 1),
     };
   }
 }
 
 /**
- * 提取 inbox.md 中带 [待调研] 或 [待备料] 且尚未完成的列表项。
+ * 提取 active.md / inbox.md 中带 [待调研] 或 [待备料] 且尚未完成的列表项（兼容 4 层 entryId 与尾部元数据）。
  */
-export function parsePendingPrepItems(inboxMarkdown) {
-  if (typeof inboxMarkdown !== 'string' || !inboxMarkdown.trim()) return [];
+export function parsePendingPrepItems(markdown) {
+  if (typeof markdown !== 'string' || !markdown.trim()) return [];
   const items = [];
-  for (const line of inboxMarkdown.split(/\r?\n/)) {
+  for (const line of markdown.split(/\r?\n/)) {
     const trimmed = line.trim();
     if (!trimmed.startsWith('- ') && !trimmed.startsWith('* ')) continue;
     const hasTag = trimmed.includes('[待调研]') || trimmed.includes('[待备料]');
@@ -987,7 +998,9 @@ export function parsePendingPrepItems(inboxMarkdown) {
     if (!hasTag || isDone) continue;
     const cleanTask = trimmed
       .slice(2)
+      .replace(/^\[[A-Za-z0-9_-]{4,48}\]\s+/, '')
       .replace(/\[待调研\]|\[待备料\]/g, '')
+      .replace(/\s+\[(?:状态|期限|关联|负责|可信|来源|有效期至|更新):[^\]\n]+\]\s*$/, '')
       .replace(/\s+/g, ' ')
       .trim();
     if (!cleanTask) continue;

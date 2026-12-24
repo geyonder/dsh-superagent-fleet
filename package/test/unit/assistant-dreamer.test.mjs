@@ -169,4 +169,18 @@ test('parsePendingPrepItems & markInboxItemPrepared: 同时支持 [待调研] �
   const updated2 = markInboxItemPrepared(updated1, items[1].rawLine, 'sess-100');
   assert.match(updated2, /\[已备料 → 见会话 sess-100\] 评估飞书长连接方案/);
   assert.equal(parsePendingPrepItems(updated2).length, 0);
+
+  // 兼容 4 层 active.md 带 [entryId] 前缀与尾部元数据标签
+  const activeMd = [
+    '# Active',
+    '## 正在推进',
+    '- [act-20261224-a1b2] [待调研] 评估本地向量检索方案 [状态:进行中 | 更新:2026-12-24]',
+    '- [act-20261224-c3d4] 普通任务 [状态:进行中 | 更新:2026-12-24]',
+  ].join('\n');
+  const activeItems = parsePendingPrepItems(activeMd);
+  assert.equal(activeItems.length, 1);
+  assert.equal(activeItems[0].cleanTask, '评估本地向量检索方案');
+  const activeUpdated = markInboxItemPrepared(activeMd, activeItems[0].rawLine, 'sess-200');
+  assert.match(activeUpdated, /\[act-20261224-a1b2\] \[已调研 → 见会话 sess-200\] 评估本地向量检索方案 \[状态:进行中 \| 更新:2026-12-24\]/);
+  assert.equal(parsePendingPrepItems(activeUpdated).length, 0);
 });

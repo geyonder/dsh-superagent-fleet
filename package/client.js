@@ -3166,7 +3166,7 @@ window.__ModuleLoader__.load({
           const res = await api('model-routing/test', { method: 'POST', body: testInput.trim() ? { text: testInput.trim() } : {} });
           setTestResult(res);
         } catch (e) {
-          setTestResult({ ok: false, result: { kind: 'sandbox', routerError: e.message }, diagnosis: e.message });
+          setTestResult({ ok: false, result: { kind: 'assistant', routerError: e.message }, diagnosis: e.message });
         } finally {
           setTestingRoute(false);
         }
@@ -4036,7 +4036,7 @@ window.__ModuleLoader__.load({
                 h('div', { key: 'l1', className: 'fleet-between', style: { gap: 8 } }, [
                   h('div', { key: 'tags', className: 'fleet-row', style: { gap: 6 } }, [
                     h(Chip, { key: 'st', tone: testResult.ok ? 'active' : 'warn' }, testResult.ok ? t('routingTestPassBadge') : t('routingTestFailBadge')),
-                    h(Chip, { key: 'ws', tone: 'neutral' }, `📁 ${r.workspaceName ?? r.workspaceId ?? 'sandbox'}`),
+                    h(Chip, { key: 'ws', tone: 'neutral' }, `📁 ${r.workspaceName ?? r.workspaceId ?? t('headerAssistantLabel')}`),
                     r.profileName ? h(Chip, { key: 'pf', tone: 'info' }, `${r.profileIcon || '✨'} ${r.profileName}`) : null,
                     mInfo ? h(Chip, { key: 'md', tone: 'neutral' }, `${mInfo.provider}/${mInfo.displayName}${mInfo.effort ? ` (${mInfo.effort})` : ''}`) : null,
                   ]),
@@ -4084,8 +4084,8 @@ window.__ModuleLoader__.load({
               h('div', { key: 'v3', className: 'fleet-kv-val fleet-mono' }, home?.globalMemoryRoot ?? '—'),
             ]),
             h('div', { key: 'r4', className: 'fleet-kv-item' }, [
-              h('div', { key: 'k4', className: 'fleet-kv-label' }, t('initSandboxPathLabel')),
-              h('div', { key: 'v4', className: 'fleet-kv-val fleet-mono' }, home?.sandboxWorkspacePath ?? '—'),
+              h('div', { key: 'k4', className: 'fleet-kv-label' }, t('assistantWorkspacePathLabel')),
+              h('div', { key: 'v4', className: 'fleet-kv-val fleet-mono' }, home?.assistantWorkspacePath ?? '—'),
             ]),
             h('div', { key: 'r5', className: 'fleet-kv-item' }, [
               h('div', { key: 'k5', className: 'fleet-kv-label' }, t('agentsDocState')),
@@ -4273,7 +4273,7 @@ window.__ModuleLoader__.load({
               if (data?.source === 'llm') {
                 lastLlmSuggestionRef.current = {
                   text: cleanText,
-                  workspaceId: data.workspaceId ?? 'sandbox',
+                  workspaceId: data.workspaceId ?? 'assistant',
                   tier: data.tier ?? null,
                   profileId: data.profileId ?? null,
                 };
@@ -4286,9 +4286,9 @@ window.__ModuleLoader__.load({
               setLlmPreview({
                 text: cleanText,
                 data: {
-                  kind: 'sandbox',
-                  workspaceId: 'sandbox',
-                  workspaceName: 'fleet-sandbox',
+                  kind: 'assistant',
+                  workspaceId: 'assistant',
+                  workspaceName: t('headerAssistantLabel'),
                   source: 'fallback',
                   routerDegraded: true,
                   routerError: e.message,
@@ -4807,7 +4807,7 @@ window.__ModuleLoader__.load({
             ? { workspaceId: lastSug.workspaceId, tier: lastSug.tier ?? null, profileId: lastSug.profileId ?? null }
             : (activeSugSrc && activeSugSrc.source === 'llm'
               ? {
-                workspaceId: activeSugSrc.workspaceId ?? (target === 'smart' ? 'sandbox' : target),
+                workspaceId: activeSugSrc.workspaceId ?? (target === 'smart' ? 'assistant' : target),
                 tier: activeSugSrc.tier ?? null,
                 profileId: activeSugSrc.profileId ?? null,
               }
@@ -6026,7 +6026,7 @@ window.__ModuleLoader__.load({
         wsSelectedCount: '{count} selected',
         wsBatchAdopt: 'Adopt selected ({count})',
         wsClearSelection: 'Clear',
-        wsSystemCountNote: '{count} internal Fleet directories (home / sandbox) hidden',
+        wsSystemCountNote: '{count} internal Fleet directories (home / assistant) hidden',
         sourceDsh: 'DSH workspace',
         sourceLegacy: 'Legacy',
         adoptedChip: 'Adopted',
@@ -6161,7 +6161,7 @@ window.__ModuleLoader__.load({
         initConfirmDesc: 'Confirm the Fleet control workspace and global memory / personal assistant paths before initializing.',
         initControlRootLabel: 'Fleet control workspace',
         initGlobalMemoryLabel: 'Global memory / knowledge base path',
-        initSandboxPathLabel: 'Shared sandbox workspace path',
+        assistantWorkspacePathLabel: 'Personal assistant workspace',
         initConfirmBtn: 'Confirm & initialize',
         initConfirmDone: 'Initialization paths confirmed.',
         atSectionBots: 'Fleet Bot',
@@ -6544,7 +6544,7 @@ window.__ModuleLoader__.load({
         wsSelectedCount: '已选 {count} 项',
         wsBatchAdopt: '批量接管 ({count})',
         wsClearSelection: '取消选择',
-        wsSystemCountNote: '已自动隐藏 {count} 个 Fleet 系统目录（主工作区 / 沙箱）',
+        wsSystemCountNote: '已自动隐藏 {count} 个 Fleet 系统目录（主工作区 / 个人助理）',
         sourceDsh: 'DSH 工作区',
         sourceLegacy: '旧登记',
         adoptedChip: '已接管',
@@ -6679,7 +6679,7 @@ window.__ModuleLoader__.load({
         initConfirmDesc: '请确认 Fleet 主工作区与全局记忆 / 个人助理路径，确认后将初始化目录结构。',
         initControlRootLabel: 'Fleet 主工作区路径',
         initGlobalMemoryLabel: '全局通用记忆 / 本地知识库路径',
-        initSandboxPathLabel: '统一沙箱工作区路径',
+        assistantWorkspacePathLabel: '个人助理目录',
         initConfirmBtn: '确认路径并初始化',
         initConfirmDone: '已完成路径确认与初始化。',
         atSectionBots: 'Fleet Bot',

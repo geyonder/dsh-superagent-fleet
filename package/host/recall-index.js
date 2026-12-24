@@ -7,6 +7,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 
+import { isOwnedAssistantLayerFile } from './assistant-memory.js';
 import { extractMeaningfulAssistantBody } from './templates.js';
 import { readWorkspaceNowDigest } from './workspace-memory.js';
 
@@ -439,10 +440,16 @@ export class FleetRecallIndex {
     const asstMemDir = path.join(wl.assistantCanon, '.memory');
     if (existsSync(asstMemDir)) {
       const asstReal = await realpath(wl.assistantCanon).catch(() => wl.assistantCanon);
+      const coreRaw = await readFile(path.join(asstMemDir, 'core.md'), 'utf8').catch(() => '');
+      const activeRaw = await readFile(path.join(asstMemDir, 'active.md'), 'utf8').catch(() => '');
+      const skipLegacyCore = isOwnedAssistantLayerFile(coreRaw);
+      const skipLegacyActive = isOwnedAssistantLayerFile(activeRaw);
       const seedLikeNames = new Set(['core.md', 'active.md', 'profile.md', 'focus.md', 'preferences.md', 'inbox.md']);
       const rootEnts = await readdir(asstMemDir, { withFileTypes: true }).catch(() => []);
       for (const ent of rootEnts) {
         if (!ent.isFile() || !ent.name.endsWith('.md') || ent.name.includes('.bak-')) continue;
+        if (skipLegacyCore && (ent.name === 'profile.md' || ent.name === 'preferences.md')) continue;
+        if (skipLegacyActive && (ent.name === 'focus.md' || ent.name === 'inbox.md')) continue;
         await syncMarkdownFile({
           docKey: `asst:${ent.name}`,
           sourceType: 'assistant',

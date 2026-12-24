@@ -66,30 +66,51 @@ export function initConfirmationText({ controlDir }) {
 
 export const ASSISTANT_AGENTS_DOC_VERSION = 4;
 export const ASSISTANT_SEED_MARKER = '<!-- fleet-seed:unfilled -->';
+export const LEGACY_PREF_SEED_LINES = Object.freeze(new Set([
+  '直接给结论、优先顺序与可执行下一步，少说空话套话；',
+  '涉及重要取舍时先点明利弊与冲突红线，再给出推荐项。',
+]));
 
-// 提取个人助理记忆文件中除去种子占位符、标题与说明引用外的有效正文行（返回 null 表示仍为未填模板）。
+function stripListMarker(line) {
+  return String(line ?? '')
+    .trim()
+    .replace(/^[-*+•]\s+/, '')
+    .replace(/^\d+(?:[.)]\s+|、\s*)/, '')
+    .trim();
+}
+
+// 提取个人助理记忆文件中除去种子占位符、标题、说明引用与旧版默认风格外的有效正文行（返回 null 表示仍为未填模板）。
 export function extractMeaningfulAssistantBody(rawText) {
   if (typeof rawText !== 'string' || !rawText.trim()) return null;
+  const hasSeedMarker = rawText.includes(ASSISTANT_SEED_MARKER);
+  const isPlaceholderOrSeed = (trimmed) => {
+    const norm = stripListMarker(trimmed);
+    if (!norm) return true;
+    if (/^[（(](?:待[^）)]*|暂无)[）)]$/.test(norm) || /^[（(]待/.test(norm)) return true;
+    if (hasSeedMarker && LEGACY_PREF_SEED_LINES.has(norm)) return true;
+    return false;
+  };
   const cleanedLines = rawText
     .replace(ASSISTANT_SEED_MARKER, '')
     .split(/\r?\n/)
     .map((l) => l.trimEnd())
     .filter((line) => {
       const t = line.trim();
-      if (!t || t.startsWith('#') || t.startsWith('>')) return false;
-      if (/^[-*]\s*（待/.test(t) || t === '- （暂无）' || t === '* （暂无）') return false;
-      return true;
+      if (!t || /^#{1,6}\s+/.test(t) || t.startsWith('>') || /^<!--[\s\S]*-->$/.test(t) || /^[-*_]{3,}$/.test(t)) {
+        return false;
+      }
+      return !isPlaceholderOrSeed(t);
     });
   if (cleanedLines.length === 0) return null;
-  // 若文本仍保留种子标记，需同时保留所属二级标题以便语义清晰
   const stripped = rawText
     .replace(ASSISTANT_SEED_MARKER, '')
     .split(/\r?\n/)
     .filter((line) => {
       const t = line.trim();
-      if (t.startsWith('>')) return false;
-      if (/^[-*]\s*（待/.test(t) || t === '- （暂无）' || t === '* （暂无）') return false;
-      return true;
+      if (!t) return true;
+      if (t.startsWith('>') || /^<!--[\s\S]*-->$/.test(t) || /^[-*_]{3,}$/.test(t)) return false;
+      if (/^#{1,6}\s+/.test(t)) return true;
+      return !isPlaceholderOrSeed(t);
     })
     .join('\n')
     .replace(/^#[^\n]*\n+/m, '')

@@ -13,6 +13,9 @@ All notable releases of **Superagent Fleet** (`dsh-superagent-fleet`) are docume
 - **Unlocked Model Profile Auto-Selection & Clean New-Window Continuation**: Personal Assistant in `auto` mode now selects model profiles per task (both smart and locked routing) while background organize prefers a capable thinking model. Opening Personal Assistant starts a clean new window backed by a slimmed `<= 2400`-char briefing (`fleet-assistant-briefing`).
 - **Removed Mechanical Nudge Rules & Shortcut Clutter**: Replaced `sandbox-streak`, 3-day dirty Git, and `Not Now` keyword triggers with real `active.md` due-date deadline checks; removed the `🧭 找助理盘点` button from the panorama header and upgraded `AGENTS.md` (v16 / assistant v4) to plain, Agent-native guidance.
 
+### Fixed
+- **v0.13.0 Upgrade Compatibility**: Hardened legacy 4-file migration to support plain paragraphs and numbered lists, ignore untouched v0.12.1 `preferences.md` defaults, block empty migrations, prevent superseded legacy files from duplicating in `fleet_recall` or resurrecting completed/forgotten items, route background organize ideas and `[待调研]` / `[待备料]` prep updates directly to `active.md`, and replaced the Settings path card's sandbox row with `assistantWorkspacePathLabel` (plus stray sandbox fallbacks in router/preview).
+
 ## [0.12.1] - 2026-12-22
 
 ### Fixed

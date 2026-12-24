@@ -13,6 +13,7 @@ import { SessionAdapter } from '../../host/sessions.js';
 import { buildToolDefinitions } from '../../host/tools.js';
 import { buildRouteTable } from '../../host/routes.js';
 import { ASSISTANT_AGENTS_DOC_VERSION, AGENTS_DOC_VERSION } from '../../host/home.js';
+import { ASSISTANT_SEED_MARKER } from '../../host/templates.js';
 import { ASSISTANT_BRIEFING_MAX_CHARS, migrateLegacyAssistantMemoryIfNeeded } from '../../host/assistant-memory.js';
 
 function createFakeLlm(responder) {
@@ -441,6 +442,187 @@ test('v0.13.0 旧版记忆无损迁移 + 4 层活记忆原子读写/取代/归�
   );
 });
 
+test('v0.13.0 升级兼容性：未改旧种子、段落/编号列表迁移、空迁移拦截、召回防重与不复活、整理与调研对齐 active.md', async (t) => {
+  const scratch = await mkdtemp(path.join(tmpdir(), 'fleet-v0130-compat-'));
+  t.after(async () => {
+    await rm(scratch, { recursive: true, force: true });
+  });
+
+  // 1. 未修改过的 v0.12.1 四文件种子（含默认 preferences 风格行）-> 不触发迁移、保持冷启动
+  const untouchedDir = path.join(scratch, 'untouched');
+  const untouchedMem = path.join(untouchedDir, '.memory');
+  await mkdir(untouchedMem, { recursive: true });
+  await writeFile(path.join(untouchedMem, 'profile.md'), `# Profile\n\n${ASSISTANT_SEED_MARKER}\n> 说明\n\n## 角色与主要项目\n\n- （待补充：可让助理扫描）\n`, 'utf8');
+  await writeFile(path.join(untouchedMem, 'preferences.md'), [
+    '# Preferences',
+    '',
+    ASSISTANT_SEED_MARKER,
+    '> 说明',
+    '',
+    '## 核心原则（助理须帮我守住）',
+    '',
+    '- （待补充：例如先核验）',
+    '',
+    '## 协作习惯与个人风格（助理顺应配合）',
+    '',
+    '- 直接给结论、优先顺序与可执行下一步，少说空话套话；',
+    '- 涉及重要取舍时先点明利弊与冲突红线，再给出推荐项。',
+    '',
+    '## 容易反复踩的坑与提醒约定',
+    '',
+    '- （待补充：记录老毛病）',
+    '',
+  ].join('\n'), 'utf8');
+  await writeFile(path.join(untouchedMem, 'focus.md'), `# Focus\n\n${ASSISTANT_SEED_MARKER}\n## 当前 P0/P1 重点\n- （待补充：重点）\n`, 'utf8');
+  await writeFile(path.join(untouchedMem, 'inbox.md'), `# Inbox\n\n${ASSISTANT_SEED_MARKER}\n## 待推进\n- （待补充）\n`, 'utf8');
+
+  const untouchedMig = await migrateLegacyAssistantMemoryIfNeeded(untouchedDir, { now: new Date('2026-12-24T12:00:00Z') });
+  assert.deepEqual(untouchedMig.migratedFiles, []);
+  assert.equal(existsSync(path.join(untouchedMem, 'core.md')), false);
+  assert.equal(existsSync(path.join(untouchedMem, 'active.md')), false);
+
+  const untouchedCtrl = path.join(scratch, 'untouched-ctrl');
+  const untouchedSvc = new SuperagentFleetService({
+    controlRoot: untouchedCtrl,
+    workspaceRegistry: createRuntime().workspaceRegistry,
+    sessions: new SessionAdapter(createRuntime().ctx),
+    now: () => new Date('2026-12-24T12:00:00Z'),
+  });
+  await untouchedSvc.home.writeSettings({ globalMemoryRoot: path.join(scratch, 'untouched-gm') });
+  const untouchedAsst = untouchedSvc.home.effectiveAssistantPath(await untouchedSvc.home.readSettings());
+  await mkdir(path.join(untouchedAsst, '.memory'), { recursive: true });
+  await writeFile(path.join(untouchedAsst, '.memory', 'preferences.md'), await readFile(path.join(untouchedMem, 'preferences.md'), 'utf8'), 'utf8');
+  assert.equal(await untouchedSvc.inspectAssistantColdStart(untouchedAsst), true);
+  await untouchedSvc.closeRecallIndex();
+
+  // 2. 只有标题/引用/分隔线/注释/占位符的旧文件 -> 空迁移拦截，不写出空 core.md / active.md
+  const emptyNoiseDir = path.join(scratch, 'empty-noise');
+  const emptyNoiseMem = path.join(emptyNoiseDir, '.memory');
+  await mkdir(emptyNoiseMem, { recursive: true });
+  await writeFile(path.join(emptyNoiseMem, 'profile.md'), '# Profile\n> 只有引用\n---\n<!-- 注释 -->\n（暂无）\n- （待补充）\n', 'utf8');
+  await writeFile(path.join(emptyNoiseMem, 'focus.md'), '# Focus\n## 当前\n***\n(暂无)\n', 'utf8');
+  const emptyMig = await migrateLegacyAssistantMemoryIfNeeded(emptyNoiseDir, { now: new Date('2026-12-24T12:00:00Z') });
+  assert.deepEqual(emptyMig.migratedFiles, []);
+  assert.equal(existsSync(path.join(emptyNoiseMem, 'core.md')), false);
+  assert.equal(existsSync(path.join(emptyNoiseMem, 'active.md')), false);
+
+  // 3. 普通自然段与编号列表（1. / 2、）无损迁移 + 召回不重复 + 完成后不复活
+  const paraCtrl = path.join(scratch, 'para-ctrl');
+  const paraAsst = path.join(paraCtrl, 'global-memory', 'assistant');
+  const paraMem = path.join(paraAsst, '.memory');
+  await mkdir(paraMem, { recursive: true });
+  await writeFile(path.join(paraMem, 'profile.md'), '# Profile\n## 角色\n我是一名独立工具作者 uniqueprofilepara77\n1. 关注本地优先软件\n2、喜欢极简方案\n', 'utf8');
+  await writeFile(path.join(paraMem, 'preferences.md'), '# Preferences\n## 核心原则\n先核验再改代码 uniqueprinciplepara88\n', 'utf8');
+  await writeFile(path.join(paraMem, 'focus.md'), '# Focus\n## 当前重点\n唯一待办任务 uniquetaskpara99\n', 'utf8');
+  await writeFile(path.join(paraMem, 'inbox.md'), '# Inbox\n## 灵感暂存池\n1. 评估语音速记工具 uniqueideapara11\n', 'utf8');
+
+  const rt = createRuntime();
+  const llm = createFakeLlm(() => JSON.stringify({
+    journalBullets: ['记录一条新观察'],
+    inboxItems: ['后续评估云端同步 uniqueideapara11', '新的暂存灵感 dreamfreshidea55', '含密钥 sk-proj-secret1234567890abcdef 的坏灵感', '被遗忘的 blockeddreamword 灵感'],
+    blindspotCandidates: [],
+    staleMemoryNotes: [],
+    nudge: { shouldNudge: false, severity: 'low', title: '', summary: '', reason: '' },
+  }));
+  const svc = new SuperagentFleetService({
+    controlRoot: paraCtrl,
+    workspaceRegistry: rt.workspaceRegistry,
+    sessions: new SessionAdapter(rt.ctx),
+    getLlm: () => llm,
+    now: () => new Date('2026-12-24T12:00:00Z'),
+  });
+  t.after(async () => {
+    await svc.closeRecallIndex();
+  });
+
+  await svc.bootstrap();
+  await svc.ensureAssistantWorkspace();
+  const tools = Object.fromEntries(buildToolDefinitions(svc).map((d) => [d.name, d]));
+
+  const ov = await tools.fleet_assistant_memory_read.execute({ layer: 'overview' });
+  assert.ok(ov.core.profile.some((x) => x.includes('uniqueprofilepara77')));
+  assert.ok(ov.core.profile.some((x) => x.includes('关注本地优先软件')));
+  assert.ok(ov.core.profile.some((x) => x.includes('喜欢极简方案')));
+  assert.ok(ov.core.principles.some((x) => x.includes('uniqueprinciplepara88')));
+  assert.ok(ov.active.items.some((x) => x.title.includes('uniquetaskpara99')));
+  assert.ok(ov.active.items.some((x) => x.title.includes('uniqueideapara11') && x.status === 'paused'));
+
+  // 召回仅返回 core.md / active.md，不再重复命中旧 profile.md / focus.md
+  const recallProfile = await tools.fleet_recall.execute({ query: 'uniqueprofilepara77' });
+  assert.equal(recallProfile.hits.length, 1);
+  assert.equal(recallProfile.hits[0].relPath, '.memory/core.md');
+
+  const recallTask = await tools.fleet_recall.execute({ query: 'uniquetaskpara99' });
+  assert.equal(recallTask.hits.length, 1);
+  assert.equal(recallTask.hits[0].relPath, '.memory/active.md');
+
+  // 完成后不会从旧 focus.md 复活
+  await tools.fleet_assistant_memory_write.execute({ action: 'complete_active', title: 'uniquetaskpara99', reason: '已完成' });
+  await tools.fleet_assistant_memory_write.execute({ action: 'complete_active', title: 'uniqueideapara11', reason: '已放弃' });
+  const afterClear = await tools.fleet_assistant_memory_read.execute({ layer: 'active' });
+  assert.equal(afterClear.active.items.length, 0);
+  const briefAfterClear = await svc.refreshAssistantBriefingCache();
+  assert.doesNotMatch(briefAfterClear, /uniquetaskpara99/);
+  const recallAfterClear = await tools.fleet_recall.execute({ query: 'uniquetaskpara99' });
+  assert.equal(recallAfterClear.hits.some((h) => h.relPath.includes('focus.md')), false);
+
+  // 后台静默整理写入 active.md 暂缓区，且拦截密钥与已遗忘关键词
+  await svc.forgetAssistantMemory({ query: 'blockeddreamword', userConfirmed: true });
+  const dreamRes = await svc.runAssistantDream({ force: true, ignoreDelta: true, trigger: 'manual', allowNudge: false });
+  assert.equal(dreamRes.ok, true);
+  assert.equal(dreamRes.inboxAppended, 2);
+  const activeAfterDream = await tools.fleet_assistant_memory_read.execute({ layer: 'active' });
+  assert.ok(activeAfterDream.active.items.some((x) => x.title.includes('dreamfreshidea55') && x.status === 'paused'));
+  assert.equal(activeAfterDream.active.items.some((x) => x.title.includes('sk-proj-secret')), false);
+  assert.equal(activeAfterDream.active.items.some((x) => x.title.includes('blockeddreamword')), false);
+
+  // 4. 在未提前运行 ensureAssistantScaffold 时直接触发后台整理，不丢失旧 focus.md 内容
+  const directCtrl = path.join(scratch, 'direct-dream-ctrl');
+  const directAsst = path.join(directCtrl, 'global-memory', 'assistant');
+  await mkdir(path.join(directAsst, '.memory'), { recursive: true });
+  await writeFile(path.join(directAsst, '.memory', 'focus.md'), '# Focus\n## 当前重点\n未迁移旧重点 preservelegacyfocus22\n', 'utf8');
+  const directLlm = createFakeLlm(() => JSON.stringify({
+    journalBullets: [],
+    inboxItems: ['新整理出的想法 directidea33'],
+    blindspotCandidates: [],
+    staleMemoryNotes: [],
+    nudge: { shouldNudge: false, severity: 'low', title: '', summary: '', reason: '' },
+  }));
+  const directSvc = new SuperagentFleetService({
+    controlRoot: directCtrl,
+    workspaceRegistry: createRuntime().workspaceRegistry,
+    sessions: new SessionAdapter(createRuntime().ctx),
+    getLlm: () => directLlm,
+    now: () => new Date('2026-12-24T12:00:00Z'),
+  });
+  t.after(async () => {
+    await directSvc.closeRecallIndex();
+  });
+  const directDream = await directSvc.runAssistantDream({ force: true, ignoreDelta: true, trigger: 'manual', allowNudge: false });
+  assert.equal(directDream.ok, true);
+  const directActive = await directSvc.readAssistantMemory({ layer: 'active' });
+  assert.ok(directActive.active.items.some((x) => x.title.includes('preservelegacyfocus22')));
+  assert.ok(directActive.active.items.some((x) => x.title.includes('directidea33') && x.status === 'paused'));
+
+  // 5. active.md 中的 [待调研] 端到端兼容 getAssistantStatus 与 runAssistantInboxPrep
+  await svc.writeAssistantMemory({
+    action: 'upsert_active',
+    entryId: 'act-prep-1',
+    title: '[待调研] 对比两种本地全文检索方案',
+    status: 'active',
+  });
+  const stBefore = await svc.getAssistantStatus();
+  assert.equal(stBefore.pendingPrepCount, 1);
+  const prepRes = await svc.runAssistantInboxPrep({ force: true });
+  assert.equal(prepRes.ok, true);
+  assert.equal(prepRes.skipped, false);
+  assert.equal(prepRes.task, '对比两种本地全文检索方案');
+  const stAfter = await svc.getAssistantStatus();
+  assert.equal(stAfter.pendingPrepCount, 0);
+  const activeAfterPrep = await readFile(path.join(paraMem, 'active.md'), 'utf8');
+  assert.match(activeAfterPrep, new RegExp(`\\[act-prep-1\\] \\[已调研 → 见会话 ${prepRes.sessionId}\\] 对比两种本地全文检索方案`));
+});
+
 test('v0.13.0 前端契约：移除临时沙箱胶囊、移除找助理盘点按钮、保留历史沙箱标签', async () => {
   const client = await readFile(path.resolve('client.js'), 'utf8');
   const zh = JSON.parse(await readFile(path.resolve('locale/zh.json'), 'utf8'));
@@ -449,6 +631,8 @@ test('v0.13.0 前端契约：移除临时沙箱胶囊、移除找助理盘点按
   assert.ok(!client.includes('fleet-open-assistant-btn'));
   assert.ok(!client.includes('fleet-init-sandbox-root'));
   assert.ok(!client.includes("t('launcherSandbox')"));
+  assert.ok(!client.includes('initSandboxPathLabel'));
+  assert.ok(client.includes('assistantWorkspacePathLabel'));
   assert.ok(client.includes('launcherQuickAssistant'));
   assert.ok(client.includes('routePreviewAssistantDefault'));
   assert.equal(zh.headerSandboxLabel, '历史沙箱');

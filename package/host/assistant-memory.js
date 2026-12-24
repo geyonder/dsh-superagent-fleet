@@ -13,7 +13,7 @@ import path from 'node:path';
 
 import { detectSecret } from './home.js';
 import { FleetServiceError } from './service-shared.js';
-import { ASSISTANT_SEED_MARKER, extractMeaningfulAssistantBody } from './templates.js';
+import { ASSISTANT_SEED_MARKER, LEGACY_PREF_SEED_LINES, extractMeaningfulAssistantBody } from './templates.js';
 
 export const ASSISTANT_MEMORY_LAYERS = Object.freeze(['core', 'active', 'people', 'topics', 'artifacts', 'evidence']);
 export const ACTIVE_STATUSES = Object.freeze(['active', 'waiting', 'delegated', 'paused']);
@@ -164,12 +164,29 @@ function extractSectionsByH2(mdText) {
   return sections;
 }
 
-function cleanBullets(lines) {
-  return lines
-    .map((l) => l.trim())
-    .filter((l) => (l.startsWith('- ') || l.startsWith('* ')) && !/^[-*]\s*（待/.test(l))
-    .map((l) => l.replace(/^[-*]\s+/, '').trim())
-    .filter(Boolean);
+export function isOwnedAssistantLayerFile(rawText) {
+  if (typeof rawText !== 'string' || !rawText.trim()) return false;
+  if (!rawText.includes(ASSISTANT_SEED_MARKER)) return true;
+  return Boolean(extractMeaningfulAssistantBody(rawText));
+}
+
+function extractSectionEntries(lines, { ignoreLegacyPrefDefaults = false } = {}) {
+  const out = [];
+  for (const rawLine of lines) {
+    const trimmed = String(rawLine ?? '').trim();
+    if (!trimmed) continue;
+    if (/^<!--[\s\S]*-->$/.test(trimmed) || /^[-*_]{3,}$/.test(trimmed)) continue;
+    if (/^#{1,6}\s+/.test(trimmed) || trimmed.startsWith('>')) continue;
+    const cleaned = trimmed
+      .replace(/^[-*+•]\s+/, '')
+      .replace(/^\d+(?:[.)]\s+|、\s*)/, '')
+      .trim();
+    if (!cleaned) continue;
+    if (/^[（(](?:待[^）)]*|暂无)[）)]$/.test(cleaned) || /^[（(]待/.test(cleaned)) continue;
+    if (ignoreLegacyPrefDefaults && LEGACY_PREF_SEED_LINES.has(cleaned)) continue;
+    out.push(cleaned);
+  }
+  return out;
 }
 
 function stripBulletMeta(line) {
@@ -233,7 +250,7 @@ export function parseCoreSections(coreText) {
     if (/原则|底线|红线|守住/.test(h)) key = 'principles';
     else if (/习惯|风格|偏好/.test(h)) key = 'habits';
     else if (/身份|背景|版图|项目|领域/.test(h)) key = 'profile';
-    for (const b of cleanBullets(sec.lines)) {
+    for (const b of extractSectionEntries(sec.lines)) {
       result[key].push(b);
     }
   }
@@ -257,7 +274,15 @@ export function renderCoreMarkdown({ profile = [], habits = [], principles = [] 
   };
 
   pushGroup('身份与工作版图', profile, '（待补充：你的主要角色、长期关注领域或工作重心）');
-  pushGroup('协作习惯', habits, '直接给结论和可执行下一步，少说空话套话；重要取舍先说明利弊再给推荐。');
+  lines.push('## 协作习惯', '');
+  const habitList = habits.filter((x) => String(x ?? '').trim());
+  if (habitList.length === 0) {
+    lines.push('> 默认风格：直接给结论和可执行下一步，少说空话套话；重要取舍先说明利弊再给推荐。');
+    lines.push('- （待补充：按你的偏好随时增改）');
+  } else {
+    for (const item of habitList) lines.push(`- ${String(item).trim()}`);
+  }
+  lines.push('');
   pushGroup('核心原则与底线', principles, '（待补充：只有你明确确认后才能修改的原则与底线）');
 
   return `${lines.join('\n').trimEnd()}\n`;
@@ -270,18 +295,20 @@ export function parseActiveItems(mdText) {
 
   for (let idx = 0; idx < lines.length; idx += 1) {
     const trimmed = lines[idx].trim();
-    if (!trimmed || trimmed.startsWith('>') || trimmed === ASSISTANT_SEED_MARKER) continue;
+    if (!trimmed || trimmed.startsWith('>') || trimmed === ASSISTANT_SEED_MARKER || /^<!--[\s\S]*-->$/.test(trimmed) || /^[-*_]{3,}$/.test(trimmed)) continue;
     if (/^##\s+/.test(trimmed)) {
       if (/等待|委托/.test(trimmed)) sectionStatus = 'waiting';
       else if (/暂缓|Not\s*Now/i.test(trimmed)) sectionStatus = 'paused';
       else sectionStatus = 'active';
       continue;
     }
-    if (/^#\s+/.test(trimmed)) continue;
-    if (!trimmed.startsWith('- ') && !trimmed.startsWith('* ')) continue;
+    if (/^#{1,6}\s+/.test(trimmed)) continue;
 
-    const body = trimmed.slice(2).trim();
-    if (!body || body.startsWith('（待') || body === '（暂无）') continue;
+    const body = trimmed
+      .replace(/^[-*+•]\s+/, '')
+      .replace(/^\d+(?:[.)]\s+|、\s*)/, '')
+      .trim();
+    if (!body || /^[（(](?:待[^）)]*|暂无)[）)]$/.test(body) || /^[（(]待/.test(body)) continue;
 
     const superseded = /\[已取代\s*@/.test(body);
     let entryId = null;
@@ -415,70 +442,76 @@ export async function migrateLegacyAssistantMemoryIfNeeded(assistantDir, { now =
 
   // 1. 迁移 profile.md + preferences.md -> core.md
   const corePath = path.join(memDir, 'core.md');
-  if (!existsSync(corePath)) {
+  const existingCore = await readTextIfExists(corePath);
+  if (!isOwnedAssistantLayerFile(existingCore)) {
     const profileRaw = await readTextIfExists(path.join(memDir, 'profile.md'));
     const prefRaw = await readTextIfExists(path.join(memDir, 'preferences.md'));
     const hasLegacyCore = Boolean(extractMeaningfulAssistantBody(profileRaw) || extractMeaningfulAssistantBody(prefRaw));
     if (hasLegacyCore) {
       const profile = [];
       for (const sec of extractSectionsByH2(profileRaw)) {
-        profile.push(...cleanBullets(sec.lines));
+        profile.push(...extractSectionEntries(sec.lines));
       }
       const habits = [];
       const principles = [];
+      const ignoreLegacyPrefDefaults = prefRaw.includes(ASSISTANT_SEED_MARKER);
       for (const sec of extractSectionsByH2(prefRaw)) {
-        const bullets = cleanBullets(sec.lines);
+        const entries = extractSectionEntries(sec.lines, { ignoreLegacyPrefDefaults });
         if (/原则|底线|红线/.test(sec.heading)) {
-          principles.push(...bullets);
+          principles.push(...entries);
         } else if (/坑|提醒/.test(sec.heading)) {
-          principles.push(...bullets);
+          principles.push(...entries);
         } else {
-          habits.push(...bullets);
+          habits.push(...entries);
         }
       }
-      await writeFileAtomicFsync(corePath, renderCoreMarkdown({ profile, habits, principles }, { includeSeedMarker: false }));
-      migratedFiles.push('core.md');
+      if (profile.length + habits.length + principles.length > 0) {
+        await writeFileAtomicFsync(corePath, renderCoreMarkdown({ profile, habits, principles }, { includeSeedMarker: false }));
+        migratedFiles.push('core.md');
+      }
     }
   }
 
   // 2. 迁移 focus.md + inbox.md -> active.md
   const activePath = path.join(memDir, 'active.md');
-  if (!existsSync(activePath)) {
+  const existingActive = await readTextIfExists(activePath);
+  if (!isOwnedAssistantLayerFile(existingActive)) {
     const focusRaw = await readTextIfExists(path.join(memDir, 'focus.md'));
     const inboxRaw = await readTextIfExists(path.join(memDir, 'inbox.md'));
     const hasLegacyActive = Boolean(extractMeaningfulAssistantBody(focusRaw) || extractMeaningfulAssistantBody(inboxRaw));
     if (hasLegacyActive) {
       const items = [];
+      const seenTitles = new Set();
+      const pushUnique = (text, status, source, confidence) => {
+        const key = text.toLowerCase();
+        if (!key || seenTitles.has(key)) return;
+        seenTitles.add(key);
+        items.push({
+          id: newEntryId('act', now),
+          hasExplicitId: true,
+          title: text,
+          status,
+          confidence,
+          source,
+          updatedAt: today,
+        });
+      };
       for (const sec of extractSectionsByH2(focusRaw)) {
         const status = /暂缓|Not\s*Now/i.test(sec.heading) ? 'paused' : 'active';
-        for (const text of cleanBullets(sec.lines)) {
-          items.push({
-            id: newEntryId('act', now),
-            hasExplicitId: true,
-            title: text,
-            status,
-            confidence: 'fact',
-            source: 'legacy:focus.md',
-            updatedAt: today,
-          });
+        for (const text of extractSectionEntries(sec.lines)) {
+          pushUnique(text, status, 'legacy:focus.md', 'fact');
         }
       }
       for (const sec of extractSectionsByH2(inboxRaw)) {
         const status = /灵感|暂存/.test(sec.heading) ? 'paused' : 'active';
-        for (const text of cleanBullets(sec.lines)) {
-          items.push({
-            id: newEntryId('act', now),
-            hasExplicitId: true,
-            title: text,
-            status,
-            confidence: 'observation',
-            source: 'legacy:inbox.md',
-            updatedAt: today,
-          });
+        for (const text of extractSectionEntries(sec.lines)) {
+          pushUnique(text, status, 'legacy:inbox.md', 'observation');
         }
       }
-      await writeFileAtomicFsync(activePath, renderActiveMarkdown(items, { includeSeedMarker: false }));
-      migratedFiles.push('active.md');
+      if (items.length > 0) {
+        await writeFileAtomicFsync(activePath, renderActiveMarkdown(items, { includeSeedMarker: false }));
+        migratedFiles.push('active.md');
+      }
     }
   }
 
@@ -681,56 +714,68 @@ export class AssistantMemoryStore {
 
   async #readCoreWithFallback(memDir) {
     const coreRaw = await readTextIfExists(path.join(memDir, 'core.md'));
-    if (extractMeaningfulAssistantBody(coreRaw)) {
+    if (isOwnedAssistantLayerFile(coreRaw)) {
       return { text: coreRaw, source: 'core.md', sections: parseCoreSections(coreRaw) };
     }
     const profRaw = await readTextIfExists(path.join(memDir, 'profile.md'));
     const prefRaw = await readTextIfExists(path.join(memDir, 'preferences.md'));
     if (extractMeaningfulAssistantBody(profRaw) || extractMeaningfulAssistantBody(prefRaw)) {
       const profile = [];
-      for (const sec of extractSectionsByH2(profRaw)) profile.push(...cleanBullets(sec.lines));
+      for (const sec of extractSectionsByH2(profRaw)) profile.push(...extractSectionEntries(sec.lines));
       const habits = [];
       const principles = [];
+      const ignoreLegacyPrefDefaults = prefRaw.includes(ASSISTANT_SEED_MARKER);
       for (const sec of extractSectionsByH2(prefRaw)) {
-        const bullets = cleanBullets(sec.lines);
-        if (/原则|底线|红线|坑|提醒/.test(sec.heading)) principles.push(...bullets);
-        else habits.push(...bullets);
+        const entries = extractSectionEntries(sec.lines, { ignoreLegacyPrefDefaults });
+        if (/原则|底线|红线|坑|提醒/.test(sec.heading)) principles.push(...entries);
+        else habits.push(...entries);
       }
-      return {
-        text: renderCoreMarkdown({ profile, habits, principles }, { includeSeedMarker: false }),
-        source: 'legacy',
-        sections: { profile, habits, principles },
-      };
+      if (profile.length + habits.length + principles.length > 0) {
+        return {
+          text: renderCoreMarkdown({ profile, habits, principles }, { includeSeedMarker: false }),
+          source: 'legacy',
+          sections: { profile, habits, principles },
+        };
+      }
     }
     return { text: '', source: null, sections: { profile: [], habits: [], principles: [] } };
   }
 
   async #readActiveWithFallback(memDir) {
     const activeRaw = await readTextIfExists(path.join(memDir, 'active.md'));
-    if (extractMeaningfulAssistantBody(activeRaw)) {
+    if (isOwnedAssistantLayerFile(activeRaw)) {
       return { text: activeRaw, source: 'active.md', items: parseActiveItems(activeRaw) };
     }
     const focusRaw = await readTextIfExists(path.join(memDir, 'focus.md'));
     const inboxRaw = await readTextIfExists(path.join(memDir, 'inbox.md'));
     if (extractMeaningfulAssistantBody(focusRaw) || extractMeaningfulAssistantBody(inboxRaw)) {
       const items = [];
+      const seenTitles = new Set();
+      const pushUnique = (idPrefix, text, status, source, confidence) => {
+        const key = text.toLowerCase();
+        if (!key || seenTitles.has(key)) return;
+        seenTitles.add(key);
+        items.push({ id: `${idPrefix}-${items.length + 1}`, hasExplicitId: false, title: text, status, due: null, project: null, owner: null, confidence, source, updatedAt: null, superseded: false });
+      };
       for (const sec of extractSectionsByH2(focusRaw)) {
         const status = /暂缓|Not\s*Now/i.test(sec.heading) ? 'paused' : 'active';
-        for (const text of cleanBullets(sec.lines)) {
-          items.push({ id: `legacy-f-${items.length + 1}`, hasExplicitId: false, title: text, status, due: null, project: null, owner: null, confidence: 'fact', source: 'legacy:focus.md', updatedAt: null, superseded: false });
+        for (const text of extractSectionEntries(sec.lines)) {
+          pushUnique('legacy-f', text, status, 'legacy:focus.md', 'fact');
         }
       }
       for (const sec of extractSectionsByH2(inboxRaw)) {
         const status = /灵感|暂存/.test(sec.heading) ? 'paused' : 'active';
-        for (const text of cleanBullets(sec.lines)) {
-          items.push({ id: `legacy-i-${items.length + 1}`, hasExplicitId: false, title: text, status, due: null, project: null, owner: null, confidence: 'observation', source: 'legacy:inbox.md', updatedAt: null, superseded: false });
+        for (const text of extractSectionEntries(sec.lines)) {
+          pushUnique('legacy-i', text, status, 'legacy:inbox.md', 'observation');
         }
       }
-      return {
-        text: renderActiveMarkdown(items, { includeSeedMarker: false }),
-        source: 'legacy',
-        items,
-      };
+      if (items.length > 0) {
+        return {
+          text: renderActiveMarkdown(items, { includeSeedMarker: false }),
+          source: 'legacy',
+          items,
+        };
+      }
     }
     return { text: '', source: null, items: [] };
   }
@@ -787,16 +832,98 @@ export class AssistantMemoryStore {
   async isColdStart(assistantPath = null) {
     const targetDir = assistantPath || this.#service.home.effectiveAssistantPath(await this.#service.home.readSettings().catch(() => null));
     const memDir = path.join(targetDir, '.memory');
-    const check = async (name) => {
-      const p = path.join(memDir, name);
-      if (!existsSync(p)) return false;
-      const text = await readFile(p, 'utf8').catch(() => '');
-      return Boolean(extractMeaningfulAssistantBody(text));
-    };
-    const hasNew = (await check('core.md')) || (await check('active.md'));
-    if (hasNew) return false;
-    const hasLegacy = (await check('profile.md')) || (await check('focus.md'));
-    return !hasLegacy;
+    const coreRaw = await readTextIfExists(path.join(memDir, 'core.md'));
+    const activeRaw = await readTextIfExists(path.join(memDir, 'active.md'));
+    if (extractMeaningfulAssistantBody(coreRaw) || extractMeaningfulAssistantBody(activeRaw)) {
+      return false;
+    }
+    if (!isOwnedAssistantLayerFile(coreRaw)) {
+      const profileRaw = await readTextIfExists(path.join(memDir, 'profile.md'));
+      const prefRaw = await readTextIfExists(path.join(memDir, 'preferences.md'));
+      if (extractMeaningfulAssistantBody(profileRaw) || extractMeaningfulAssistantBody(prefRaw)) {
+        return false;
+      }
+    }
+    if (!isOwnedAssistantLayerFile(activeRaw)) {
+      const focusRaw = await readTextIfExists(path.join(memDir, 'focus.md'));
+      const inboxRaw = await readTextIfExists(path.join(memDir, 'inbox.md'));
+      if (extractMeaningfulAssistantBody(focusRaw) || extractMeaningfulAssistantBody(inboxRaw)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  async appendPausedIdeas(items, { source = 'dream' } = {}) {
+    return this.#withLock(async () => {
+      const cleaned = (Array.isArray(items) ? items : [])
+        .map((x) => stripBulletMeta(x))
+        .filter(Boolean);
+      if (cleaned.length === 0) {
+        return { appended: 0, addedItems: [], file: null };
+      }
+
+      const { assistantDir, memDir } = await this.#resolveDirs();
+      const now = this.#service.now();
+      const today = formatDateYmd(now);
+      await migrateLegacyAssistantMemoryIfNeeded(assistantDir, { now });
+
+      const forgottenSnap = await this.#forgotten.load();
+      const current = await this.#readActiveWithFallback(memDir);
+      const existingNorm = new Set(
+        current.items.map((it) => String(it.title ?? '').trim().toLowerCase()).filter(Boolean),
+      );
+
+      const addedItems = [];
+      const newItems = [];
+      for (const clean of cleaned) {
+        const key = clean.toLowerCase();
+        if (existingNorm.has(key)) continue;
+        if (detectSecret(clean)) continue;
+        if (this.#forgotten.matchesTextSync(clean, forgottenSnap)) continue;
+        existingNorm.add(key);
+        addedItems.push(clean);
+        newItems.push({
+          id: newEntryId('act', now),
+          hasExplicitId: true,
+          title: clean,
+          status: 'paused',
+          due: null,
+          project: null,
+          owner: null,
+          confidence: 'observation',
+          source,
+          updatedAt: today,
+          superseded: false,
+        });
+      }
+
+      const activePath = path.join(memDir, 'active.md');
+      if (addedItems.length === 0) {
+        return { appended: 0, addedItems: [], file: activePath };
+      }
+
+      await writeFileAtomicFsync(
+        activePath,
+        renderActiveMarkdown([...current.items, ...newItems], { includeSeedMarker: false }),
+      );
+      await this.#appendEvidenceLine({
+        memDir,
+        type: 'dream_ideas',
+        confidence: 'observation',
+        source,
+        summary: `后台整理新增 ${addedItems.length} 条暂存灵感：${addedItems.join('；')}`,
+        now,
+      });
+
+      await this.#service.refreshAssistantBriefingCache?.().catch(() => {});
+      const recallIndex = this.#service.getRecallIndex?.();
+      if (recallIndex && typeof recallIndex.syncSources === 'function') {
+        await recallIndex.syncSources().catch(() => {});
+      }
+
+      return { appended: addedItems.length, addedItems, file: activePath };
+    });
   }
 
   async #resolveDirsReadOnly() {

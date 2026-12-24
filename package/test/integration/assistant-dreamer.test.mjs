@@ -291,13 +291,23 @@ test('AssistantDreamer: 外部 Agent 写 .memory/episodes 触发抽金消化且�
     assert.match(journalText, /Alpha 拍板采用单写者队列/);
     assert.doesNotMatch(journalText, /\[对账\]/);
 
-    const inboxText = await readFile(path.join(asstDir, '.memory', 'inbox.md'), 'utf8');
-    assert.match(inboxText, /\[待评估\] 后续为 Alpha 增加队列背压监控/);
-    assert.equal(inboxText.includes(ASSISTANT_SEED_MARKER), false);
+    const activeText = await readFile(path.join(asstDir, '.memory', 'active.md'), 'utf8');
+    assert.match(activeText, /## 明确暂缓[\s\S]*\[待评估\] 后续为 Alpha 增加队列背压监控/);
+    assert.match(activeText, /\[状态:暂缓 \| 可信:观察 \| 来源:dream/);
+    assert.equal(activeText.includes(ASSISTANT_SEED_MARKER), false);
 
-    // 验证严格分级写权限：core.md / active.md 与业务仓 NOW.md 原封不动
+    // 新灵感立即在 4 层 active.md 与极薄必达底牌中可见
+    const activeRead = await service.readAssistantMemory({ layer: 'active' });
+    assert.ok(activeRead.active.items.some((it) => it.title.includes('后续为 Alpha 增加队列背压监控') && it.status === 'paused'));
+    const briefingWithIdea = service.readAssistantBriefingSection({
+      agent: { session: { id: 'asst-brief-idea', header: { cwd: asstDir } } },
+    });
+    assert.match(briefingWithIdea, /后续为 Alpha 增加队列背压监控/);
+    assert.ok(briefingWithIdea.length <= 2400);
+
+    // 验证严格分级写权限：core.md 与业务仓 NOW.md 原封不动（active.md 仅追加了暂缓灵感）
     assert.equal(await readFile(path.join(asstDir, '.memory', 'core.md'), 'utf8'), coreBefore);
-    assert.equal(await readFile(path.join(asstDir, '.memory', 'active.md'), 'utf8'), activeBefore);
+    assert.notEqual(activeText, activeBefore);
     assert.equal(await readFile(path.join(repoDir, '.memory', 'NOW.md'), 'utf8'), repoNowBefore);
 
     // 验证 recentDreams / latestStaleNotes 落盘明细与统一术语「项目记忆」
@@ -313,9 +323,13 @@ test('AssistantDreamer: 外部 Agent 写 .memory/episodes 触发抽金消化且�
     assert.deepEqual(rec.inboxItems, ['[待评估] 后续为 Alpha 增加队列背压监控']);
     assert.deepEqual(rec.staleMemoryNotes, ['Alpha NOW.md 尚未登记队列背压项']);
 
-    // 验证极薄必达底牌（<= 2400 字）：包含迁移后的核心画像与当前事项，不含冗余旧仓库细节
-    await writeFile(path.join(asstDir, '.memory', 'active.md'), '# Active\n\n## 正在推进\n- [act-alpha] Alpha 单写者队列 [状态:进行中]\n', 'utf8');
-    await service.refreshAssistantBriefingCache();
+    // 验证极薄必达底牌（<= 2400 字）：包含新增活跃事项与先前暂缓灵感，不含冗余旧仓库细节
+    await service.writeAssistantMemory({
+      action: 'upsert_active',
+      entryId: 'act-alpha',
+      title: 'Alpha 单写者队列',
+      status: 'active',
+    });
     const briefing = service.readAssistantBriefingSection({
       agent: { session: { id: 'asst-brief-1', header: { cwd: asstDir } } },
     });
@@ -516,9 +530,12 @@ test('AssistantDreamer: inbox [待备料] 异步跑腿（每次限跑 1 条、�
     assert.equal(env.launchedPrompts.length, 1);
     assert.match(env.launchedPrompts[0].content[0].text, /调研 SQLite WAL 跨进程锁表现/);
 
-    const updatedInbox = await readFile(inboxPath, 'utf8');
-    assert.match(updatedInbox, new RegExp(`\\[已备料 → 见会话 ${sid}\\] 调研 SQLite WAL 跨进程锁表现`));
-    assert.match(updatedInbox, /\[待备料\] 对比 MCP Server 离线缓存方案/);
+    // 迁移后写入落在 active.md，旧 inbox.md 原封保留不破坏
+    const updatedActive = await readFile(path.join(asst.path, '.memory', 'active.md'), 'utf8');
+    assert.match(updatedActive, new RegExp(`\\[已备料 → 见会话 ${sid}\\] 调研 SQLite WAL 跨进程锁表现`));
+    assert.match(updatedActive, /\[待备料\] 对比 MCP Server 离线缓存方案/);
+    const untouchedInbox = await readFile(inboxPath, 'utf8');
+    assert.match(untouchedInbox, /\[待备料\] 调研 SQLite WAL 跨进程锁表现/);
 
     const statusAfter = await service.getAssistantStatus();
     assert.equal(statusAfter.pendingPrepCount, 1);
