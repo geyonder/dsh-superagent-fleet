@@ -46,6 +46,7 @@ for (const hostFile of [
   'host/home.js',
   'host/templates.js',
   'host/workspace-memory.js',
+  'host/assistant-memory.js',
   'host/service-memory.js',
   'host/service-pulse.js',
   'host/service-shared.js',

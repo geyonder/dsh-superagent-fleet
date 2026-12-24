@@ -158,12 +158,13 @@ test('v0.10.0 FleetHome ensureAssistantScaffold：初始化薄记忆、不覆盖
     version: ASSISTANT_AGENTS_DOC_VERSION,
   });
   assert.equal(res1.agentsWritten, true);
-  assert.deepEqual(res1.createdDocs.sort(), ['focus.md', 'inbox.md', 'preferences.md', 'profile.md']);
+  assert.deepEqual(res1.createdDocs.sort(), ['active.md', 'core.md']);
   assert.equal(existsSync(path.join(asstDir, 'AGENTS.md')), true);
+  assert.equal(existsSync(path.join(asstDir, 'scratch')), true);
 
-  // 修改 focus.md 与 AGENTS.md 并再次调用，不应被覆盖
-  const focusPath = path.join(asstDir, '.memory', 'focus.md');
-  await writeFile(focusPath, '# Focus\n- 主线：v0.10.0 发布\n', 'utf8');
+  // 修改 active.md 与 AGENTS.md 并再次调用，不应被覆盖
+  const activePath = path.join(asstDir, '.memory', 'active.md');
+  await writeFile(activePath, '# Active\n- 主线：v0.13.0 发布\n', 'utf8');
   const res2 = await home.ensureAssistantScaffold({
     agentsText: assistantAgentsDoc({ assistantDir: asstDir, controlDir: root }),
     seedDocs: assistantMemorySeedDocs(),
@@ -171,7 +172,7 @@ test('v0.10.0 FleetHome ensureAssistantScaffold：初始化薄记忆、不覆盖
   });
   assert.equal(res2.agentsWritten, false);
   assert.deepEqual(res2.createdDocs, []);
-  assert.match(await readFile(focusPath, 'utf8'), /主线：v0\.10\.0 发布/);
+  assert.match(await readFile(activePath, 'utf8'), /主线：v0\.13\.0 发布/);
 
   // 若保留官方标题且版本号提升，升级前应写 .bak-upgrade-* 备份
   const res3 = await home.ensureAssistantScaffold({
@@ -210,17 +211,29 @@ test('v0.10.0 resolveEffectiveSessionModel：个人助理 4 种模式与发射�
     ],
   };
 
-  // 1. auto 优先 deep（即使 tieringEnabled=false 依然为个人助理选最强档案）
-  const rAuto = resolveEffectiveSessionModel({
+  // 1. auto 放开给路由器档案选型（tieringEnabled=true 且传入 routedProfileId 时走 router-profile）
+  const mrAutoOn = { ...mr, tieringEnabled: true };
+  const rAutoRouted = resolveEffectiveSessionModel({
+    modelRouting: mrAutoOn,
+    isAssistant: true,
+    assistantSettings: { model: { mode: 'auto' } },
+    routedProfileId: 'quick',
+  });
+  assert.equal(rAutoRouted.source, 'router-profile');
+  assert.equal(rAutoRouted.profileId, 'quick');
+
+  // 2. auto 且无路由输入时，preferThinkingFallback 优先 deep → standard；默认则先落入 Fleet 兜底
+  const rAutoThink = resolveEffectiveSessionModel({
     modelRouting: mr,
     isAssistant: true,
     assistantSettings: { model: { mode: 'auto' } },
+    preferThinkingFallback: true,
   });
-  assert.equal(rAuto.source, 'assistant-profile');
-  assert.equal(rAuto.profileId, 'deep');
-  assert.equal(rAuto.slot.model, 'claude-opus-4');
+  assert.equal(rAutoThink.source, 'assistant-profile');
+  assert.equal(rAutoThink.profileId, 'deep');
+  assert.equal(rAutoThink.slot.model, 'claude-opus-4');
 
-  // 2. deep 未启用时退回 standard
+  // deep 未启用时 preferThinkingFallback 退回 standard
   const mrNoDeep = {
     ...mr,
     profiles: mr.profiles.map((p) => (p.id === 'deep' ? { ...p, enabled: false } : p)),
@@ -229,6 +242,7 @@ test('v0.10.0 resolveEffectiveSessionModel：个人助理 4 种模式与发射�
     modelRouting: mrNoDeep,
     isAssistant: true,
     assistantSettings: { model: { mode: 'auto' } },
+    preferThinkingFallback: true,
   });
   assert.equal(rStd.profileId, 'standard');
 
@@ -270,19 +284,19 @@ test('v0.10.0 resolveEffectiveSessionModel：个人助理 4 种模式与发射�
   assert.equal(rExplicit.slot.model, 'deepseek-reasoner');
 });
 
-test('v0.10.0 llm-router：includeAssistant 三分法兼容与解析', () => {
+test('v0.10.0 llm-router：二元模型兼容旧 A/0/个人助理 token 解析', () => {
   const dir = [{ id: 'ws-alpha', title: 'Alpha', dirName: 'alpha', routingProfile: 'Alpha app' }];
 
-  const legacyPrompt = buildRouterSystemPrompt({ directory: dir });
-  assert.doesNotMatch(legacyPrompt, /A \| 个人助理/);
-  assert.equal(parseRouterOutput('{"target":"A","confidence":0.9}', dir), null);
-
-  const asstPrompt = buildRouterSystemPrompt({ directory: dir, includeAssistant: true });
-  assert.match(asstPrompt, /A \| 个人助理 \(assistant\)/);
+  const prompt = buildRouterSystemPrompt({ directory: dir, includeAssistant: true });
+  assert.match(prompt, /0 \| 个人助理 \(assistant\)/);
+  assert.doesNotMatch(prompt, /A \| 个人助理/);
 
   const parsedA = parseRouterOutput('{"target":"A","isPureNav":true,"confidence":0.95,"reason":"全局盘点"}', dir, { includeAssistant: true });
   assert.equal(parsedA.workspaceId, 'assistant');
   assert.equal(parsedA.isPureNav, false, '路由器模型输出不再决定 isPureNav，交由确定性规则判定');
+
+  const parsedZero = parseRouterOutput('{"target":0,"confidence":0.9}', dir);
+  assert.equal(parsedZero.workspaceId, 'assistant');
 
   const parsedZh = parseRouterOutput('{"target":"个人助理","isPureNav":false,"confidence":0.9}', dir, { includeAssistant: true });
   assert.equal(parsedZh.workspaceId, 'assistant');
@@ -300,7 +314,7 @@ test('v0.10.0 端到端：个人助理会话启动、空白预设、三分法路
   const rt = createFakeRuntime({
     workspaces: [{ id: 'ws-alpha', path: projDir, title: 'Alpha' }],
   });
-  const llm = makeFakeLlm(() => '{"target":"A","profile":1,"isPureNav":false,"confidence":0.93,"reason":"跨项目规划"}');
+  const llm = makeFakeLlm(() => '{"target":"0","profile":2,"isPureNav":false,"confidence":0.93,"reason":"跨项目规划"}');
 
   const service = new SuperagentFleetService({
     controlRoot,
@@ -311,7 +325,7 @@ test('v0.10.0 端到端：个人助理会话启动、空白预设、三分法路
   });
   await service.bootstrap();
 
-  // 配置深度档案作为个人助理思考模型 + 快速路由模型
+  // 配置深度档案 + 轻量档案 + 个人助理 auto 模式（放开自动选型）
   await service.updateSettings({
     modelRouting: {
       routerEnabled: true,
@@ -326,23 +340,23 @@ test('v0.10.0 端到端：个人助理会话启动、空白预设、三分法路
     assistant: { model: { mode: 'auto' } },
   });
 
-  // 1. lockedAssistant: true 0ms 直接返回 assistant 及其高智能模型，不调小路由 LLM
+  // 1. lockedAssistant: true 在 auto 模式下也会走纯模型档案路由
   const lockedRes = await service.routeIntent({ text: '今天该先做什么', lockedAssistant: true });
   assert.equal(lockedRes.kind, 'assistant');
   assert.equal(lockedRes.workspaceId, 'assistant');
-  assert.equal(lockedRes.modelSource, 'assistant-profile');
+  assert.equal(lockedRes.modelSource, 'router-profile');
   assert.equal(lockedRes.resolvedModel.model, 'claude-opus-4');
-  assert.equal(llm.calls.length, 0);
+  assert.equal(llm.calls.length, 1);
 
-  // 2. 自动路由命中 A → 返回 assistant + 高智能模型
+  // 2. 自动路由命中 0 → 返回 assistant + 路由器选出的档案
   const autoRouted = await service.routeIntent({ text: '帮我统筹一下这周该推进哪几个项目' });
   assert.equal(autoRouted.kind, 'assistant');
   assert.equal(autoRouted.workspaceId, 'assistant');
-  assert.equal(autoRouted.modelSource, 'assistant-profile');
+  assert.equal(autoRouted.modelSource, 'router-profile');
   assert.equal(autoRouted.resolvedModel.model, 'claude-opus-4');
-  assert.equal(llm.calls.length, 1);
+  assert.equal(llm.calls.length, 2);
 
-  // 3. launchSession({ useAssistant: true }) 注册助理工作区、初始化薄记忆、局部选模型并发送消息
+  // 3. launchSession({ useAssistant: true }) 注册助理工作区、初始化 4 层记忆、自动选型并发送消息
   const launched = await service.launchSession({
     useAssistant: true,
     text: '请帮我盘点各项目优先级',
@@ -350,17 +364,18 @@ test('v0.10.0 端到端：个人助理会话启动、空白预设、三分法路
   assert.equal(launched.ok, true);
   assert.equal(launched.mode, 'session');
   assert.equal(launched.isAssistant, true);
-  assert.equal(launched.modelSource, 'assistant-profile');
+  assert.equal(launched.modelSource, 'router-profile');
   assert.equal(launched.model.model, 'claude-opus-4');
   assert.equal(rt.selectModelCalls[0].model, 'claude-opus-4');
   assert.equal(rt.promptCalls[0].content[0].text, '请帮我盘点各项目优先级');
 
   const asstPath = service.home.effectiveAssistantPath(await service.home.readSettings());
-  assert.equal(existsSync(path.join(asstPath, '.memory', 'focus.md')), true);
+  assert.equal(existsSync(path.join(asstPath, '.memory', 'core.md')), true);
+  assert.equal(existsSync(path.join(asstPath, '.memory', 'active.md')), true);
 
-  // 4. v0.11.0 起主控台路由名录不再误注入个人助理，改为专属 fleet-assistant-briefing 注入
+  // 4. 主控台路由名录不注入个人助理，改为极薄必达底牌注入
   assert.equal(service.readRouterDirectorySection({ agent: { session: { id: 'any', header: { cwd: asstPath } } } }), '');
-  assert.match(service.readAssistantBriefingSection({ agent: { session: { id: 'any', header: { cwd: asstPath } } } }), /Fleet 个人助理上下文/);
+  assert.match(service.readAssistantBriefingSection({ agent: { session: { id: 'any', header: { cwd: asstPath } } } }), /Fleet 个人助理必达底牌/);
   assert.equal(service.readRouterDirectorySection({ agent: { session: { id: 'any', header: { cwd: projDir } } } }), '');
   assert.equal(service.readAssistantBriefingSection({ agent: { session: { id: 'any', header: { cwd: projDir } } } }), '');
 
@@ -392,8 +407,8 @@ test('v0.10.0 端到端：个人助理会话启动、空白预设、三分法路
   rt.liveAgents.set('blank-asst-1', blankAgent);
   const createdPreset = await service.handleAgentCreated({ agent: blankAgent, source: 'startup' });
   assert.equal(createdPreset.applied, true);
-  assert.equal(createdPreset.model.model, 'claude-opus-4');
-  assert.equal(blankSelects[0].model, 'claude-opus-4');
+  assert.equal(createdPreset.model.model, 'deepseek-chat');
+  assert.equal(blankSelects[0].model, 'deepseek-chat');
 
   // 通过 HTTP 路由测试 POST /sessions/preset-model?workspaceId=assistant（改绑具体模型 + force）
   const routes = buildRouteTable(service);
@@ -497,9 +512,9 @@ test('v0.10.0 fleet_panorama(include_git_recent) & fleet_workspace_memory_read �
   assert.deepEqual(gitRes.summary.dirtyFiles, [' M src/app.js']);
 
   // 4. 读取个人助理自身记忆
-  const asstRead = await tools.fleet_workspace_memory_read.execute({ workspaceId: 'assistant', doc: 'focus.md' });
+  const asstRead = await tools.fleet_workspace_memory_read.execute({ workspaceId: 'assistant', doc: 'active.md' });
   assert.equal(asstRead.workspaceId, 'assistant');
-  assert.match(asstRead.content, /Focus/);
+  assert.match(asstRead.content, /Active/);
 
   // 5. 权限与安全拒绝：未接管项目、路径穿越、符号链接逃逸
   await assert.rejects(
@@ -516,10 +531,9 @@ test('v0.10.0 fleet_panorama(include_git_recent) & fleet_workspace_memory_read �
   );
 });
 
-test('v0.10.0 前端契约：client.js 含个人助理按钮、胶囊、模型设置与徽标', async () => {
+test('v0.10.0 前端契约：client.js 含个人助理胶囊、模型设置与徽标，且已移除找助理盘点按钮', async () => {
   const client = await readFile(path.resolve('client.js'), 'utf8');
   for (const marker of [
-    'fleet-open-assistant-btn',
     'fleet-launcher-target-assistant',
     'fleet-setting-assistant-model',
     'headerAssistantBadge',
@@ -527,4 +541,5 @@ test('v0.10.0 前端契约：client.js 含个人助理按钮、胶囊、模型�
   ]) {
     assert.ok(client.includes(marker), `missing client marker: ${marker}`);
   }
+  assert.ok(!client.includes('fleet-open-assistant-btn'), 'v0.13.0 已移除找助理盘点快捷按钮');
 });

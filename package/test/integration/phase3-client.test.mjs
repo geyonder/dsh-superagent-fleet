@@ -107,9 +107,9 @@ test('client.js：插槽注册、API 基路径与安全约束', async () => {
   const panoSrc = client.slice(panoStart, panoEnd);
   assert.doesNotMatch(panoSrc, /api\(['"]launch['"]/);
   assert.match(panoSrc, /navigateToWorkspaceBlank/);
-  // v0.3.0 清理：旧任务台/handoff/DispatchDialog/legacy console 已全部移除。
+  // v0.13.0 清理：旧任务台/handoff/DispatchDialog/legacy console 与临时沙箱胶囊/找助理盘点按钮均已移除。
   assert.doesNotMatch(client, /function InboxCard|function CreateCard|function DispatchDialog|function TaskCard|function AdvisorSection|function FleetQuickSwitcherDock/);
-  assert.doesNotMatch(client, /fleet-migrate|fleet-legacy-console|fleet-setting-sync-shared|fleet-plan-save|fleet-auto-handoff/);
+  assert.doesNotMatch(client, /fleet-migrate|fleet-legacy-console|fleet-setting-sync-shared|fleet-plan-save|fleet-auto-handoff|fleet-open-assistant-btn|fleet-init-sandbox-root/);
   // v0.3.0 新特性断言
   assert.match(client, /defaultHomeScreen/);
   assert.match(client, /jump-poll/);

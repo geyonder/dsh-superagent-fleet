@@ -1,4 +1,4 @@
-// 模型工具（v0.4.1）：纯净跳转、全局态势与工作区/目录型 Bot 按需召回与保守写回（19 个高内聚工具）。
+// 模型工具（v0.13.0）：二元跳转、全局态势、4 层个人助理活记忆读写/遗忘与目录型 Bot 按需召回（24 个工具）。
 // 零依赖：不导入 @deepseek-ai/dsh-tools，直接提供 register() 要求的 JSON-schema 形状。
 
 import { FleetServiceError } from './service.js';
@@ -25,10 +25,10 @@ export function buildToolDefinitions(service) {
     {
       name: 'fleet_jump',
       description: [
-        '干净跳转到目标工作区或统一沙箱（fleet-sandbox）开启原生会话并触发前端自动切过去。任意会话均可调用，但仅在用户明确要求切换工作区、去另一个项目继续或跳入沙箱时使用（切勿无故自动切屏）。',
+        '干净跳转到目标项目工作区或个人助理（use_assistant: true）开启原生会话并触发前端自动切过去。任意会话均可调用，但仅在用户明确要求切换工作区、去另一个项目继续或转交个人助理时使用（切勿无故自动切屏）。',
         '绝不主动把无关项目 Bot 记忆灌进自动路由会话，尊重目标工作区自身的 AGENTS.md。',
         '若用户只说「去某库」（未带具体任务），省略 text 或设 draft_only:true 直接打开空白输入框；',
-        '无特定项目归属的临时提问传 use_sandbox:true；仅当用户主动 @ 或明确要求跨项目借脑/专家协同时传 bot_ids（兼容 expert_bot_ids）。',
+        '日常问答、调研、跨项目盘点与临时杂活传 use_assistant:true（兼容旧参数 use_sandbox:true 也会转发到个人助理）；仅当用户主动 @ 或明确要求跨项目借脑/专家协同时传 bot_ids（兼容 expert_bot_ids）。',
         '若返回 mode:candidates，先向用户简短确认，再带 workspaceId 重新调用。',
       ].join(' '),
       parameters: {
@@ -36,8 +36,8 @@ export function buildToolDefinitions(service) {
         properties: {
           workspaceId: { type: 'string', description: '可选：目标工作区 id 或名称（可用 fleet_workspaces 查得）' },
           text: { type: 'string', description: '可选：用户干净的原话或梳理后的开场诉求；省略则仅打开空白新会话' },
-          use_sandbox: { type: 'boolean', description: '可选：无明确项目归属时传 true，跳入统一沙箱工作区 fleet-sandbox' },
-          use_assistant: { type: 'boolean', description: '可选：跨项目盘点、优先级规划或全局评审时传 true 跳入个人助理工作区' },
+          use_sandbox: { type: 'boolean', description: '可选：兼容旧参数，会自动静默转发至个人助理' },
+          use_assistant: { type: 'boolean', description: '可选：日常问答、调研、跨项目盘点、个人规划或临时脚本时传 true 跳入个人助理工作区' },
           bot_ids: {
             type: 'array',
             items: { type: 'string' },
@@ -168,6 +168,137 @@ export function buildToolDefinitions(service) {
           maxChars: typeof args?.max_chars === 'number' ? args.max_chars : 12000,
           advanceCursor: args?.advance_cursor === true,
           callerSessionId: exec?.agent?.id ?? null,
+        });
+      },
+    },
+    {
+      name: 'fleet_assistant_memory_read',
+      description: [
+        '按需读取个人助理 4 层活记忆（自动脱敏并过滤已遗忘记录，严禁读取 scratch/）。',
+        '省略 doc 返回分层总览与第 3 层知识地图目录（people/topics/artifacts 仅返回标题与摘要）；',
+        '传 doc（如 "core.md"、"active.md"、"people/alice.md"、"topics/homelab.md"、"artifacts/index.md"、"evidence/2026-12.md"）读取正文。',
+      ].join(' '),
+      parameters: {
+        type: 'object',
+        properties: {
+          layer: {
+            type: 'string',
+            enum: ['overview', 'core', 'active', 'people', 'topics', 'artifacts', 'evidence'],
+            description: '可选：按层过滤返回范围（默认 overview）',
+          },
+          doc: { type: 'string', description: '可选：.memory/ 内的相对文档路径' },
+          include_expired: { type: 'boolean', description: '可选：是否包含已过有效期的知识条目（默认 false）' },
+          max_chars: { type: 'number', description: '可选：最大返回字符数（256..24000，默认 8192）' },
+        },
+        additionalProperties: false,
+      },
+      output: { schema: objectOutput, render: renderJson },
+      async execute(args) {
+        return service.readAssistantMemory({
+          layer: typeof args?.layer === 'string' ? args.layer : 'overview',
+          doc: typeof args?.doc === 'string' ? args.doc : null,
+          includeExpired: args?.include_expired === true,
+          maxChars: typeof args?.max_chars === 'number' ? args.max_chars : 8192,
+        });
+      },
+    },
+    {
+      name: 'fleet_assistant_memory_write',
+      description: [
+        '原子更新个人助理 4 层活记忆并自动追加第 4 层证据记录（拒绝密钥与路径穿越；修改 core.md 的 principles 底线必须 user_confirmed:true）。',
+        'action: upsert_core / upsert_active / complete_active / upsert_knowledge / supersede / append_evidence。',
+      ].join(' '),
+      parameters: {
+        type: 'object',
+        properties: {
+          action: {
+            type: 'string',
+            enum: ['upsert_core', 'upsert_active', 'complete_active', 'upsert_knowledge', 'supersede', 'append_evidence'],
+            description: '写入动作',
+          },
+          section: { type: 'string', enum: ['profile', 'habits', 'principles'], description: 'upsert_core 或 supersede(core.md) 目标段落' },
+          entry_id: { type: 'string', description: '可选：目标事项 id（如 act-20261224-a1b2）' },
+          title: { type: 'string', description: '可选：事项或知识条目名称' },
+          content: { type: 'string', description: '可选：记录正文' },
+          status: { type: 'string', enum: ['active', 'waiting', 'delegated', 'paused'], description: '可选：active.md 事项状态' },
+          due: { type: 'string', description: '可选：YYYY-MM-DD 截止日期' },
+          expires_at: { type: 'string', description: '可选：YYYY-MM-DD 知识有效期' },
+          owner: { type: 'string', description: '可选：等待对象或委托负责人' },
+          project: { type: 'string', description: '可选：关联项目名称或 id' },
+          category: { type: 'string', enum: ['people', 'topics', 'artifacts'], description: 'upsert_knowledge 分类' },
+          slug: { type: 'string', description: '可选：知识文件短名（不含 .md）' },
+          summary: { type: 'string', description: '可选：知识条目一句话摘要（用于新窗口极简目录）' },
+          artifact_path: { type: 'string', description: '可选：成品路径或链接' },
+          doc: { type: 'string', description: '可选：supersede 目标文档路径' },
+          confidence: { type: 'string', enum: ['fact', 'observation', 'hypothesis'], description: '可信度：事实/观察/推测（默认 fact）' },
+          source: { type: 'string', description: '可选：信息来源' },
+          supersedes_id: { type: 'string', description: '可选：被取代的旧条目 id' },
+          supersedes_text: { type: 'string', description: '可选：被取代的旧条目关键词' },
+          reason: { type: 'string', description: '可选：完成、取消或取代原因' },
+          outcome: { type: 'string', enum: ['completed', 'cancelled'], description: 'complete_active 结果类型（默认 completed）' },
+          user_confirmed: { type: 'boolean', description: '修改核心原则与底线时必须经用户明确确认并传 true' },
+        },
+        required: ['action'],
+        additionalProperties: false,
+      },
+      output: { schema: objectOutput, render: renderJson },
+      async execute(args) {
+        return service.writeAssistantMemory({
+          action: requireString(args, 'action', 48),
+          section: typeof args?.section === 'string' ? args.section : null,
+          entryId: typeof args?.entry_id === 'string' ? args.entry_id : null,
+          title: typeof args?.title === 'string' ? args.title : '',
+          content: typeof args?.content === 'string' ? args.content : '',
+          status: typeof args?.status === 'string' ? args.status : 'active',
+          due: typeof args?.due === 'string' ? args.due : null,
+          expiresAt: typeof args?.expires_at === 'string' ? args.expires_at : null,
+          owner: typeof args?.owner === 'string' ? args.owner : null,
+          project: typeof args?.project === 'string' ? args.project : null,
+          category: typeof args?.category === 'string' ? args.category : null,
+          slug: typeof args?.slug === 'string' ? args.slug : null,
+          summary: typeof args?.summary === 'string' ? args.summary : '',
+          artifactPath: typeof args?.artifact_path === 'string' ? args.artifact_path : null,
+          doc: typeof args?.doc === 'string' ? args.doc : null,
+          confidence: typeof args?.confidence === 'string' ? args.confidence : 'fact',
+          source: typeof args?.source === 'string' ? args.source : null,
+          supersedesId: typeof args?.supersedes_id === 'string' ? args.supersedes_id : null,
+          supersedesText: typeof args?.supersedes_text === 'string' ? args.supersedes_text : null,
+          reason: typeof args?.reason === 'string' ? args.reason : null,
+          outcome: typeof args?.outcome === 'string' ? args.outcome : 'completed',
+          userConfirmed: args?.user_confirmed === true,
+          callerRole: 'assistant',
+        });
+      },
+    },
+    {
+      name: 'fleet_assistant_memory_forget',
+      description: [
+        '全链路彻底遗忘个人助理记录（文件 + 运行态 + SQLite 索引 + 历史对话召回拦截）。',
+        '先传 dry_run: true 预览受影响文件与条数并向用户确认，确认后再传 user_confirmed: true 执行；审计日志绝不复述被遗忘内容。',
+      ].join(' '),
+      parameters: {
+        type: 'object',
+        properties: {
+          entry_id: { type: 'string', description: '可选：按条目 id 遗忘' },
+          doc: { type: 'string', description: '可选：删除整个第 3 层知识文档（仅限 people/ topics/ artifacts/）' },
+          query: { type: 'string', description: '可选：按关键词清理并阻止历史对话再次召回' },
+          session_id: { type: 'string', description: '可选：屏蔽指定历史会话不被召回' },
+          block_recall: { type: 'boolean', description: '可选：是否写入拦截标记防止历史对话回流（默认 true）' },
+          dry_run: { type: 'boolean', description: '可选：true=仅预览影响范围，不改盘' },
+          user_confirmed: { type: 'boolean', description: '不可逆删除操作，必须经用户明确确认并传 true' },
+        },
+        additionalProperties: false,
+      },
+      output: { schema: objectOutput, render: renderJson },
+      async execute(args) {
+        return service.forgetAssistantMemory({
+          entryId: typeof args?.entry_id === 'string' ? args.entry_id : null,
+          doc: typeof args?.doc === 'string' ? args.doc : null,
+          query: typeof args?.query === 'string' ? args.query : null,
+          sessionId: typeof args?.session_id === 'string' ? args.session_id : null,
+          blockRecall: args?.block_recall !== false,
+          dryRun: args?.dry_run === true,
+          userConfirmed: args?.user_confirmed === true,
         });
       },
     },

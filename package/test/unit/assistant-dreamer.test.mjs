@@ -101,33 +101,40 @@ test('parseDreamJsonOutput: 容错提取并强制条数上限', () => {
   assert.equal(parsed.nudge.severity, 'high');
 });
 
-test('detectHardNudgeSignals & filterFreshHardNudgeSignals: 检测硬信号并按指纹 7 天去重', () => {
-  const nowMs = Date.parse('2026-12-16T12:00:00Z');
-  const focusText = '# Focus\n\n## 明确暂缓 / Not Now\n- 折腾新框架、重构旧脚手架\n';
-  const signals = [
-    { sessionId: 's1', isSandbox: true, isAssistant: false, title: '折腾新框架', userPrompts: ['用户：试试新框架'] },
-    { sessionId: 's2', isSandbox: true, isAssistant: false, title: '继续折腾新框架', userPrompts: ['用户：再看看'] },
-    { sessionId: 's3', isSandbox: true, isAssistant: false, title: '还是沙箱', userPrompts: ['用户：写个脚本'] },
-  ];
-  const pulseProjects = [
-    { id: 'core', title: 'Core', pulse: { dirtyCount: 4, lastCommitAt: '2026-12-12T10:00:00Z' } },
-  ];
+test('detectHardNudgeSignals & filterFreshHardNudgeSignals: 仅检测 active.md 真实到期期限并按指纹 7 天去重', () => {
+  const nowMs = new Date(2026, 11, 16, 12, 0, 0).getTime();
+  const activeText = [
+    '# Active',
+    '## 正在推进',
+    '- [act-1] 提交季度报告 [状态:进行中 | 期限:2026-12-15]',
+    '- [act-2] 明天要交的方案 [状态:进行中 | 期限:2026-12-17]',
+    '- [act-3] 下周再做的事 [状态:进行中 | 期限:2026-12-25]',
+    '## 明确暂缓',
+    '- [act-4] 暂缓项即使有日期也不提醒 [状态:暂缓 | 期限:2026-12-10]',
+  ].join('\n');
 
-  const res = detectHardNudgeSignals({ focusText, signals, pulseProjects, nowMs });
+  const res = detectHardNudgeSignals({ activeText, nowMs });
   assert.equal(res.triggered, true);
-  assert.ok(res.reasons.length >= 2);
-  assert.equal(res.signals.length, res.reasons.length);
+  assert.equal(res.signals.length, 2);
 
-  const dirtySig = res.signals.find((s) => s.fingerprint.startsWith('dirty:core:'));
-  assert.ok(dirtySig);
+  const overdueSig = res.signals.find((s) => s.fingerprint === 'due:act-1:2026-12-15');
+  assert.ok(overdueSig);
+  assert.match(overdueSig.reason, /已过期限/);
+  assert.ok(res.signals.some((s) => s.fingerprint === 'due:act-2:2026-12-17'));
+
   // 2 天前刚提醒过相同指纹 -> 过滤掉
   const twoDaysLater = nowMs + 2 * 24 * 60 * 60 * 1000;
-  const filteredWithin7d = filterFreshHardNudgeSignals([dirtySig], { [dirtySig.fingerprint]: new Date(nowMs).toISOString() }, twoDaysLater);
+  const filteredWithin7d = filterFreshHardNudgeSignals([overdueSig], { [overdueSig.fingerprint]: new Date(nowMs).toISOString() }, twoDaysLater);
   assert.equal(filteredWithin7d.length, 0);
   // 8 天后超过指纹冷却 -> 重新放行
   const eightDaysLater = nowMs + 8 * 24 * 60 * 60 * 1000;
-  const filteredAfter7d = filterFreshHardNudgeSignals([dirtySig], { [dirtySig.fingerprint]: new Date(nowMs).toISOString() }, eightDaysLater);
+  const filteredAfter7d = filterFreshHardNudgeSignals([overdueSig], { [overdueSig.fingerprint]: new Date(nowMs).toISOString() }, eightDaysLater);
   assert.equal(filteredAfter7d.length, 1);
+
+  // 旧机械规则（无到期事项，仅传沙箱连击 / 脏仓库）不再触发
+  const noMech = detectHardNudgeSignals({ activeText: '# Active\n- [act-9] 无期限任务 [状态:进行中]\n', nowMs });
+  assert.equal(noMech.triggered, false);
+  assert.equal(noMech.signals.length, 0);
 });
 
 test('isCadenceDue: off/weekly/daily 到期判断正确', () => {

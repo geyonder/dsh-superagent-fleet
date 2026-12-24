@@ -106,6 +106,21 @@ export const ROUTES = [
   { method: 'POST', path: '/api/superagent-fleet/pulse/refresh', handler: (s) => s.pulseRefresh() },
   { method: 'GET', path: '/api/superagent-fleet/pulse', handler: (s) => s.pulseSnapshot() },
   { method: 'GET', path: '/api/superagent-fleet/assistant/status', handler: (s) => s.getAssistantStatus() },
+  {
+    method: 'GET',
+    path: '/api/superagent-fleet/assistant/memory',
+    handler: (s, _b, r) => {
+      const sp = new URL(r.url).searchParams;
+      return s.readAssistantMemory({
+        layer: sp.get('layer') || 'overview',
+        doc: sp.get('doc') || null,
+        includeExpired: sp.get('includeExpired') === 'true',
+        maxChars: sp.get('maxChars') ? Number(sp.get('maxChars')) : 8192,
+      });
+    },
+  },
+  { method: 'POST', path: '/api/superagent-fleet/assistant/memory/write', handler: (s, b) => s.writeAssistantMemory(b) },
+  { method: 'POST', path: '/api/superagent-fleet/assistant/memory/forget', handler: (s, b) => s.forgetAssistantMemory(b) },
   { method: 'POST', path: '/api/superagent-fleet/assistant/recall', handler: (s, b) => s.recallAssistantMemory(b) },
   { method: 'POST', path: '/api/superagent-fleet/assistant/dream', handler: (s, b) => s.runAssistantDream({ force: b?.force !== false, ignoreDelta: b?.ignoreDelta === true, trigger: 'manual', allowNudge: b?.allowNudge === true }) },
   { method: 'POST', path: '/api/superagent-fleet/assistant/prep', handler: (s, b) => s.runAssistantInboxPrep({ force: b?.force !== false }) },
@@ -214,6 +229,7 @@ export function mapError(error) {
     case 'ROUTER_ONLY':
     case 'CONSERVATIVE_WRITE_REQUIRED':
     case 'WORKSPACE_NOT_ADOPTED':
+    case 'CORE_PRINCIPLES_PROTECTED':
       return { status: 403, code, message };
     case 'PATCH_NOT_PENDING':
     case 'MEMORY_FULL':

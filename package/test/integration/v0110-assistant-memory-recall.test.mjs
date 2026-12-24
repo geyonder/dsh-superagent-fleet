@@ -134,28 +134,29 @@ test('v0.11.0 上下文隔离与冷启动弹性检测（fleet-assistant-briefing
   assert.equal(service.readRouterDirectorySection(asstCtx), '');
   assert.equal(service.readRouterDirectorySection(projCtx), '');
 
-  // 2. 冷启动状态（种子未填）→ 注入冷启动建档提示，不注入空壳正文
+  // 2. 冷启动状态（种子未填）→ 极薄必达底牌仅提示尚未建档与紧凑项目索引，不强灌项目 NOW 正文或 Git 状态
   const coldBrief = service.readAssistantBriefingSection(asstCtx);
-  assert.match(coldBrief, /冷启动提示/);
+  assert.match(coldBrief, /尚未建档/);
   assert.match(coldBrief, /bootstrap_digest/);
-  assert.match(coldBrief, /AlphaPay/);
-  assert.match(coldBrief, /\[REDACTED:key\]/);
+  assert.match(coldBrief, /AlphaPay \[ws-a\]/);
   assert.doesNotMatch(coldBrief, /sk-proj-secret/);
+  assert.doesNotMatch(coldBrief, /支付网关/);
+  assert.equal(coldBrief.length <= 2400, true);
   assert.equal(service.readAssistantBriefingSection(ctrlCtx), '');
   assert.equal(service.readAssistantBriefingSection(projCtx), '');
 
-  // 3. 即使保留 <!-- fleet-seed:unfilled --> 注释，只要填了真实内容就退出冷启动并注入人本位记忆
+  // 3. 写入真实活跃事项后退出冷启动并注入第 2 层摘要，总长度 <= 2400
   await writeFile(
-    path.join(asstPath, '.memory', 'focus.md'),
-    `# Focus\n${ASSISTANT_SEED_MARKER}\n## 当前 P0/P1 主线\n- 完成 v0.11.0 个人助理重塑\n`,
+    path.join(asstPath, '.memory', 'active.md'),
+    `# Active\n${ASSISTANT_SEED_MARKER}\n## 正在推进\n- [act-1] 完成 v0.13.0 个人助理第一步地基改造 [状态:进行中]\n`,
     'utf8',
   );
   await service.refreshAssistantBriefingCache();
   const warmBrief = service.readAssistantBriefingSection(asstCtx);
-  assert.doesNotMatch(warmBrief, /冷启动提示/);
-  assert.match(warmBrief, /个人记忆摘要/);
-  assert.match(warmBrief, /完成 v0\.11\.0 个人助理重塑/);
-  assert.equal(warmBrief.length <= 5200, true);
+  assert.doesNotMatch(warmBrief, /尚未建档/);
+  assert.match(warmBrief, /此刻挂着的事/);
+  assert.match(warmBrief, /完成 v0\.13\.0 个人助理第一步地基改造/);
+  assert.equal(warmBrief.length <= 2400, true);
 });
 
 test('v0.11.0 fleet_recall 跨库与跨会话全文检索（含 DSH 0.3.0 openAt:never 降级、CJK Bigram、脱敏与取消接管清除）', async (t) => {
@@ -416,8 +417,8 @@ test('v0.11.0 模板升级 v1→v2（含诤友协议）、panelHome 助理字段
   assert.equal(existsSync(path.join(asstDir, '.memory', 'journal')), true);
   const newAgents = await readFile(path.join(asstDir, 'AGENTS.md'), 'utf8');
   assert.match(newAgents, /对用户永远说人话/);
-  assert.match(newAgents, /提醒刹车/);
-  assert.match(newAgents, /用户拍板后全力配合/);
+  assert.match(newAgents, /4 层活记忆/);
+  assert.match(newAgents, /scratch\//);
 
   const rt = createRecallTestRuntime({
     sessions: [{ sessionId: 'asst-s1', cwd: asstDir, title: '早间盘点', updatedAtMs: Date.parse('2026-12-14T09:00:00Z') }],

@@ -2,6 +2,17 @@
 
 All notable releases of **Superagent Fleet** (`dsh-superagent-fleet`) are documented in this file.
 
+## [0.13.0] - 2026-12-24
+
+### Added
+- **4-Layer Personal Assistant Live Memory**: Introduced `package/host/assistant-memory.js` with `.memory/core.md`, `.memory/active.md`, on-demand `.memory/{people,topics,artifacts}/`, append-only `.memory/evidence/YYYY-MM.md`, and isolated `scratch/` directory. Includes non-destructive migration from legacy `profile/focus/preferences/inbox.md`, protected core principles, conflict superseding, expiry metadata, and full-pipeline forget (`AssistantForgottenStore` tombstone + SQLite FTS5 cleanup + redacted audit entry).
+- **New Memory Tools & HTTP API**: Added `fleet_assistant_memory_read`, `fleet_assistant_memory_write`, `fleet_assistant_memory_forget` (24 tools total) and `/api/superagent-fleet/assistant/memory{,/write,/forget}` routes.
+
+### Changed
+- **Binary Model (Project Workspace vs. Personal Assistant)**: Removed standalone `fleet-sandbox` from routing, bootstrap UI, and launcher pills; all non-project tasks route to Personal Assistant (with legacy `use_sandbox` / `lockedSandbox` / `sandbox` silently forwarded and historical sandbox sessions still readable).
+- **Unlocked Model Profile Auto-Selection & Clean New-Window Continuation**: Personal Assistant in `auto` mode now selects model profiles per task (both smart and locked routing) while background organize prefers a capable thinking model. Opening Personal Assistant starts a clean new window backed by a slimmed `<= 2400`-char briefing (`fleet-assistant-briefing`).
+- **Removed Mechanical Nudge Rules & Shortcut Clutter**: Replaced `sandbox-streak`, 3-day dirty Git, and `Not Now` keyword triggers with real `active.md` due-date deadline checks; removed the `🧭 找助理盘点` button from the panorama header and upgraded `AGENTS.md` (v16 / assistant v4) to plain, Agent-native guidance.
+
 ## [0.12.1] - 2026-12-22
 
 ### Fixed

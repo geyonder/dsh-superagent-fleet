@@ -27,9 +27,9 @@ test('parseRouterOutput：支持前后杂讯、校验 workspaceId/tier/confidenc
   assert.equal(parsed.confidence, 1);
   assert.equal(parsed.reason.length <= 24, true);
 
-  // sandbox 允许且 isPureNav 强制 false
+  // sandbox 别名统一静默转发至 assistant 且 isPureNav 强制 false
   const sb = parseRouterOutput('{"workspace":"sandbox","isPureNav":true,"tier":"BAD_TIER","confidence":-0.3}', valid);
-  assert.equal(sb.workspaceId, 'sandbox');
+  assert.equal(sb.workspaceId, 'assistant');
   assert.equal(sb.isPureNav, false);
   assert.equal(sb.tier, 'standard');
   assert.equal(sb.confidence, 0);
@@ -38,15 +38,17 @@ test('parseRouterOutput：支持前后杂讯、校验 workspaceId/tier/confidenc
   assert.equal(parseRouterOutput('{"workspace":"ws-unknown","tier":"fast"}', valid), null);
   assert.equal(parseRouterOutput('not json at all', valid), null);
 
-  // 数字编号目录：支持 target 数字、0/临时沙箱/fleet-sandbox、title 与 aliases 容错匹配
+  // 数字编号目录：支持 target 数字、0/临时沙箱/fleet-sandbox/A/个人助理 统一转发为 assistant，title 与 aliases 容错匹配
   const dir = [
     { id: 'ws-dsh', title: 'dsh-superagent-fleet', dirName: 'dsh-superagent-fleet', aliases: ['车队', 'fleet'] },
     { id: 'ws-research', title: 'my-deep-research', dirName: 'my-deep-research', aliases: ['研究库'] },
   ];
   assert.equal(parseRouterOutput('{"target": 1, "reason": "命中"}', dir).workspaceId, 'ws-dsh');
-  assert.equal(parseRouterOutput('{"target": 0}', dir).workspaceId, 'sandbox');
-  assert.equal(parseRouterOutput('{"workspace": "fleet-sandbox"}', dir).workspaceId, 'sandbox');
-  assert.equal(parseRouterOutput('{"workspace": "临时沙箱"}', dir).workspaceId, 'sandbox');
+  assert.equal(parseRouterOutput('{"target": 0}', dir).workspaceId, 'assistant');
+  assert.equal(parseRouterOutput('{"workspace": "fleet-sandbox"}', dir).workspaceId, 'assistant');
+  assert.equal(parseRouterOutput('{"workspace": "临时沙箱"}', dir).workspaceId, 'assistant');
+  assert.equal(parseRouterOutput('{"target": "A"}', dir).workspaceId, 'assistant');
+  assert.equal(parseRouterOutput('{"target": "个人助理"}', dir).workspaceId, 'assistant');
   assert.equal(parseRouterOutput('{"target": "my-deep-research"}', dir).workspaceId, 'ws-research');
   assert.equal(parseRouterOutput('{"target": "车队"}', dir).workspaceId, 'ws-dsh');
   assert.equal(parseRouterOutput('{"target": 99}', dir), null);
@@ -273,13 +275,13 @@ test('buildRouterSystemPrompt 与 normalizeModelCatalog：提示词确定性、�
   const p1 = buildRouterSystemPrompt(args);
   const p2 = buildRouterSystemPrompt(args);
   assert.equal(p1, p2);
-  assert.match(p1, /0 \| 临时沙箱 \(sandbox\)/);
+  assert.match(p1, /0 \| 个人助理 \(assistant\)/);
   assert.match(p1, /1 \| proj \| 别名: 主工程 \| 负责: 架构 \| 核心工程/);
   assert.match(p1, /灵感类话题 → my-deep-research/);
-  assert.match(p1, /写个脚本 → 0 \(sandbox\)/);
+  assert.match(p1, /写个脚本 → 0 \(个人助理\)/);
   assert.doesNotMatch(p1, /fast\|standard\|deep/, '未开模型分档时不注入 tier 字段说明');
   assert.doesNotMatch(p1, /isPureNav/, '路由模型 Prompt 不再包含 isPureNav');
-  assert.match(p1, /强先验/, '路由模型 Prompt 应包含沙箱强先验规则');
+  assert.match(p1, /强先验/, '路由模型 Prompt 应包含个人助理强先验规则');
 
   // 纠错样本过滤：完整路由模式下过滤仅改模型档位的样本，且只保留最近 5 条 <= 40 字短样本
   const noisyPrompt = buildRouterSystemPrompt({
@@ -298,11 +300,11 @@ test('buildRouterSystemPrompt 与 normalizeModelCatalog：提示词确定性、�
   });
   assert.doesNotMatch(noisyPrompt, /只是改档位不改工作区/);
   assert.doesNotMatch(noisyPrompt, /样本1超长文本/);
-  assert.match(noisyPrompt, /样本6 → 0 \(sandbox\)/);
+  assert.match(noisyPrompt, /样本6 → 0 \(个人助理\)/);
 
   const pTier = buildRouterSystemPrompt({ ...args, includeTier: true });
   assert.match(pTier, /fast\|standard\|deep/);
-  assert.match(pTier, /写个脚本 → 0 \(sandbox\), fast/);
+  assert.match(pTier, /写个脚本 → 0 \(个人助理\), fast/);
 
   const cat = normalizeModelCatalog({
     default: { provider: 'ds', model: 'deepseek-chat' },

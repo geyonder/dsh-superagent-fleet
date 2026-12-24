@@ -1,4 +1,5 @@
-// Phase J2.1：后台静默做梦引擎、跨 Agent 双水位消化与罕见拍肩机制（零运行时依赖）。
+// Phase J2 / v0.13.0：个人助理后台静默整理引擎（零运行时依赖）。
+// 已移除旧机械规则（连续进沙箱 / 未提交 3 天 / 暂缓关键词），改为盯第 2 层 active.md 的真实期限。
 
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -6,6 +7,7 @@ import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { callRouterModel } from './llm-router.js';
+import { parseDueActiveItems } from './assistant-memory.js';
 import { resolveEffectiveSessionModel } from './service.js';
 import { newRequestId } from './service-shared.js';
 import { ASSISTANT_SEED_MARKER } from './templates.js';
@@ -270,89 +272,17 @@ export function parseDreamJsonOutput(rawText) {
 }
 
 /**
- * 提取 focus.md 中「明确暂缓 / Not Now」段落的关键词。
+ * 真实期限提醒检测（已移除旧机械规则：不再按连续进沙箱、未提交 3 天或暂缓关键词报警）。
+ * 仅当第 2 层 active.md 中存在明确 YYYY-MM-DD 期限且已到期或 24 小时内到期的活跃事项时触发。
  */
-function extractNotNowKeywords(focusText) {
-  if (typeof focusText !== 'string' || !focusText.trim()) return [];
-  const lines = focusText.split(/\r?\n/);
-  let inNotNow = false;
-  const keywords = [];
-  for (const line of lines) {
-    const t = line.trim();
-    if (/^##\s+/.test(t)) {
-      inNotNow = /暂缓|Not\s*Now/i.test(t);
-      continue;
-    }
-    if (!inNotNow) continue;
-    if (!t.startsWith('- ') && !t.startsWith('* ')) continue;
-    const body = t.slice(2).replace(/（待补充[^）]*）/g, '').trim();
-    if (!body || body.startsWith('（待')) continue;
-    for (const seg of body.split(/[、，,；;：:\/()（）\s]+/)) {
-      const clean = seg.trim().toLowerCase();
-      if (clean.length >= 2 && !['明确', '暂缓', '必须', '等待', '收尾'].includes(clean)) {
-        keywords.push(clean);
-      }
-    }
-  }
-  return [...new Set(keywords)].slice(0, 16);
-}
-
-/**
- * 硬信号检测（不依赖 LLM 臆断）：
- * 1) 最近 >= 3 场新会话均为沙箱，或会话高频命中 Not Now 清单关键词；
- * 2) 已接管核心仓存在 dirtyCount > 0 且 lastCommitAt 距今 >= 3 天。
- */
-export function detectHardNudgeSignals({ focusText = '', signals = [], pulseProjects = [], nowMs = Date.now() } = {}) {
-  const hardSignals = [];
-  const list = Array.isArray(signals) ? signals : [];
-  const nonAssistant = list.filter((s) => !s?.isAssistant);
-
-  if (nonAssistant.length >= 3 && nonAssistant.slice(0, 3).every((s) => Boolean(s?.isSandbox))) {
-    const top3 = nonAssistant.slice(0, 3);
-    hardSignals.push({
-      fingerprint: `sandbox-streak:${top3.map((s) => s?.sessionId || s?.title || '').join(',')}`,
-      reason: `近期连续 ${top3.length} 场活跃会话停留在沙箱，可能偏离主线项目`,
-    });
-  }
-
-  const notNowKeywords = extractNotNowKeywords(focusText);
-  if (notNowKeywords.length > 0 && nonAssistant.length > 0) {
-    let hitSessions = 0;
-    const hitTerms = new Set();
-    for (const s of nonAssistant.slice(0, 8)) {
-      const hay = `${s?.title ?? ''}\n${(s?.userPrompts ?? []).join('\n')}`.toLowerCase();
-      let matched = false;
-      for (const kw of notNowKeywords) {
-        if (hay.includes(kw)) {
-          matched = true;
-          hitTerms.add(kw);
-        }
-      }
-      if (matched) hitSessions += 1;
-    }
-    if (hitSessions >= 2) {
-      const sortedTerms = [...hitTerms].sort().slice(0, 3);
-      hardSignals.push({
-        fingerprint: `not-now:${sortedTerms.join(',')}:${nonAssistant.slice(0, 2).map((s) => s?.sessionId || '').join(',')}`,
-        reason: `近期 ${hitSessions} 场会话命中「明确暂缓 / Not Now」边界词（${sortedTerms.join('、')}）`,
-      });
-    }
-  }
-
-  const projects = Array.isArray(pulseProjects) ? pulseProjects : [];
-  for (const p of projects) {
-    const dirty = Number(p?.pulse?.dirtyCount ?? p?.dirtyCount ?? 0) || 0;
-    const lastCommitAt = p?.pulse?.lastCommitAt ?? p?.lastCommitAt ?? null;
-    if (dirty <= 0 || !lastCommitAt) continue;
-    const ts = Date.parse(lastCommitAt);
-    if (!Number.isNaN(ts) && nowMs - ts >= 3 * DAY_MS) {
-      const days = Math.floor((nowMs - ts) / DAY_MS);
-      hardSignals.push({
-        fingerprint: `dirty:${String(p.id || p.title || 'unknown')}:${String(lastCommitAt)}`,
-        reason: `项目「${p.title || p.id}」有 ${dirty} 处未提交改动且已静置 ${days} 天`,
-      });
-    }
-  }
+export function detectHardNudgeSignals({ activeText = '', nowMs = Date.now() } = {}) {
+  const dueItems = parseDueActiveItems(activeText, nowMs);
+  const hardSignals = dueItems.map((item) => ({
+    fingerprint: `due:${item.id}:${item.due}`,
+    reason: item.overdue
+      ? `事项「${item.title}」已过期限（${item.due}）`
+      : `事项「${item.title}」将于 ${item.due} 到期`,
+  }));
 
   return {
     triggered: hardSignals.length > 0,
@@ -692,11 +622,12 @@ export class AssistantDreamer {
       return { ok: true, skipped: true, reason: 'no_delta' };
     }
 
-    // 3. 直接复用「个人助理思考模型」（若为跟随 DSH 默认，则取宿主 modelCatalog().default）
+    // 3. 后台整理继续优先选用思考能力更强的模型（即使日常对话已放开自动选档案）
     const resolvedModel = resolveEffectiveSessionModel({
       modelRouting: settings.modelRouting,
       isAssistant: true,
       assistantSettings: settings.assistant,
+      preferThinkingFallback: true,
     });
     let slot = resolvedModel?.slot ?? null;
     if ((!slot || !slot.provider || !slot.model) && svc.sessions && typeof svc.sessions.modelCatalog === 'function') {
@@ -723,8 +654,14 @@ export class AssistantDreamer {
 
     const assistantDir = svc.home.effectiveAssistantPath(settings);
     await svc.home.ensureSkeleton();
-    const focusRaw = await readFile(path.join(assistantDir, '.memory', 'focus.md'), 'utf8').catch(() => '');
-    const prefRaw = await readFile(path.join(assistantDir, '.memory', 'preferences.md'), 'utf8').catch(() => '');
+    const coreRaw = await readFile(path.join(assistantDir, '.memory', 'core.md'), 'utf8').catch(() => '');
+    const activeRaw = await readFile(path.join(assistantDir, '.memory', 'active.md'), 'utf8').catch(() => '');
+    const focusRaw = activeRaw.trim()
+      ? activeRaw
+      : await readFile(path.join(assistantDir, '.memory', 'focus.md'), 'utf8').catch(() => '');
+    const prefRaw = coreRaw.trim()
+      ? coreRaw
+      : await readFile(path.join(assistantDir, '.memory', 'preferences.md'), 'utf8').catch(() => '');
     const recentJournal = await readRecentJournalBullets(assistantDir, 8);
     const existingInbox = await readExistingInboxItems(assistantDir, 25);
     const existingBlindspots = (state.blindspotCandidates ?? []).slice(-20).map((c) => ({
@@ -863,12 +800,10 @@ export class AssistantDreamer {
     });
     await svc.refreshAssistantBriefingCache().catch(() => {});
 
-    // 5. 第二层：罕见拍肩 / 可选周日节拍器（同指纹硬信号 7 天内不重复骚扰）
+    // 5. 第二层：到期事项提醒与可选周期复盘（同指纹 7 天内不重复打扰）
     const effectiveAllowNudge = allowNudge !== null ? Boolean(allowNudge) : !force;
     const hardSignals = detectHardNudgeSignals({
-      focusText: focusRaw,
-      signals: sessionRes.signals ?? [],
-      pulseProjects,
+      activeText: activeRaw,
       nowMs,
     });
     const freshHardSignals = filterFreshHardNudgeSignals(

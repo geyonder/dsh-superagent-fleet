@@ -288,8 +288,11 @@ function normRouterSlug(value) {
   return String(value ?? '').toLowerCase().replace(/[\s_-]+/g, '');
 }
 
-const SANDBOX_TOKENS = new Set(['0', '[0]', 'sandbox', 'fleet-sandbox', '临时沙箱', '沙箱', 'none', 'default']);
-const ASSISTANT_TOKENS = new Set(['a', '[a]', 'assistant', 'fleet-assistant', '个人助理', '助理', 'jarvis']);
+const ASSISTANT_DEFAULT_TOKENS = new Set([
+  '0', '[0]', 'a', '[a]', 'assistant', 'fleet-assistant', '个人助理', '助理', 'jarvis',
+  // 历史沙箱别名统一静默转发至个人助理
+  'sandbox', 'fleet-sandbox', '临时沙箱', '沙箱', 'none', 'default',
+]);
 
 const LEGACY_TIER_ALIAS = Object.freeze({
   fast: 'quick',
@@ -377,20 +380,17 @@ export function buildRouterSystemPrompt({
       : '你是工作区路由器。根据用户一句话，判断该去哪个工作区（填编号）。',
     '直接输出一行合法 JSON，不要输出思考过程或额外文字：',
     schemaLine,
-    '规则1（强先验）：通用科普、上网搜索、第三方软件或其他插件排障、日常闲聊 → 优先填 0（临时沙箱）；只有明确要修改、排查或推进某个自有本地项目本身时，才填该项目编号。',
-    `规则2：target 填下方工作区编号（${includeAssistant ? '跨项目盘点、问"今天/接下来先干嘛"、全局优先级排序与进度评审填 A；' : ''}随口提及某库名≠要去该库，以"在哪里做事"为准）。`,
+    '规则1（强先验）：通用问答、上网搜索、调研写作、第三方软件或插件排障、临时脚本、跨项目盘点、个人规划与日常闲聊 → 优先填 0（个人助理）；只有明确要修改、排查或推进某个自有本地项目本身时，才填该项目编号。',
+    '规则2：target 填下方工作区编号（随口提及某库名≠要去该库，以"在哪里做事"为准）。',
   ];
   if (useProfiles) {
     lines.push('profile：填下方模型档案清单编号（1..N），按任务性质与复杂度选最合适的一项。');
   } else if (includeTier) {
     lines.push('tier：fast=问答/查询/小改/命令；standard=常规编码/修bug；deep=架构设计/调研推演/多文件重构/写方案。');
   }
-  lines.push('', '[工作区名录]', '0 | 临时沙箱 (sandbox) | 无明确项目归属的通用问答、临时脚本与杂活');
-  if (includeAssistant) {
-    lines.push('A | 个人助理 (assistant) | 跨项目盘点、问"今天/接下来先干嘛"、多战线优先级排序、结合进度做全局评审与个人规划');
-  }
+  lines.push('', '[工作区名录]', '0 | 个人助理 (assistant) | 日常问答、查资料、调研、整理文案、跨项目盘点、个人规划、临时脚本与非单仓事务');
 
-  const idToLabel = new Map([['sandbox', '0 (sandbox)'], ['assistant', 'A (个人助理)']]);
+  const idToLabel = new Map([['assistant', '0 (个人助理)'], ['sandbox', '0 (个人助理)']]);
   if (Array.isArray(directory) && directory.length > 0) {
     for (let i = 0; i < directory.length; i += 1) {
       const w = directory[i] ?? {};
@@ -560,7 +560,7 @@ export function parseRouterOutput(text, validIdsOrDirectory, { profiles = [], wo
 
   const resolveToken = (rawVal) => {
     if (typeof rawVal === 'number' && Number.isInteger(rawVal)) {
-      if (rawVal === 0) return 'sandbox';
+      if (rawVal === 0) return 'assistant';
       if (directory.length > 0 && rawVal >= 1 && rawVal <= directory.length) {
         return directory[rawVal - 1].id;
       }
@@ -570,16 +570,13 @@ export function parseRouterOutput(text, validIdsOrDirectory, { profiles = [], wo
     const token = rawVal.trim();
     if (!token) return null;
     const lower = token.toLowerCase();
-    if (SANDBOX_TOKENS.has(lower) || SANDBOX_TOKENS.has(token)) {
-      return 'sandbox';
-    }
-    if (includeAssistant && (ASSISTANT_TOKENS.has(lower) || ASSISTANT_TOKENS.has(token))) {
+    if (ASSISTANT_DEFAULT_TOKENS.has(lower) || ASSISTANT_DEFAULT_TOKENS.has(token)) {
       return 'assistant';
     }
     const bracketNum = /^\[?(\d+)\]?$/.exec(token);
     if (bracketNum) {
       const idx = Number(bracketNum[1]);
-      if (idx === 0) return 'sandbox';
+      if (idx === 0) return 'assistant';
       if (directory.length > 0 && idx >= 1 && idx <= directory.length) {
         return directory[idx - 1].id;
       }

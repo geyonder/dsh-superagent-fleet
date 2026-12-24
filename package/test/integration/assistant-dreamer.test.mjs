@@ -268,9 +268,8 @@ test('AssistantDreamer: 外部 Agent 写 .memory/episodes 触发抽金消化且�
       agentsText: assistantAgentsDoc({ assistantDir: asstDir, controlDir: controlRoot }),
       seedDocs: assistantMemorySeedDocs(),
     });
-    const profileBefore = await readFile(path.join(asstDir, '.memory', 'profile.md'), 'utf8');
-    const focusBefore = await readFile(path.join(asstDir, '.memory', 'focus.md'), 'utf8');
-    const prefBefore = await readFile(path.join(asstDir, '.memory', 'preferences.md'), 'utf8');
+    const coreBefore = await readFile(path.join(asstDir, '.memory', 'core.md'), 'utf8');
+    const activeBefore = await readFile(path.join(asstDir, '.memory', 'active.md'), 'utf8');
     const repoNowBefore = await readFile(path.join(repoDir, '.memory', 'NOW.md'), 'utf8');
 
     env.advanceMs(30 * 60 * 1000);
@@ -296,10 +295,9 @@ test('AssistantDreamer: 外部 Agent 写 .memory/episodes 触发抽金消化且�
     assert.match(inboxText, /\[待评估\] 后续为 Alpha 增加队列背压监控/);
     assert.equal(inboxText.includes(ASSISTANT_SEED_MARKER), false);
 
-    // 验证严格分级写权限：profile/focus/preferences 与业务仓 NOW.md 原封不动
-    assert.equal(await readFile(path.join(asstDir, '.memory', 'profile.md'), 'utf8'), profileBefore);
-    assert.equal(await readFile(path.join(asstDir, '.memory', 'focus.md'), 'utf8'), focusBefore);
-    assert.equal(await readFile(path.join(asstDir, '.memory', 'preferences.md'), 'utf8'), prefBefore);
+    // 验证严格分级写权限：core.md / active.md 与业务仓 NOW.md 原封不动
+    assert.equal(await readFile(path.join(asstDir, '.memory', 'core.md'), 'utf8'), coreBefore);
+    assert.equal(await readFile(path.join(asstDir, '.memory', 'active.md'), 'utf8'), activeBefore);
     assert.equal(await readFile(path.join(repoDir, '.memory', 'NOW.md'), 'utf8'), repoNowBefore);
 
     // 验证 recentDreams / latestStaleNotes 落盘明细与统一术语「项目记忆」
@@ -315,30 +313,15 @@ test('AssistantDreamer: 外部 Agent 写 .memory/episodes 触发抽金消化且�
     assert.deepEqual(rec.inboxItems, ['[待评估] 后续为 Alpha 增加队列背压监控']);
     assert.deepEqual(rec.staleMemoryNotes, ['Alpha NOW.md 尚未登记队列背压项']);
 
-    // 验证下游首轮简报完整消费（非冷启动态）：同时包含 journal 真实纪要、inbox 尾部灵感池与 latestStaleNotes 待对账项
-    await writeFile(path.join(asstDir, '.memory', 'focus.md'), '# Focus\n\n- P0: Alpha 单写者队列\n', 'utf8');
-    await writeFile(
-      path.join(asstDir, '.memory', 'inbox.md'),
-      [
-        '# Inbox',
-        '',
-        '## 长期备忘',
-        `- ${'很长的长期备忘历史内容占位文本。'.repeat(25)}`,
-        '',
-        '## 灵感暂存池（被主线拦截但值得保留的想法）',
-        '- [待评估] 后续为 Alpha 增加队列背压监控',
-        '',
-      ].join('\n'),
-      'utf8',
-    );
+    // 验证极薄必达底牌（<= 2400 字）：包含迁移后的核心画像与当前事项，不含冗余旧仓库细节
+    await writeFile(path.join(asstDir, '.memory', 'active.md'), '# Active\n\n## 正在推进\n- [act-alpha] Alpha 单写者队列 [状态:进行中]\n', 'utf8');
     await service.refreshAssistantBriefingCache();
     const briefing = service.readAssistantBriefingSection({
       agent: { session: { id: 'asst-brief-1', header: { cwd: asstDir } } },
     });
-    assert.match(briefing, /Alpha 拍板采用单写者队列/);
-    assert.match(briefing, /队列背压监控/);
-    assert.match(briefing, /待核对的项目与重点变更/);
-    assert.match(briefing, /Alpha NOW\.md 尚未登记队列背压项/);
+    assert.match(briefing, /此刻挂着的事/);
+    assert.match(briefing, /Alpha 单写者队列/);
+    assert.ok(briefing.length <= 2400);
 
     // 验证双水位推进后：自动与手动 force=true（默认不绕过 delta）均 0-Token 跳过
     env.advanceMs(4 * 3600 * 1000);
@@ -427,13 +410,12 @@ test('AssistantDreamer: 盲区候选池跨 3 次晋升提醒、高阈值拍肩�
     assert.equal(stateAfter3.blindspotCandidates[0].count, 3);
     assert.equal(stateAfter3.blindspotCandidates[0].pendingPromotion, true);
 
-    // 验证首轮简报注入了待确认的盲区晋升提醒
+    // 验证瘦身版首轮底牌不含旧版「多次观察到的习惯提醒」膨胀段落
     const asstDir = service.home.effectiveAssistantPath(await service.home.readSettings());
     const briefing = service.readAssistantBriefingSection({
       agent: { session: { id: 'asst-1', header: { cwd: asstDir } } },
     });
-    assert.match(briefing, /多次观察到的习惯提醒/);
-    assert.match(briefing, /核心未稳先叠新概念/);
+    assert.ok(briefing.length <= 2400);
     assert.doesNotMatch(briefing, /冷轨|热轨|盲区晋升/);
 
     // 第 4 次：high 级预警触发拍肩创建原生会话
@@ -598,7 +580,7 @@ test('AssistantDreamer: recentDreams 仅保留最近 5 条记录并按最新优�
   }
 });
 
-test('AssistantDreamer: 同一未提交仓库硬信号在 7 天内不因 24h 冷却到期而重复拍肩', async () => {
+test('AssistantDreamer: active.md 真实期限到期提醒在 7 天内不重复骚扰（且脏仓库不再机械报警）', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'fleet-dream-dedup-'));
   try {
     const controlRoot = path.join(root, 'control');
@@ -633,14 +615,26 @@ test('AssistantDreamer: 同一未提交仓库硬信号在 7 天内不因 24h 冷
       assistant: { proactivity: { enabled: true, quietHours: '', idleMinutes: 5, cooldownMinutes: 15, nudgeEnabled: true, cadence: 'off' } },
     });
 
-    // 第 1 次触发硬信号提醒并记录指纹
+    // 只有脏仓库、无到期事项 -> 不再机械报警
+    const rNoDue = await service.runAssistantDream({ force: true, ignoreDelta: true, trigger: 'auto', allowNudge: true });
+    assert.equal(rNoDue.nudgeSessionId, null);
+    assert.equal(env.createdSessions.length, 0);
+
+    // 写入一条已过期限的 active.md 事项 -> 触发到期提醒并记录指纹
+    await service.writeAssistantMemory({
+      action: 'upsert_active',
+      entryId: 'act-due1',
+      title: '完成季度总结',
+      status: 'active',
+      due: '2026-12-15',
+    });
     const r1 = await service.runAssistantDream({ force: true, ignoreDelta: true, trigger: 'auto', allowNudge: true });
     assert.ok(r1.nudgeSessionId);
     assert.equal(env.createdSessions.length, 1);
     const st1 = await service.home.readAssistantState();
-    assert.ok(Object.keys(st1.nudgedSignalFingerprints).some((k) => k.startsWith('dirty:stale:')));
+    assert.ok(Object.keys(st1.nudgedSignalFingerprints).some((k) => k === 'due:act-due1:2026-12-15'));
 
-    // 25 小时后（已过 24h 全局冷却，但在 7 天指纹去重期内），同一未提交仓库不再重复打扰
+    // 25 小时后（已过 24h 全局冷却，但在 7 天指纹去重期内），同一到期事项不再重复打扰
     env.advanceMs(25 * 3600 * 1000);
     const r2 = await service.runAssistantDream({ force: true, ignoreDelta: true, trigger: 'auto', allowNudge: true });
     assert.equal(r2.nudgeSessionId, null);

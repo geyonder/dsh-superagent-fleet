@@ -435,10 +435,11 @@ export class FleetRecallIndex {
       });
     };
 
-    // 1. 个人助理记忆（.memory/*.md + .memory/journal/*.md）
+    // 1. 个人助理 4 层活记忆（.memory/*.md + people/topics/artifacts/evidence/journal，严禁扫描 scratch/ 与 .bak-*）
     const asstMemDir = path.join(wl.assistantCanon, '.memory');
     if (existsSync(asstMemDir)) {
       const asstReal = await realpath(wl.assistantCanon).catch(() => wl.assistantCanon);
+      const seedLikeNames = new Set(['core.md', 'active.md', 'profile.md', 'focus.md', 'preferences.md', 'inbox.md']);
       const rootEnts = await readdir(asstMemDir, { withFileTypes: true }).catch(() => []);
       for (const ent of rootEnts) {
         if (!ent.isFile() || !ent.name.endsWith('.md') || ent.name.includes('.bak-')) continue;
@@ -451,22 +452,23 @@ export class FleetRecallIndex {
           title: `个人助理 · ${ent.name}`,
           filePath: path.join(asstMemDir, ent.name),
           rootReal: asstReal,
-          skipIfSeed: true,
+          skipIfSeed: seedLikeNames.has(ent.name),
         });
       }
-      const jDir = path.join(asstMemDir, 'journal');
-      if (existsSync(jDir)) {
-        const jEnts = await readdir(jDir, { withFileTypes: true }).catch(() => []);
-        for (const ent of jEnts) {
-          if (!ent.isFile() || !ent.name.endsWith('.md')) continue;
+      for (const sub of ['people', 'topics', 'artifacts', 'evidence', 'journal']) {
+        const subDir = path.join(asstMemDir, sub);
+        if (!existsSync(subDir)) continue;
+        const subEnts = await readdir(subDir, { withFileTypes: true }).catch(() => []);
+        for (const ent of subEnts) {
+          if (!ent.isFile() || !ent.name.endsWith('.md') || ent.name.includes('.bak-')) continue;
           await syncMarkdownFile({
-            docKey: `asst:journal/${ent.name}`,
+            docKey: `asst:${sub}/${ent.name}`,
             sourceType: 'assistant',
             workspaceId: 'assistant',
             workspaceName: '个人助理',
-            relPath: `.memory/journal/${ent.name}`,
-            title: `个人助理日志 · ${ent.name}`,
-            filePath: path.join(jDir, ent.name),
+            relPath: `.memory/${sub}/${ent.name}`,
+            title: `个人助理 · ${sub}/${ent.name}`,
+            filePath: path.join(subDir, ent.name),
             rootReal: asstReal,
           });
         }
@@ -625,6 +627,33 @@ export class FleetRecallIndex {
     return { wl, totalDocs, listedSessions };
   }
 
+  async purgeAndResyncAssistant() {
+    const db = await this.#ensureDb();
+    const forgottenStore = this.#service.getAssistantForgottenStore?.();
+    const forgottenSnap = forgottenStore ? await forgottenStore.load().catch(() => null) : null;
+    if (db) {
+      const rows = db.prepare('SELECT doc_key, session_id, content_plain FROM docs_meta').all();
+      for (const r of rows) {
+        const isAsst = String(r.doc_key).startsWith('asst:');
+        const isForgottenSess = Boolean(forgottenSnap && r.session_id && forgottenStore.isSessionForgottenSync(r.session_id, forgottenSnap));
+        const hasForgottenTerm = Boolean(forgottenSnap && forgottenStore.matchesTextSync(r.content_plain, forgottenSnap));
+        if (isAsst || isForgottenSess || hasForgottenTerm) {
+          this.#deleteDoc(db, r.doc_key);
+        }
+      }
+    } else {
+      for (const [k, doc] of [...this.#memoryDocs.entries()]) {
+        const isAsst = k.startsWith('asst:');
+        const isForgottenSess = Boolean(forgottenSnap && doc.sessionId && forgottenStore.isSessionForgottenSync(doc.sessionId, forgottenSnap));
+        const hasForgottenTerm = Boolean(forgottenSnap && forgottenStore.matchesTextSync(doc.contentPlain, forgottenSnap));
+        if (isAsst || isForgottenSess || hasForgottenTerm) {
+          this.#memoryDocs.delete(k);
+        }
+      }
+    }
+    return this.syncSources();
+  }
+
   async search({ query, scopes = null, workspaceId = null, days = null, limit = 10 } = {}) {
     const cleanQuery = String(query ?? '').trim();
     if (!cleanQuery) {
@@ -638,6 +667,12 @@ export class FleetRecallIndex {
       ? new Set(scopes.map((s) => String(s).trim()).filter(Boolean))
       : null;
 
+    const forgottenStore = this.#service.getAssistantForgottenStore?.();
+    const forgottenSnap = forgottenStore ? await forgottenStore.load().catch(() => null) : null;
+    if (forgottenSnap && forgottenStore.matchesTextSync(cleanQuery, forgottenSnap)) {
+      return { ok: true, query: cleanQuery, totalIndexedDocs: 0, hits: [] };
+    }
+
     const { wl, totalDocs } = await this.syncSources();
     const db = await this.#ensureDb();
     const { ftsQuery, plainTerms } = buildSearchTerms(cleanQuery);
@@ -647,12 +682,22 @@ export class FleetRecallIndex {
       if (scopeSet && !scopeSet.has(row.source_type ?? row.sourceType)) return false;
       if (workspaceId && (row.workspace_id ?? row.workspaceId) !== workspaceId) return false;
       if (cutoffMs > 0 && Number(row.updated_at_ms ?? row.updatedAtMs ?? 0) < cutoffMs) return false;
+      const sid = row.session_id ?? row.sessionId ?? null;
+      if (forgottenSnap && sid && forgottenStore.isSessionForgottenSync(sid, forgottenSnap)) return false;
       return true;
     };
 
     const hitsMap = new Map();
     const pushHit = (row, baseScore) => {
       if (!matchesFilter(row)) return;
+      const rawPlain = String(row.content_plain ?? row.contentPlain ?? '');
+      if (forgottenSnap && forgottenStore.matchesTextSync(rawPlain, forgottenSnap)) {
+        const filteredPlain = forgottenStore.filterLinesSync(rawPlain, forgottenSnap).trim();
+        if (!filteredPlain) return;
+        const stillMatchesQuery = plainTerms.length === 0 || plainTerms.some((t) => filteredPlain.toLowerCase().includes(t));
+        if (!stillMatchesQuery) return;
+      }
+      const cleanPlain = forgottenSnap ? forgottenStore.filterLinesSync(rawPlain, forgottenSnap) : rawPlain;
       const docKey = row.doc_key ?? row.docKey;
       const updatedMs = Number(row.updated_at_ms ?? row.updatedAtMs ?? 0);
       const ageDays = updatedMs > 0 ? Math.max(0, (nowMs - updatedMs) / DAY_MS) : 30;
@@ -670,7 +715,7 @@ export class FleetRecallIndex {
         title: row.title ?? null,
         updatedAt: updatedMs > 0 ? new Date(updatedMs).toISOString() : null,
         score,
-        snippet: extractSnippet(row.content_plain ?? row.contentPlain ?? '', plainTerms),
+        snippet: extractSnippet(cleanPlain, plainTerms),
       });
     };
 
@@ -798,8 +843,11 @@ export class FleetRecallIndex {
     const recentSessions = [];
     const activityCounts = {};
     let totalRecentSessions = 0;
+    const forgottenStore = this.#service.getAssistantForgottenStore?.();
+    const forgottenSnap = forgottenStore ? await forgottenStore.load().catch(() => null) : null;
     for (const s of listedSessions) {
       if (this.#service.isInternalSession(s.sessionId)) continue;
+      if (forgottenSnap && forgottenStore.isSessionForgottenSync(s.sessionId, forgottenSnap)) continue;
       const ts = Number(s.updatedAtMs || s.createdAtMs || 0);
       if (ts > 0 && ts < cutoffMs) continue;
       const info = wl.cwdInfoMap.get(path.resolve(s.cwd));
@@ -815,6 +863,7 @@ export class FleetRecallIndex {
       } else {
         plain = this.#memoryDocs.get(`sess:${s.sessionId}`)?.contentPlain ?? '';
       }
+      if (forgottenSnap) plain = forgottenStore.filterLinesSync(plain, forgottenSnap);
       const userPrompts = plain
         .split('\n')
         .filter((l) => l.startsWith('用户：'))
@@ -879,7 +928,10 @@ export class FleetRecallIndex {
     const signals = [];
     let maxUpdatedAtMs = cursorMs;
 
+    const forgottenStore = this.#service.getAssistantForgottenStore?.();
+    const forgottenSnap = forgottenStore ? await forgottenStore.load().catch(() => null) : null;
     for (const s of newer) {
+      if (forgottenSnap && forgottenStore.isSessionForgottenSync(s.sessionId, forgottenSnap)) continue;
       const ts = Number(s.updatedAtMs || s.createdAtMs || 0);
       if (ts > maxUpdatedAtMs) maxUpdatedAtMs = ts;
       const info = wl.cwdInfoMap.get(path.resolve(s.cwd));
@@ -894,6 +946,7 @@ export class FleetRecallIndex {
       } else {
         plain = this.#memoryDocs.get(`sess:${s.sessionId}`)?.contentPlain ?? '';
       }
+      if (forgottenSnap) plain = forgottenStore.filterLinesSync(plain, forgottenSnap);
       const lines = plain.split('\n');
       const userPrompts = lines
         .filter((l) => l.startsWith('用户：'))

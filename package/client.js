@@ -1044,7 +1044,7 @@ window.__ModuleLoader__.load({
 
     function previewSmartRoute(text, projects) {
       const cleanText = String(text ?? '').trim();
-      if (!cleanText) return { kind: 'sandbox', isPureNav: true, matchReason: 'sandbox' };
+      if (!cleanText) return { kind: 'assistant', isPureNav: true, matchReason: 'assistant' };
       const workspaces = Array.isArray(projects) ? projects : [];
       const normInput = normSlugClient(cleanText);
       const directHits = workspaces.filter((w) => workspaceCandidateNamesClient(w).some((name) => {
@@ -1068,13 +1068,15 @@ window.__ModuleLoader__.load({
               workspaceId: w.id,
               workspaceName: w.title || baseNameOfPathClient(w.path),
               routingProfile: w.routingProfile ?? '',
+              isAssistant: false,
               isSandbox: false,
             })),
             {
-              workspaceId: 'sandbox',
-              workspaceName: 'fleet-sandbox',
-              routingProfile: '',
-              isSandbox: true,
+              workspaceId: 'assistant',
+              workspaceName: '个人助理',
+              routingProfile: '日常对话、跨项目整理与临时实验',
+              isAssistant: true,
+              isSandbox: false,
             },
           ],
         };
@@ -1345,13 +1347,11 @@ window.__ModuleLoader__.load({
 
     function BootstrapConfirmCard({ t, home, showMessage, onConfirmed }) {
       const [globalRoot, setGlobalRoot] = React.useState(home?.globalMemoryRoot ?? '');
-      const [sandboxRoot, setSandboxRoot] = React.useState(home?.sandboxWorkspacePath ?? '');
       const [pending, setPending] = React.useState(false);
 
       React.useEffect(() => {
         if (home?.globalMemoryRoot) setGlobalRoot(home.globalMemoryRoot);
-        if (home?.sandboxWorkspacePath) setSandboxRoot(home.sandboxWorkspacePath);
-      }, [home?.globalMemoryRoot, home?.sandboxWorkspacePath]);
+      }, [home?.globalMemoryRoot]);
 
       const submit = async () => {
         setPending(true);
@@ -1360,7 +1360,6 @@ window.__ModuleLoader__.load({
             method: 'POST',
             body: {
               globalMemoryRoot: globalRoot.trim(),
-              sandboxWorkspacePath: sandboxRoot.trim(),
               userConfirmed: true,
             },
           });
@@ -1380,20 +1379,12 @@ window.__ModuleLoader__.load({
           h('div', { key: 'k', className: 'fleet-kv-label' }, t('initControlRootLabel')),
           h('div', { key: 'v', className: 'fleet-kv-val fleet-mono' }, home?.controlRoot ?? '—'),
         ]),
-        h('div', { key: 'c2', style: { marginBottom: 10 } }, [
+        h('div', { key: 'c2', style: { marginBottom: 12 } }, [
           h('label', { key: 'k', className: 'fleet-kv-label', style: { display: 'block', marginBottom: 4 } }, t('initGlobalMemoryLabel')),
           h('input', {
             key: 'in', className: 'fleet-input fleet-mono', value: globalRoot,
             onChange: (e) => setGlobalRoot(e.target.value),
             'data-testid': 'fleet-init-global-root',
-          }),
-        ]),
-        h('div', { key: 'c3', style: { marginBottom: 12 } }, [
-          h('label', { key: 'k', className: 'fleet-kv-label', style: { display: 'block', marginBottom: 4 } }, t('initSandboxPathLabel')),
-          h('input', {
-            key: 'in', className: 'fleet-input fleet-mono', value: sandboxRoot,
-            onChange: (e) => setSandboxRoot(e.target.value),
-            'data-testid': 'fleet-init-sandbox-root',
           }),
         ]),
         h(Button, { key: 'btn', primary: true, pending, onClick: submit, testid: 'fleet-init-confirm-btn' }, t('initConfirmBtn')),
@@ -2942,7 +2933,6 @@ window.__ModuleLoader__.load({
     // ---- 修改存储路径弹窗 ----
     function EditPathsModal({ t, home, onClose, onSaved, showMessage }) {
       const [globalRoot, setGlobalRoot] = React.useState(home?.globalMemoryRoot ?? '');
-      const [sandboxRoot, setSandboxRoot] = React.useState(home?.sandboxWorkspacePath ?? '');
       const [pending, setPending] = React.useState(false);
       const [error, setError] = React.useState(null);
 
@@ -2952,7 +2942,7 @@ window.__ModuleLoader__.load({
         try {
           await api('bootstrap/confirm', {
             method: 'POST',
-            body: { globalMemoryRoot: globalRoot.trim(), sandboxWorkspacePath: sandboxRoot.trim(), userConfirmed: true },
+            body: { globalMemoryRoot: globalRoot.trim(), userConfirmed: true },
           });
           showMessage(t('settingsPathsUpdated'), 'ok');
           onSaved?.();
@@ -2970,13 +2960,9 @@ window.__ModuleLoader__.load({
         ],
       }, [
         error ? h(Banner, { key: 'e' }, `${error.code}: ${error.message}`) : null,
-        h('div', { key: 'g', style: { marginBottom: 12 } }, [
+        h('div', { key: 'g' }, [
           h('label', { key: 'l', className: 'fleet-kv-label', style: { display: 'block', marginBottom: 4 } }, t('initGlobalMemoryLabel')),
           h('input', { key: 'in', className: 'fleet-input', value: globalRoot, onChange: (e) => setGlobalRoot(e.target.value) }),
-        ]),
-        h('div', { key: 's' }, [
-          h('label', { key: 'l', className: 'fleet-kv-label', style: { display: 'block', marginBottom: 4 } }, t('initSandboxPathLabel')),
-          h('input', { key: 'in', className: 'fleet-input', value: sandboxRoot, onChange: (e) => setSandboxRoot(e.target.value) }),
         ]),
       ]);
     }
@@ -4320,20 +4306,22 @@ window.__ModuleLoader__.load({
         };
       }, [selectedTarget, cleanText, isPureNameShortcut, routerEnabled, minChars]);
 
-      // 工作区已锁定时：解耦工作区识别，自动运行纯模型档案预热（个人助理锁定其专属思考模型，不跑纯模型预热）
+      // 工作区或个人助理已锁定时：解耦工作区识别，自动运行纯模型档案预热
       const lockedWorkspace = selectedTarget !== 'smart' && selectedTarget !== 'sandbox' && selectedTarget !== 'assistant'
         ? (projects ?? []).find((p) => p.id === selectedTarget) ?? null
         : null;
-      const lockedHasFixedModel = Boolean(
-        lockedWorkspace
-        && (modelRouting?.workspaceModels?.[lockedWorkspace.id]?.mode === 'model'
-          || (tieringActive && modelRouting?.workspaceModels?.[lockedWorkspace.id]?.mode === 'profile')),
-      );
+      const assistantLockedMode = (assistant?.model?.mode || 'auto') !== 'auto';
+      const lockedHasFixedModel = selectedTarget === 'assistant'
+        ? assistantLockedMode
+        : Boolean(
+          lockedWorkspace
+          && (modelRouting?.workspaceModels?.[lockedWorkspace.id]?.mode === 'model'
+            || (tieringActive && modelRouting?.workspaceModels?.[lockedWorkspace.id]?.mode === 'profile')),
+        );
 
       React.useEffect(() => {
         if (
           selectedTarget === 'smart'
-          || selectedTarget === 'assistant'
           || !cleanText
           || !routerEnabled
           || !tieringActive
@@ -4343,7 +4331,7 @@ window.__ModuleLoader__.load({
           || activeProfiles.length < 2
         ) {
           setPreviewLoading(false);
-          if (selectedTarget === 'smart' || selectedTarget === 'assistant' || !cleanText || !routerEnabled || !tieringActive || cleanText.length < minChars) {
+          if (selectedTarget === 'smart' || !cleanText || !routerEnabled || !tieringActive || cleanText.length < minChars) {
             setLockedModelPreview(null);
             lockedPreviewPromiseRef.current = null;
           }
@@ -4352,8 +4340,8 @@ window.__ModuleLoader__.load({
         const ac = new AbortController();
         const timer = setTimeout(() => {
           setPreviewLoading(true);
-          const body = selectedTarget === 'sandbox'
-            ? { text: cleanText, lockedSandbox: true }
+          const body = selectedTarget === 'assistant' || selectedTarget === 'sandbox'
+            ? { text: cleanText, lockedAssistant: true }
             : { text: cleanText, lockedWorkspaceId: selectedTarget };
           const p = api('route-preview', {
             method: 'POST',
@@ -4365,7 +4353,7 @@ window.__ModuleLoader__.load({
               if (data?.source === 'llm') {
                 lastLlmSuggestionRef.current = {
                   text: cleanText,
-                  workspaceId: selectedTarget === 'sandbox' ? 'sandbox' : selectedTarget,
+                  workspaceId: selectedTarget === 'sandbox' ? 'assistant' : selectedTarget,
                   tier: data.tier ?? null,
                   profileId: data.profileId ?? null,
                 };
@@ -4406,7 +4394,7 @@ window.__ModuleLoader__.load({
       })();
 
       const activeLockedModelLlm = (() => {
-        if (selectedTarget === 'smart' || selectedTarget === 'assistant' || !lockedModelPreview) return null;
+        if (selectedTarget === 'smart' || !lockedModelPreview) return null;
         if (!routerEnabled || !tieringActive || cleanText.length < minChars) return null;
         if (modelOverride !== null || lockedHasFixedModel) return null;
         if (lockedModelPreview.target !== selectedTarget) return null;
@@ -4453,11 +4441,12 @@ window.__ModuleLoader__.load({
           }
         }
 
-        // 2c. 个人助理专属思考模型
+        // 2c. 个人助理手动锁定模型（mode === 'auto' 时放开给智能路由选档案）
         const isAssistantTarget = selectedTarget === 'assistant'
-          || (selectedTarget === 'smart' && effectiveRoute?.kind === 'assistant');
-        if (isAssistantTarget) {
-          const asstCfg = assistant?.model ?? { mode: 'auto' };
+          || selectedTarget === 'sandbox'
+          || (selectedTarget === 'smart' && (effectiveRoute?.kind === 'assistant' || effectiveRoute?.kind === 'sandbox'));
+        const asstCfg = assistant?.model ?? { mode: 'auto' };
+        if (isAssistantTarget && asstCfg.mode && asstCfg.mode !== 'auto') {
           if (asstCfg.mode === 'model' && asstCfg.model?.provider && asstCfg.model?.model) {
             return {
               source: 'assistant-model',
@@ -4486,21 +4475,6 @@ window.__ModuleLoader__.load({
               profileName: t('launcherModelDshDefault'),
               slot: modelCatalog?.default ?? null,
             };
-          }
-          for (const pid of ['deep', 'standard']) {
-            const p = profileById.get(pid);
-            if (p && p.enabled !== false) {
-              const slot = slotOfP(p);
-              if (slot) {
-                return {
-                  source: 'assistant-profile',
-                  badge: '🧭',
-                  profileName: p.name,
-                  profileId: p.id,
-                  slot,
-                };
-              }
-            }
           }
         }
 
@@ -4535,7 +4509,7 @@ window.__ModuleLoader__.load({
           }
         }
 
-        // 4. 智能路由命中档案（完整路由或纯模型路由）
+        // 4. 智能路由命中档案（完整路由或纯模型路由；mode==='auto' 的个人助理同样走这里）
         const llmData = selectedTarget === 'smart' ? activeLlm : activeLockedModelLlm;
         if (tieringActive && llmData?.profileId && (!llmData.modelSource || llmData.modelSource === 'router-profile')) {
           const p = profileById.get(llmData.profileId);
@@ -4572,6 +4546,25 @@ window.__ModuleLoader__.load({
             profileName: t('launcherModelFleetDefault'),
             slot: def.model,
           };
+        }
+
+        // 5.5 个人助理自动模式且未设 Fleet 兜底时，回退至 deep/standard 档案
+        if (isAssistantTarget && (asstCfg.mode || 'auto') === 'auto') {
+          for (const pid of ['deep', 'standard']) {
+            const p = profileById.get(pid);
+            if (p && p.enabled !== false) {
+              const slot = slotOfP(p);
+              if (slot) {
+                return {
+                  source: 'assistant-profile',
+                  badge: '🧭',
+                  profileName: p.name,
+                  profileId: p.id,
+                  slot,
+                };
+              }
+            }
+          }
         }
 
         // 6. 跟随 DSH 默认（仍明牌亮出当前 DSH 默认模型名）
@@ -4694,25 +4687,20 @@ window.__ModuleLoader__.load({
       let submitLabel = t('launcherSubmit');
       if (pending) {
         submitLabel = t('launcherLaunching');
-      } else if (selectedTarget === 'assistant') {
+      } else if (selectedTarget === 'assistant' || selectedTarget === 'sandbox') {
         if (cleanText) submitLabel = t('launcherSubmitAssistant');
         else if (assistantColdStart) submitLabel = t('launcherBootstrapAssistant');
-        else if (assistantLatestSessionId) submitLabel = t('launcherResumeAssistant');
         else submitLabel = t('launcherOpenAssistant');
-      } else if (selectedTarget === 'sandbox') {
-        submitLabel = cleanText ? t('launcherSubmitSandbox') : t('launcherOpenSandbox');
       } else if (lockedWorkspace) {
         const name = lockedWorkspace.title || baseNameOfPathClient(lockedWorkspace.path) || lockedWorkspace.id;
         submitLabel = (cleanText ? t('launcherSubmitTarget') : t('launcherOpenTarget')).replace('{name}', name);
       } else if (cleanText && effectiveRoute) {
-        if (effectiveRoute.kind === 'assistant') {
+        if (effectiveRoute.kind === 'assistant' || effectiveRoute.kind === 'sandbox') {
           submitLabel = effectiveRoute.isPureNav ? t('launcherOpenAssistant') : t('launcherSubmitAssistant');
         } else if (effectiveRoute.kind === 'workspace') {
           const wsObj = effectiveRoute.workspace ?? (projects ?? []).find((p) => p.id === effectiveRoute.workspaceId);
           const name = effectiveRoute.workspaceName || wsObj?.title || baseNameOfPathClient(wsObj?.path) || effectiveRoute.workspaceId;
           submitLabel = (effectiveRoute.isPureNav ? t('launcherOpenTarget') : t('launcherSubmitTarget')).replace('{name}', name);
-        } else if (effectiveRoute.kind === 'sandbox') {
-          submitLabel = t('launcherSubmitSandbox');
         }
       }
 
@@ -4732,15 +4720,8 @@ window.__ModuleLoader__.load({
         const target = overrideTarget ?? selectedTarget;
         const clean = text.trim();
 
-        // 空输入点选个人助理：已建档且有近期会话则默认续聊，冷启动则带建档草稿进框
-        if (!clean && target === 'assistant' && !draftOnly) {
-          if (assistantLatestSessionId && !assistantColdStart) {
-            navigateToSession(assistantLatestSessionId, {
-              workspaceId: assistantWorkspaceId,
-              workspaceName: t('headerAssistantLabel'),
-            }, showMessage);
-            return;
-          }
+        // 空输入点选个人助理：始终打开干净新窗口（冷启动时带建档草稿）
+        if (!clean && (target === 'assistant' || target === 'sandbox') && !draftOnly) {
           if (assistantColdStart) {
             setPending(true);
             setCandidates(null);
@@ -4759,6 +4740,17 @@ window.__ModuleLoader__.load({
             } finally {
               setPending(false);
             }
+            return;
+          }
+          if (assistantWorkspaceId) {
+            let blankHint = null;
+            if (modelOverride?.kind === 'profile') {
+              blankHint = { profileId: modelOverride.profileId, force: true };
+            } else if (modelOverride?.kind === 'model') {
+              blankHint = { model: modelOverride.model, force: true };
+            }
+            if (blankHint) setModelOverride(null);
+            navigateToWorkspaceBlank(assistantWorkspaceId, '', showMessage, blankHint);
             return;
           }
         }
@@ -4829,18 +4821,18 @@ window.__ModuleLoader__.load({
             explicitModel = modelOverride.model;
           }
 
-          let finalUseAssistant = target === 'assistant';
-          let finalUseSandbox = target === 'sandbox';
+          let finalUseAssistant = target === 'assistant' || target === 'sandbox';
+          let finalUseSandbox = false;
           let finalWorkspaceId = target !== 'smart' && target !== 'sandbox' && target !== 'assistant' ? target : null;
           let preRouted = null;
 
           if (target === 'smart' && resolvedLlm && resolvedLlm.source !== 'fallback' && (resolvedLlm.kind === 'workspace' || resolvedLlm.kind === 'sandbox' || resolvedLlm.kind === 'assistant')) {
-            finalUseAssistant = resolvedLlm.kind === 'assistant' || resolvedLlm.workspaceId === 'assistant';
-            finalUseSandbox = !finalUseAssistant && (resolvedLlm.kind === 'sandbox' || resolvedLlm.workspaceId === 'sandbox');
-            finalWorkspaceId = (finalUseAssistant || finalUseSandbox) ? null : resolvedLlm.workspaceId;
+            finalUseAssistant = resolvedLlm.kind === 'assistant' || resolvedLlm.kind === 'sandbox' || resolvedLlm.workspaceId === 'assistant' || resolvedLlm.workspaceId === 'sandbox';
+            finalUseSandbox = false;
+            finalWorkspaceId = finalUseAssistant ? null : resolvedLlm.workspaceId;
             const fromRouterProfile = !resolvedLlm.modelSource || resolvedLlm.modelSource === 'router-profile';
             preRouted = {
-              matchReason: resolvedLlm.matchReason ?? (finalUseAssistant ? 'assistant' : (finalUseSandbox ? 'sandbox' : 'llm')),
+              matchReason: resolvedLlm.matchReason ?? (finalUseAssistant ? 'assistant' : 'llm'),
               isPureNav: Boolean(resolvedLlm.isPureNav),
               source: resolvedLlm.source,
               ...(resolvedLlm.modelSource ? { modelSource: resolvedLlm.modelSource } : {}),
@@ -4848,10 +4840,10 @@ window.__ModuleLoader__.load({
               ...(fromRouterProfile && resolvedLlm.profileId ? { profileId: resolvedLlm.profileId } : {}),
               ...(Number.isFinite(resolvedLlm.latencyMs) ? { latencyMs: resolvedLlm.latencyMs } : {}),
             };
-          } else if (target !== 'smart' && target !== 'assistant' && resolvedLockedLlm && resolvedLockedLlm.source === 'llm') {
+          } else if (target !== 'smart' && resolvedLockedLlm && resolvedLockedLlm.source === 'llm') {
             const fromRouterProfile = !resolvedLockedLlm.modelSource || resolvedLockedLlm.modelSource === 'router-profile';
             preRouted = {
-              matchReason: target === 'sandbox' ? 'sandbox' : 'explicit',
+              matchReason: finalUseAssistant ? 'assistant' : 'explicit',
               isPureNav: false,
               source: resolvedLockedLlm.source,
               ...(resolvedLockedLlm.modelSource ? { modelSource: resolvedLockedLlm.modelSource } : {}),
@@ -4923,7 +4915,7 @@ window.__ModuleLoader__.load({
           ]),
         ]),
 
-        // 目标快速选择胶囊条（手机大拇指单手横滑点选）
+        // 目标快速选择胶囊条（二元模型：智能路由 / 个人助理 / 具体项目工作区）
         h('div', { key: 'pills', className: 'fleet-scroll-row', style: { marginBottom: 10 } }, [
           h('button', {
             key: 'smart', type: 'button', className: 'fleet-target-pill',
@@ -4936,11 +4928,6 @@ window.__ModuleLoader__.load({
             'data-active': selectedTarget === 'assistant' ? 'true' : 'false',
             onClick: () => { setSelectedTarget(selectedTarget === 'assistant' ? 'smart' : 'assistant'); setCandidates(null); },
           }, t('launcherAssistant')),
-          h('button', {
-            key: 'sandbox', type: 'button', className: 'fleet-target-pill',
-            'data-active': selectedTarget === 'sandbox' ? 'true' : 'false',
-            onClick: () => { setSelectedTarget(selectedTarget === 'sandbox' ? 'smart' : 'sandbox'); setCandidates(null); },
-          }, t('launcherSandbox')),
           quickWorkspaces.map((ws) => h('button', {
             key: ws.id, type: 'button', className: 'fleet-target-pill',
             'data-active': selectedTarget === ws.id ? 'true' : 'false',
@@ -5003,15 +4990,12 @@ window.__ModuleLoader__.load({
               h('span', { key: 'hint', className: 'fleet-muted' }, t('routePreviewOverrideHint')),
             ];
           }
-          if (activeLlm?.kind === 'assistant') {
+          if (activeLlm?.kind === 'assistant' || activeLlm?.kind === 'sandbox') {
+            const msg = activeLlm.reason
+              ? `${t('routePreviewAssistant')}（${activeLlm.reason}）`
+              : t('routePreviewAssistantDefault');
             return [
-              h('span', { key: 'msg' }, t('routePreviewAssistant') + (activeLlm.reason ? `（${activeLlm.reason}）` : '')),
-              h('span', { key: 'hint', className: 'fleet-muted' }, t('routePreviewOverrideHint')),
-            ];
-          }
-          if (activeLlm?.kind === 'sandbox') {
-            return [
-              h('span', { key: 'msg' }, t('routePreviewSandbox') + (activeLlm.reason ? `（${activeLlm.reason}）` : '')),
+              h('span', { key: 'msg' }, msg),
               activeLlm.routerDegraded
                 ? h('span', { key: 'deg', className: 'fleet-muted', title: activeLlm.routerError || '' }, `（${t('routePreviewDegradedTag')}）`)
                 : null,
@@ -5025,8 +5009,8 @@ window.__ModuleLoader__.load({
                 key: c.workspaceId,
                 type: 'button',
                 className: 'fleet-route-chip-btn',
-                onClick: () => { setSelectedTarget(c.workspaceId === 'sandbox' ? 'sandbox' : c.workspaceId); setCandidates(null); },
-              }, c.isSandbox ? t('launcherSandbox') : c.workspaceName))),
+                onClick: () => { setSelectedTarget(c.workspaceId === 'sandbox' || c.workspaceId === 'assistant' ? 'assistant' : c.workspaceId); setCandidates(null); },
+              }, (c.isAssistant || c.isSandbox) ? t('launcherAssistant') : c.workspaceName))),
             ];
           }
           if (namePreview?.kind === 'workspace') {
@@ -5044,8 +5028,8 @@ window.__ModuleLoader__.load({
                 key: c.workspaceId,
                 type: 'button',
                 className: 'fleet-route-chip-btn',
-                onClick: () => { setSelectedTarget(c.workspaceId === 'sandbox' ? 'sandbox' : c.workspaceId); setCandidates(null); },
-              }, c.isSandbox ? t('launcherSandbox') : c.workspaceName))),
+                onClick: () => { setSelectedTarget(c.workspaceId === 'sandbox' || c.workspaceId === 'assistant' ? 'assistant' : c.workspaceId); setCandidates(null); },
+              }, (c.isAssistant || c.isSandbox) ? t('launcherAssistant') : c.workspaceName))),
             ];
           }
           if (previewLoading) {
@@ -5054,7 +5038,7 @@ window.__ModuleLoader__.load({
             ];
           }
           return [
-            h('span', { key: 'msg', className: 'fleet-muted' }, routerEnabled ? t('routePreviewSmartReady') : t('routePreviewSandbox')),
+            h('span', { key: 'msg', className: 'fleet-muted' }, routerEnabled ? t('routePreviewSmartReady') : t('routePreviewAssistantDefault')),
             h('span', { key: 'hint', className: 'fleet-muted' }, t('routePreviewOverrideHint')),
           ];
         })()) : null,
@@ -5086,10 +5070,9 @@ window.__ModuleLoader__.load({
           h('div', { key: 'right', className: 'fleet-row' }, [
             pending && selectedTarget === 'smart' ? h(Button, {
               key: 'qs', small: true, ghost: true,
-              // 仅在 launch 已处于 pending 时渲染；保留重入守卫即可避免双会话，
-              // 按钮本身仍允许用户在智能路由慢时逃逸进沙箱（launch() 会吞掉重复调用）。
-              onClick: () => launch({ overrideTarget: 'sandbox' }),
-            }, t('launcherQuickSandbox')) : null,
+              // 路由较慢时的逃逸按钮：直接转交个人助理（launch() 有重入守卫防重复创建）。
+              onClick: () => launch({ overrideTarget: 'assistant' }),
+            }, t('launcherQuickAssistant')) : null,
             h(Button, {
               key: 'draft', small: true, ghost: true, disabled: pending,
               testid: 'fleet-launcher-draft',
@@ -5308,8 +5291,8 @@ window.__ModuleLoader__.load({
       ]);
     }
 
-    // ---- 3. 项目记忆全貌与脉搏（含待办/脏改动直带草稿 + 找助理盘点 + 按需 ✨ AI 梳理简报）----
-    function ProjectsPanoramaSection({ t, projects, advisor, onNavigate, onPulseRefreshed, onRefreshAdvisor, advisorPending, onOpenAssistant, assistantPending, assistantColdStart, showMessage }) {
+    // ---- 3. 项目记忆全貌与脉搏（含待办/脏改动直带草稿 + 按需 ✨ AI 梳理简报）----
+    function ProjectsPanoramaSection({ t, projects, advisor, onNavigate, onPulseRefreshed, onRefreshAdvisor, advisorPending, showMessage }) {
       const [pulsePending, setPulsePending] = React.useState(false);
       const [advisorOpen, setAdvisorOpen] = React.useState(false);
       const adopted = (projects ?? []).filter((p) => p.adopted);
@@ -5347,10 +5330,6 @@ window.__ModuleLoader__.load({
         h('div', { key: 'h', className: 'fleet-between', style: { marginBottom: 10 } }, [
           h('h2', { key: 't', className: 'fleet-h2', style: { margin: 0 } }, t('panoramaSectionTitle')),
           h('div', { key: 'acts', className: 'fleet-row' }, [
-            h(Button, {
-              key: 'asst', small: true, primary: true, pending: assistantPending,
-              testid: 'fleet-open-assistant-btn', onClick: () => onOpenAssistant?.(),
-            }, assistantColdStart ? t('assistantBootstrapBtn') : t('assistantQuickBtn')),
             (advisor && !advisorOpen) ? h(Button, {
               key: 'view-adv', small: true, ghost: true,
               onClick: () => setAdvisorOpen(true),
@@ -5495,7 +5474,6 @@ window.__ModuleLoader__.load({
       const [notice, setNotice] = React.useState(null);
       const [initView, setInitView] = React.useState(false);
       const [advisorPending, setAdvisorPending] = React.useState(false);
-      const [assistantPending, setAssistantPending] = React.useState(false);
       const noticeTimerRef = React.useRef(null);
 
       const load = React.useCallback(async () => {
@@ -5558,47 +5536,6 @@ window.__ModuleLoader__.load({
           return false;
         } finally {
           setAdvisorPending(false);
-        }
-      }
-
-      async function openAssistantSession() {
-        if (assistantPending) return;
-        setAssistantPending(true);
-        try {
-          const promptText = home?.assistantColdStart
-            ? t('assistantBootstrapDraftPrompt')
-            : t('assistantQuickReviewPrompt');
-          const res = await api('launch', {
-            method: 'POST',
-            body: {
-              useAssistant: true,
-              text: promptText,
-              draftOnly: true,
-            },
-          });
-          if (res?.mode === 'session' && res.sessionId) {
-            recordRoutedJump({
-              sessionId: res.sessionId,
-              workspaceId: res.workspaceId ?? null,
-              workspaceName: res.workspaceName ?? '',
-              isSandbox: false,
-              isAssistant: true,
-              mode: 'session',
-              matchReason: 'assistant',
-            });
-            navigateToSession(res.sessionId, {
-              workspaceId: res.workspaceId,
-              workspaceName: res.workspaceName,
-              title: res.title,
-            }, showMessage);
-          } else if (res?.mode === 'blank' && res.workspaceId) {
-            navigateToWorkspaceBlank(res.workspaceId, res.draftPrompt ?? '', showMessage, blankModelHintFromResult(res));
-          }
-          await load();
-        } catch (e) {
-          showMessage(`${e.code ?? 'ASSISTANT_FAILED'}: ${e.message}`, 'error');
-        } finally {
-          setAssistantPending(false);
         }
       }
 
@@ -5669,9 +5606,6 @@ window.__ModuleLoader__.load({
             onPulseRefreshed: () => load(),
             onRefreshAdvisor: refreshAdvisor,
             advisorPending,
-            onOpenAssistant: openAssistantSession,
-            assistantPending,
-            assistantColdStart: Boolean(home?.assistantColdStart),
             showMessage,
           }),
         ]);
@@ -5972,6 +5906,7 @@ window.__ModuleLoader__.load({
         launcherLaunching: 'Launching…',
         launcherDraft: 'Edit in workspace ↗',
         launcherQuickSandbox: 'Sandbox now',
+        launcherQuickAssistant: 'Assistant now',
         launcherCandidatesTitle: 'Multiple workspaces match — pick where to go:',
         routeLockedSandbox: '🧪 Target locked: Shared Sandbox',
         routeLockedWorkspace: '📁 Target locked: {name}',
@@ -5981,7 +5916,7 @@ window.__ModuleLoader__.load({
         routePreviewThinking: '🤔 Routing…',
         routePreviewByLlm: '⚡ Will send to: {name} ({reason})',
         routePreviewUnavailable: '⚠️ Router model unavailable — pick a workspace pill above',
-        routePreviewSmartReady: '⚡ Smart-routes on send (falls back to Shared Sandbox)',
+        routePreviewSmartReady: '⚡ Smart-routes on send (non-project tasks go to Personal Assistant)',
         routePreviewDegradedTag: 'Fallback',
         tierFast: '⚡ Fast',
         tierStandard: '● Standard',
@@ -5990,7 +5925,7 @@ window.__ModuleLoader__.load({
         tierAutoFollow: 'Follow router',
         settingsRoutingSection: 'Smart Routing & Models',
         routingEnabledLabel: 'Enable LLM smart router',
-        routingEnabledHint: 'Pre-warms workspace routing ~750ms after typing stops once text reaches threshold; smoothly falls back to Shared Sandbox if unmatched.',
+        routingEnabledHint: 'Pre-warms routing ~750ms after typing stops once text reaches threshold; non-project tasks route smoothly to Personal Assistant.',
         routingLlmUnavailableHint: 'Host LLM service is unavailable; falls back to workspace name matching.',
         routingTierUseDefault: 'Use DSH default model',
         routingRouterModelLabel: 'Router model',
@@ -6065,11 +6000,11 @@ window.__ModuleLoader__.load({
         dockRemoveRecent: 'Hide from quick bar',
         dockJumpedHint: 'Session ready:',
         dockJumpTargetBtn: 'Open session →',
-        headerSandboxLabel: 'Sandbox',
-        headerSandboxBadge: '🧪 Sandbox',
+        headerSandboxLabel: 'Legacy Sandbox',
+        headerSandboxBadge: '🧪 Legacy Sandbox',
         headerMainLabel: 'Fleet Home',
         headerHomeTitle: 'Back to Fleet Launchpad',
-        landingRoutedSandbox: '🧪 No project matched — opened in Shared Sandbox',
+        landingRoutedSandbox: '🧪 Legacy sandbox session',
         landingRoutedWorkspace: '⚡ Smart-routed to workspace: {name}',
         landingBackFleetBtn: 'Switch in Fleet',
         onboardTitle: 'Set up the Fleet home directory',
@@ -6223,7 +6158,7 @@ window.__ModuleLoader__.load({
         agentsDocMissing: 'Not written yet (created on first open)',
         openRouterSessionBtn: 'Open main workspace chat',
         initConfirmTitle: 'Confirm initialization paths',
-        initConfirmDesc: 'Confirm the Fleet control workspace, global memory, and sandbox paths before initializing.',
+        initConfirmDesc: 'Confirm the Fleet control workspace and global memory / personal assistant paths before initializing.',
         initControlRootLabel: 'Fleet control workspace',
         initGlobalMemoryLabel: 'Global memory / knowledge base path',
         initSandboxPathLabel: 'Shared sandbox workspace path',
@@ -6403,6 +6338,7 @@ window.__ModuleLoader__.load({
         launcherBootstrapAssistant: 'Setup Assistant →',
         routeLockedAssistant: '🧭 Target locked: Personal Assistant',
         routePreviewAssistant: '🧭 Cross-project planning/review — will send to: Personal Assistant',
+        routePreviewAssistantDefault: '🧭 No specific project matched — will send to: Personal Assistant',
         headerAssistantLabel: 'Personal Assistant',
         headerAssistantBadge: '🧭 Assistant',
         landingRoutedAssistant: '🧭 Routed to Personal Assistant',
@@ -6413,18 +6349,18 @@ window.__ModuleLoader__.load({
         liveFailedBadge: 'Run failed',
         assistantModelLabel: '🧭 Personal Assistant Thinking Model',
         assistantModelHint: 'Pick a stronger thinking model for Personal Assistant reviews and research, separate from the fast router.',
-        assistantModelModeAuto: 'Auto (prefer Deep)',
+        assistantModelModeAuto: 'Auto-pick profile per task (Recommended)',
         assistantModelModeProfile: 'Bind profile',
         assistantModelModeSpecific: 'Specific model',
         assistantModelModeDsh: 'Follow DSH',
-        assistantModelAutoDetail: 'Automatically prefers the Deep profile, falling back to Standard or Fleet default.',
+        assistantModelAutoDetail: 'Automatically picks the best profile for each task; falls back to Fleet default or Deep/Standard when idle.',
         assistantModelBadgeAuto: 'Auto',
         assistantModelBadgeLocked: 'Locked',
         assistantModelBadgeDsh: 'DSH Default',
         launcherModelAssistantAuto: 'Assistant',
         assistantProactivityLabel: '🌙 Silent Background Organize & Reminders',
         assistantProactivityHelpLabel: 'How it works & token cost',
-        assistantProactivityHint: 'Uses the Personal Assistant Thinking Model above. Quietly organizes recent chats and project memory (.memory/) while you are idle — saves highlights to your assistant journal and ideas to your inbox with no unread spam. Only nudges when you go off-track or leave changes uncommitted.',
+        assistantProactivityHint: 'Uses a capable thinking model while you are idle to quietly organize recent chats and project memory (.memory/), without unread spam. Only reminds you when an active item reaches its due date.',
         assistantProactivityCostHint: 'How it works & token cost: First checks for new chats or project memory (.memory/) changes at 0 token cost (skips if nothing changed). When needed, sends 1 compact summary request — typically ~2k–8k tokens (long archives are trimmed to ≤2KB excerpts).',
         assistantProactivityQuietHoursLabel: 'Quiet hours',
         assistantProactivityQuietHoursPlaceholder: '23:00-08:00',
@@ -6432,7 +6368,7 @@ window.__ModuleLoader__.load({
         assistantProactivityCadenceOff: 'Off',
         assistantProactivityCadenceWeekly: 'Weekly',
         assistantProactivityCadenceDaily: 'Daily',
-        assistantProactivityNudgeLabel: 'Remind me when off-track or changes sit uncommitted',
+        assistantProactivityNudgeLabel: 'Remind me when an active item reaches its due date',
         assistantProactivityDreamNowBtn: 'Organize now',
         assistantProactivityDreamRunning: 'Organizing…',
         assistantProactivityNeverDreamed: 'Not organized yet',
@@ -6488,6 +6424,7 @@ window.__ModuleLoader__.load({
         launcherLaunching: '正在跳转…',
         launcherDraft: '带草稿进输入框 ↗',
         launcherQuickSandbox: '直接进沙箱',
+        launcherQuickAssistant: '直接转助理',
         launcherCandidatesTitle: '命中多个候选工作区，点选一个立即出发：',
         routeLockedSandbox: '🧪 已锁定目标：临时沙箱',
         routeLockedWorkspace: '📁 已锁定目标：{name}',
@@ -6497,7 +6434,7 @@ window.__ModuleLoader__.load({
         routePreviewThinking: '🤔 智能路由判断中…',
         routePreviewByLlm: '⚡ 将发往：{name}（{reason}）',
         routePreviewUnavailable: '⚠️ 路由模型不可用，请点击上方胶囊选择工作区',
-        routePreviewSmartReady: '⚡ 出发时智能识别工作区（未命中进临时沙箱）',
+        routePreviewSmartReady: '⚡ 出发时智能识别（非具体项目事务默认转交个人助理）',
         routePreviewDegradedTag: '兜底',
         tierFast: '⚡ 快速',
         tierStandard: '● 标准',
@@ -6506,7 +6443,7 @@ window.__ModuleLoader__.load({
         tierAutoFollow: '跟随路由建议',
         settingsRoutingSection: '智能路由与模型',
         routingEnabledLabel: '启用快速模型智能路由',
-        routingEnabledHint: '输入达到触发字数且停手 750ms 后自动预热判断所属工作区；未命中或异常时平滑进入临时沙箱。',
+        routingEnabledHint: '输入达到触发字数且停手 750ms 后自动预热判断所属项目；非具体项目事务平滑转交个人助理。',
         routingLlmUnavailableHint: '当前宿主未暴露 LLM 服务，将降级为工作区名称直配。',
         routingTierUseDefault: '使用 DSH 默认模型',
         routingRouterModelLabel: '路由判断模型',
@@ -6581,11 +6518,11 @@ window.__ModuleLoader__.load({
         dockRemoveRecent: '从快捷条移出',
         dockJumpedHint: '已为你打开新会话：',
         dockJumpTargetBtn: '进入目标会话 →',
-        headerSandboxLabel: '临时沙箱',
-        headerSandboxBadge: '🧪 临时沙箱',
+        headerSandboxLabel: '历史沙箱',
+        headerSandboxBadge: '🧪 历史沙箱',
         headerMainLabel: 'Fleet 主工作区',
         headerHomeTitle: '返回 Fleet 主控台',
-        landingRoutedSandbox: '🧪 未命中具体项目，已进入「临时沙箱」',
+        landingRoutedSandbox: '🧪 历史沙箱会话',
         landingRoutedWorkspace: '⚡ 已智能路由至「{name}」',
         landingBackFleetBtn: '回主台重选',
         onboardTitle: '初始化 Fleet 主目录',
@@ -6739,7 +6676,7 @@ window.__ModuleLoader__.load({
         agentsDocMissing: '尚未写入（首次打开时自动创建）',
         openRouterSessionBtn: '打开主工作区对话',
         initConfirmTitle: '首次启用路径确认',
-        initConfirmDesc: '请确认 Fleet 主工作区、全局通用记忆与统一沙箱路径，确认后将初始化目录结构。',
+        initConfirmDesc: '请确认 Fleet 主工作区与全局记忆 / 个人助理路径，确认后将初始化目录结构。',
         initControlRootLabel: 'Fleet 主工作区路径',
         initGlobalMemoryLabel: '全局通用记忆 / 本地知识库路径',
         initSandboxPathLabel: '统一沙箱工作区路径',
@@ -6915,6 +6852,7 @@ window.__ModuleLoader__.load({
         launcherBootstrapAssistant: '一键建档 →',
         routeLockedAssistant: '🧭 已锁定目标：个人助理',
         routePreviewAssistant: '🧭 全局盘点与评审 — 将前往：个人助理',
+        routePreviewAssistantDefault: '🧭 未命中具体项目，将交由：个人助理',
         headerAssistantLabel: '个人助理',
         headerAssistantBadge: '🧭 个人助理',
         landingRoutedAssistant: '🧭 已路由至「个人助理」',
@@ -6925,18 +6863,18 @@ window.__ModuleLoader__.load({
         liveFailedBadge: '执行异常',
         assistantModelLabel: '🧭 个人助理思考模型',
         assistantModelHint: '给个人助理单独指定一个更擅长思考的模型，用于跨项目排优先级、复盘和调研；不影响路由小模型。',
-        assistantModelModeAuto: '自动推荐（优先深度）',
+        assistantModelModeAuto: '随任务自动选档案（推荐）',
         assistantModelModeProfile: '绑定档案',
         assistantModelModeSpecific: '具体模型',
         assistantModelModeDsh: '跟随 DSH',
-        assistantModelAutoDetail: '自动优先选用「深度攻坚」档案，未配置时顺延至「日常主力」或 Fleet 兜底默认。',
-        assistantModelBadgeAuto: '自动推荐',
+        assistantModelAutoDetail: '会根据每次任务自动选最合适的模型档案；无路由输入时顺延至 Fleet 默认或「深度攻坚 / 日常主力」。',
+        assistantModelBadgeAuto: '自动选型',
         assistantModelBadgeLocked: '已指定',
         assistantModelBadgeDsh: '跟随 DSH',
         launcherModelAssistantAuto: '个人助理',
         assistantProactivityLabel: '🌙 后台静默整理与提醒',
         assistantProactivityHelpLabel: '查看运行逻辑与 Token 耗费说明',
-        assistantProactivityHint: '直接复用上方「🧭 个人助理思考模型」。你空闲时悄悄整理最近的对话和各项目的项目记忆（.memory/），把进展记进助理纪要、把零散想法收进待办灵感池，不弹窗、不制造多余未读；只有连续跑偏或改动很久没提交时才会提醒你。',
+        assistantProactivityHint: '你空闲时复用思考能力更强的模型悄悄整理最近的对话和项目记忆（.memory/），不弹窗、不制造多余未读；仅在有明确期限的待办事项到期或逾期时才会提醒你。',
         assistantProactivityCostHint: '怎么跑与耗多少额度：每轮先免费检查是否有新对话或项目记忆（.memory/）变动（没变化直接跳过，0 消耗）；有变化时只挑摘要和讨论要点发 1 次后台请求，通常约 2千–8千 Token（单篇长记录会自动裁成 2KB 内摘要）。',
         assistantProactivityQuietHoursLabel: '免打扰时段',
         assistantProactivityQuietHoursPlaceholder: '23:00-08:00',
@@ -6944,7 +6882,7 @@ window.__ModuleLoader__.load({
         assistantProactivityCadenceOff: '关闭',
         assistantProactivityCadenceWeekly: '每周一次',
         assistantProactivityCadenceDaily: '每天一次',
-        assistantProactivityNudgeLabel: '连续跑偏或改动很久没提交时提醒我',
+        assistantProactivityNudgeLabel: '当待办事项临近或超过期限时提醒我',
         assistantProactivityDreamNowBtn: '立即静默整理',
         assistantProactivityDreamRunning: '整理中…',
         assistantProactivityNeverDreamed: '还没有整理过',

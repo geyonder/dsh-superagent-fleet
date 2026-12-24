@@ -211,13 +211,14 @@ test('Router 瘦身与统一可复用沙箱工作区路由 + HTTP 路由集成',
   const dirText = service.readRouterDirectorySection(mainCtx);
   assert.match(dirText, /Fleet 路由名录/);
   assert.match(dirText, /Project A/);
-  assert.match(dirText, /统一沙箱工作区/);
+  assert.match(dirText, /个人助理工作区/);
   assert.equal(service.readRouterDirectorySection(otherCtx), '');
 
-  // 无归属重任务落入统一沙箱工作区
+  // 旧 useSandbox: true 静默转发至个人助理
   const d1 = await service.launchSession({ text: '做个临时性能基准测试', useSandbox: true });
   assert.equal(d1.ok, true);
-  assert.equal(d1.workspaceName, 'fleet-sandbox');
+  assert.equal(d1.isAssistant, true);
+  assert.equal(d1.workspaceName, '个人助理');
 
   // HTTP 路由 smoke：bootstrap/preview & adopt-preview
   const routes = buildRouteTable(service);

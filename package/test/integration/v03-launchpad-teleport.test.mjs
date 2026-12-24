@@ -259,21 +259,21 @@ test('专家 Bot 校验、未知意图沙箱兜底、歧义返回 candidates', a
   assert.equal(okExpert.mode, 'session');
   assert.equal(await service.isBotSummonedInSession(okExpert.sessionId, expert.id), true);
 
-  // 明显无归属提问自动进 fleet-sandbox
+  // 无项目归属提问自动进入个人助理（二元模型）
   const sb = await service.launchSession({ text: '帮我查一下明年端午节是星期几' });
   assert.equal(sb.ok, true);
   assert.equal(sb.mode, 'session');
-  assert.equal(sb.isSandbox, true);
-  assert.equal(sb.workspaceName, 'fleet-sandbox');
+  assert.equal(sb.isAssistant, true);
+  assert.equal(sb.workspaceName, '个人助理');
 
-  // 2. LLM 不可用且双同名关键词触发 candidates 澄清；低置信度则平滑直进沙箱
+  // 2. LLM 不可用且双同名关键词触发 candidates 澄清；低置信度则平滑直进个人助理
   const wsResearchV2 = path.join(scratch, 'my-deep-research-v2');
   await mkdir(wsResearchV2, { recursive: true });
   await registry.create(wsResearchV2, 'my-deep-research-v2');
   const ambigLowConf = await service.launchSession({ text: '打开 research 看一下进度' });
   assert.equal(ambigLowConf.ok, true);
   assert.equal(ambigLowConf.mode, 'session');
-  assert.equal(ambigLowConf.isSandbox, true, '低置信度不再弹 candidates 拦住用户，直接进沙箱');
+  assert.equal(ambigLowConf.isAssistant, true, '低置信度不再弹 candidates 拦住用户，直接进个人助理');
 
   const noLlmColEnv = await setupEnv(t, { getLlm: () => null });
   const wsResearchCol = path.join(noLlmColEnv.scratch, 'my-deep-research-v2');
@@ -283,7 +283,7 @@ test('专家 Bot 校验、未知意图沙箱兜底、歧义返回 candidates', a
   assert.equal(ambig.ok, true);
   assert.equal(ambig.mode, 'candidates');
   assert.ok(ambig.candidates.some((c) => c.workspaceId === 'ws-research'));
-  assert.ok(ambig.candidates.some((c) => c.workspaceId === 'sandbox'));
+  assert.ok(ambig.candidates.some((c) => c.workspaceId === 'assistant'));
 });
 
 test('同工作区支持多会话并发，不存在 WORKSPACE_BUSY 阻塞', async (t) => {
@@ -416,8 +416,22 @@ test('panelHome 返回已完成会话与沙箱会话且 launchSession 附带 mat
   const rLlm = await service.launchSession({ text: '推进 arXiv API 重试退避' });
   assert.equal(rLlm.matchReason, 'llm');
   const rSandbox = await service.launchSession({ text: '帮我查一个无关的临时日期' });
-  assert.equal(rSandbox.isSandbox, true);
-  assert.equal(rSandbox.matchReason, 'sandbox');
+  assert.equal(rSandbox.isAssistant, true);
+  assert.equal(rSandbox.matchReason, 'assistant');
+
+  // 历史沙箱目录里的旧会话仍可在 panelHome() 中查看
+  const oldSandboxPath = service.home.effectiveSandboxPath(await service.home.readSettings());
+  const legacySbSess = await sessions.create({ cwd: oldSandboxPath });
+  const legacySbEntry = sessions.store.get(legacySbSess.sessionId);
+  legacySbEntry.blank = false;
+  legacySbEntry.running = false;
+  legacySbEntry.events.push({
+    event: {
+      seq: 1,
+      type: 'assistant/message',
+      data: { message: { content: [{ type: 'text', text: '历史沙箱回复' }] } },
+    },
+  });
 
   // 将上面跑起来的两个会话标记为已跑完（idle）并带出一条回复摘要
   for (const sid of [rLlm.sessionId, rSandbox.sessionId]) {
@@ -444,18 +458,19 @@ test('panelHome 返回已完成会话与沙箱会话且 launchSession 附带 mat
   assert.equal(home.activeSessions[0].running, true);
   const completedIds = home.activeSessions.filter((s) => !s.running && !s.waitingUser).map((s) => s.sessionId);
   assert.ok(completedIds.includes(rLlm.sessionId), '应保留已完成项目会话');
-  assert.ok(completedIds.includes(rSandbox.sessionId), '应保留已完成沙箱会话');
-  const sandboxRow = home.activeSessions.find((s) => s.sessionId === rSandbox.sessionId);
+  assert.ok(completedIds.includes(rSandbox.sessionId), '应保留已完成个人助理会话');
+  assert.ok(completedIds.includes(legacySbSess.sessionId), '应保留历史沙箱会话供回看');
+  const sandboxRow = home.activeSessions.find((s) => s.sessionId === legacySbSess.sessionId);
   assert.equal(sandboxRow.isSandbox, true);
-  assert.match(sandboxRow.lastSummary, /已完成处理/);
+  assert.match(sandboxRow.lastSummary, /历史沙箱回复/);
 });
 
 test('LLM 路由器平滑沙箱兜底、数字编号识别、工作区路由配置与诊断', async (t) => {
-  // 1. 路由不可用时：无名称命中不再拦路弹 candidates，直接进沙箱并标 routerDegraded；名称命中退回 fallback
+  // 1. 路由不可用时：无名称命中不再拦路弹 candidates，直接进个人助理并标 routerDegraded；名称命中退回 fallback
   const noLlmEnv = await setupEnv(t, { getLlm: () => null });
   const sbDirect = await noLlmEnv.service.launchSession({ text: '做点通用分析' });
   assert.equal(sbDirect.mode, 'session');
-  assert.equal(sbDirect.isSandbox, true);
+  assert.equal(sbDirect.isAssistant, true);
   assert.equal(sbDirect.routerDegraded, true);
   assert.equal(sbDirect.routerError, 'llm_unavailable');
 
@@ -465,19 +480,19 @@ test('LLM 路由器平滑沙箱兜底、数字编号识别、工作区路由配�
   assert.equal(fbName.matchReason, 'fallback');
   assert.equal(fbName.routerDegraded, true);
 
-  // 关闭 AI 路由开关 → 正常走沙箱，不算降级异常
+  // 关闭 AI 路由开关 → 正常走个人助理，不算降级异常
   await noLlmEnv.service.updateSettings({ modelRouting: { routerEnabled: false } });
   const disabledRoute = await noLlmEnv.service.routeIntent({ text: '做点通用分析' });
-  assert.equal(disabledRoute.kind, 'sandbox');
+  assert.equal(disabledRoute.kind, 'assistant');
   assert.equal(disabledRoute.source, 'disabled');
   assert.equal(Boolean(disabledRoute.routerDegraded), false);
 
-  // 2. 低置信度 (< 0.5) 平滑进沙箱并记录 lowConfidence
+  // 2. 低置信度 (< 0.5) 平滑进个人助理并记录 lowConfidence
   const lowConfEnv = await setupEnv(t, {
     getLlm: () => makeFakeLlm({ target: 1, tier: 'standard', confidence: 0.35, reason: '不确定' }),
   });
   const lowRes = await lowConfEnv.service.routeIntent({ text: '修一下那个地方' });
-  assert.equal(lowRes.kind, 'sandbox');
+  assert.equal(lowRes.kind, 'assistant');
   assert.equal(lowRes.lowConfidence, true);
 
   // 3. 工作区路由配置（名片 + 别名 + 话题 + 档位）+ 密钥拦截 + 数字编号路由 + 诊断
@@ -732,8 +747,8 @@ test('single-flight 连坐：preview abort 时 launch 侧收到带 routerCode �
   ]);
   assert.equal(previewResp.ok, false);
   assert.equal(sawAbort, true);
-  // launch 侧 abort 后平滑降级，且 routerErrorCode 应是 LLM_ABORTED 而非 LLM_CALL_ERROR。
-  assert.equal(launchRes.isSandbox, true);
+  // launch 侧 abort 后平滑降级到个人助理，且 routerErrorCode 应是 LLM_ABORTED 而非 LLM_CALL_ERROR。
+  assert.equal(launchRes.isAssistant, true);
   const logRaw = await (await import('node:fs/promises')).readFile(
     path.join(env.service.controlRoot, 'routing', 'route-log.jsonl'),
     'utf8',

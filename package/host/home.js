@@ -12,6 +12,7 @@ import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ASSISTANT_AGENTS_DOC_VERSION } from './templates.js';
+import { migrateLegacyAssistantMemoryIfNeeded } from './assistant-memory.js';
 
 const LEGACY_SEGMENTS = path.join('workspaces', '00-superagent-fleet');
 export const SETTINGS_VERSION = 1;
@@ -32,7 +33,8 @@ export const BOT_KINDS = Object.freeze(['project', 'expert']);
 // v14 = 2026-11-28 智能路由升级：fleet_jump 支持可选模型档位 tier 与 candidates 二次确认。
 // v15 = 2026-11-28（夜）Bot 统一抽象与按需召唤：fleet_jump 支持 bot_ids（项目/专家统一召唤），
 // 新增 fleet_bot_read（L0 轻指针 + 按需读取）与跨会话保守记忆提案写回。
-export const AGENTS_DOC_VERSION = 15;
+// v16 = 2026-12-24 二元模型重构：取消独立临时沙箱，非单仓事务统一交由个人助理承接。
+export const AGENTS_DOC_VERSION = 16;
 
 // ---------- 记忆模型 v2（第三阶段 P3-1 / D-031）----------
 // 四类：rule（它遵守的规则）/ profile（它对项目的了解）/ experience（它做过的事）/ belief（它的判断）。
@@ -648,8 +650,7 @@ export class FleetHome {
     const curSettings = settings ?? await this.readSettings();
     const dir = this.effectiveAssistantPath(curSettings);
     const memDir = path.join(dir, '.memory');
-    await mkdir(memDir, { recursive: true });
-    await mkdir(path.join(memDir, 'journal'), { recursive: true });
+    const migration = await migrateLegacyAssistantMemoryIfNeeded(dir, { now: this.now() });
 
     const agentsFile = path.join(dir, 'AGENTS.md');
     let agentsWritten = false;
@@ -694,6 +695,8 @@ export class FleetHome {
     return {
       dir,
       memoryDir: memDir,
+      scratchDir: migration.scratchDir,
+      migratedFiles: migration.migratedFiles,
       agentsPath: agentsFile,
       agentsWritten,
       agentsUpgraded,

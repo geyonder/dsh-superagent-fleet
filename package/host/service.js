@@ -29,6 +29,7 @@ import {
 } from './templates.js';
 import { FleetRecallIndex } from './recall-index.js';
 import { AssistantDreamer, parsePendingPrepItems } from './assistant-dreamer.js';
+import { AssistantMemoryStore } from './assistant-memory.js';
 import {
   FleetServiceError,
   atomicWriteAbs,
@@ -140,7 +141,7 @@ function workspaceCandidateNames(w) {
 export function resolveSmartRoute({ text, workspaces = [], forceSelect = false } = {}) {
   const cleanText = String(text ?? '').trim();
   if (!cleanText) {
-    return { kind: 'sandbox', isPureNav: true, matchReason: 'sandbox' };
+    return { kind: 'assistant', isPureNav: true, matchReason: 'assistant' };
   }
   const normInput = normSlug(cleanText);
   const directHits = workspaces.filter((w) => workspaceCandidateNames(w).some((name) => {
@@ -164,13 +165,15 @@ export function resolveSmartRoute({ text, workspaces = [], forceSelect = false }
           workspaceId: w.id,
           workspaceName: w.title || baseNameOfPath(w.path),
           routingProfile: w.routingProfile ?? '',
+          isAssistant: false,
           isSandbox: false,
         })),
         {
-          workspaceId: 'sandbox',
-          workspaceName: '临时沙箱 (fleet-sandbox)',
-          routingProfile: '无特定项目归属的临时对话与脚本',
-          isSandbox: true,
+          workspaceId: 'assistant',
+          workspaceName: '个人助理',
+          routingProfile: '日常对话、跨项目整理与临时实验',
+          isAssistant: true,
+          isSandbox: false,
         },
       ],
     };
@@ -221,6 +224,7 @@ export function resolveEffectiveSessionModel({
   isSandbox = false,
   isAssistant = false,
   assistantSettings = null,
+  preferThinkingFallback = false,
   explicitModel = null,
   explicitProfileId = null,
   explicitTier = null,
@@ -283,12 +287,13 @@ export function resolveEffectiveSessionModel({
     }
   }
 
-  // 2c. 个人助理专属思考模型（仅在 isAssistant === true 时生效，不与普通项目固定模型混淆）
-  if (isAssistant) {
-    const asstCfg = assistantSettings?.model && typeof assistantSettings.model === 'object'
-      ? assistantSettings.model
-      : { mode: 'auto' };
-    if (asstCfg.mode === 'model') {
+  // 2c. 个人助理手动锁定模型（mode === 'auto' 时放开给下方模型档案路由决定）
+  const asstMode = isAssistant
+    ? (assistantSettings?.model?.mode || 'auto')
+    : null;
+  if (isAssistant && asstMode !== 'auto') {
+    const asstCfg = assistantSettings.model;
+    if (asstMode === 'model') {
       const asstSlot = normalizeModelSlot(asstCfg.model);
       if (asstSlot) {
         return {
@@ -300,10 +305,10 @@ export function resolveEffectiveSessionModel({
           source: 'assistant-model',
         };
       }
-    } else if (asstCfg.mode === 'profile' && asstCfg.profileId) {
+    } else if (asstMode === 'profile' && asstCfg.profileId) {
       const hit = packProfile(byId.get(asstCfg.profileId), 'assistant-profile');
       if (hit) return hit;
-    } else if (asstCfg.mode === 'dsh') {
+    } else if (asstMode === 'dsh') {
       return {
         slot: null,
         profileId: null,
@@ -312,14 +317,6 @@ export function resolveEffectiveSessionModel({
         tier: null,
         source: 'dsh-default',
       };
-    } else {
-      for (const pid of ['deep', 'standard']) {
-        const p = byId.get(pid);
-        if (p && p.enabled !== false) {
-          const hit = packProfile(p, 'assistant-profile');
-          if (hit) return hit;
-        }
-      }
     }
   }
 
@@ -362,7 +359,7 @@ export function resolveEffectiveSessionModel({
     }
   }
 
-  // 4. 路由器智能匹配（仅在 tieringEnabled 开启时生效）
+  // 4. 路由器智能匹配（对普通项目与 mode==='auto' 的个人助理统一生效）
   if (tieringEnabled) {
     if (typeof routedProfileId === 'string' && routedProfileId.trim()) {
       const p = byId.get(routedProfileId.trim());
@@ -392,7 +389,18 @@ export function resolveEffectiveSessionModel({
     }
   }
 
-  // 5. Fleet 全局兜底默认模型（消灭 DSH 上一个模型盲盒，不受 tieringEnabled 限制）
+  // 4.5 后台静默整理无路由输入时，优先使用思考能力更强的档案
+  if (isAssistant && preferThinkingFallback) {
+    for (const pid of ['deep', 'standard']) {
+      const p = byId.get(pid);
+      if (p && p.enabled !== false) {
+        const hit = packProfile(p, 'assistant-profile');
+        if (hit) return hit;
+      }
+    }
+  }
+
+  // 5. Fleet 全局兜底默认模型（不受 tieringEnabled 限制）
   const def = mr.defaultModel;
   if (def && typeof def === 'object') {
     if (def.mode === 'profile' && def.profileId) {
@@ -413,6 +421,17 @@ export function resolveEffectiveSessionModel({
     }
   }
 
+  // 5.5 个人助理自动模式且未设 Fleet 兜底时，回退至 deep / standard 档案
+  if (isAssistant && asstMode === 'auto') {
+    for (const pid of ['deep', 'standard']) {
+      const p = byId.get(pid);
+      if (p && p.enabled !== false) {
+        const hit = packProfile(p, 'assistant-profile');
+        if (hit) return hit;
+      }
+    }
+  }
+
   // 6. 显式跟随 DSH 当前默认
   return {
     slot: null,
@@ -426,10 +445,10 @@ export function resolveEffectiveSessionModel({
 
 function buildRouterDiagnosis({ result, routerEnabled, llmAvailable }) {
   if (!routerEnabled) {
-    return '已关闭 AI 智能路由，当前仅使用名称/别名直达与沙箱兜底。';
+    return '已关闭 AI 智能路由，当前仅使用名称/别名直达与个人助理兜底。';
   }
   if (!llmAvailable) {
-    return '当前 DSH 宿主未暴露 LLM 服务，未命中名称时将直接进入临时沙箱。';
+    return '当前 DSH 宿主未暴露 LLM 服务，未命中名称时将直接进入个人助理。';
   }
   const code = result?.routerErrorCode ?? null;
   if (code === 'LLM_MAX_TOKENS_REASONING') {
@@ -442,7 +461,7 @@ function buildRouterDiagnosis({ result, routerEnabled, llmAvailable }) {
     return '模型未按 JSON 格式返回结果，建议更换指令遵循更稳的快速模型。';
   }
   if (result?.routerDegraded) {
-    return `路由模型调用异常（${result.routerError ?? '未知错误'}），已自动降级沙箱兜底。`;
+    return `路由模型调用异常（${result.routerError ?? '未知错误'}），已自动转交个人助理。`;
   }
   if (Number.isFinite(result?.latencyMs) && result.latencyMs >= 3500) {
     return '路由成功但耗时较长（超过 3.5 秒），建议单独指定轻量快速模型以获得无感预热体验。';
@@ -479,6 +498,7 @@ export class SuperagentFleetService {
     this.#routerDirectoryKey = '';
     this.#assistantBriefingCache = { text: '', updatedAt: 0 };
     this.#recallIndex = new FleetRecallIndex(this);
+    this.#assistantMemory = new AssistantMemoryStore(this);
     this.#assistantDreamer = new AssistantDreamer(this);
     this.#lastUserActivityAtMs = this.now().getTime();
     this.#assistantBgTimer = null;
@@ -513,6 +533,7 @@ export class SuperagentFleetService {
   #botGrants;
   #lastRouterDiagnostic;
   #assistantRootCache;
+  #assistantMemory;
   #assistantDreamer;
   #lastUserActivityAtMs;
   #assistantBgTimer;
@@ -527,6 +548,14 @@ export class SuperagentFleetService {
 
   getRecallIndex() {
     return this.#recallIndex;
+  }
+
+  getAssistantMemoryStore() {
+    return this.#assistantMemory;
+  }
+
+  getAssistantForgottenStore() {
+    return this.#assistantMemory.forgottenStore;
   }
 
   markInternalSession(sessionId) {
@@ -706,6 +735,7 @@ export class SuperagentFleetService {
   async bootstrapPreview() {
     const settings = await this.home.readSettings();
     const globalMemoryRoot = this.home.effectiveGlobalMemoryRoot(settings);
+    const assistantWorkspacePath = this.home.effectiveAssistantPath(settings);
     const sandboxWorkspacePath = this.home.effectiveSandboxPath(settings);
     return {
       ok: true,
@@ -714,12 +744,12 @@ export class SuperagentFleetService {
       current: {
         controlRoot: this.controlRoot,
         globalMemoryRoot,
+        assistantWorkspacePath,
         sandboxWorkspacePath,
       },
       willCreate: [
         { path: this.controlRoot, role: 'Fleet 主工作区（控制目录、AGENTS.md、设置与 Bot 注册卡）' },
-        { path: globalMemoryRoot, role: '全局通用记忆 / 本地知识库（跨项目专家记忆与个人规则）' },
-        { path: sandboxWorkspacePath, role: '统一可复用沙箱工作区（无明确工作区归属的临时对话与杂活）' },
+        { path: globalMemoryRoot, role: '全局记忆与个人助理目录（assistant/ 含 4 层活记忆与 scratch/ 临时实验隔离目录）' },
       ],
     };
   }
@@ -753,20 +783,15 @@ export class SuperagentFleetService {
       createMemoryFiles: true,
       now: this.now(),
     });
-    await mkdir(effSandbox, { recursive: true });
-    let sandboxWorkspace = null;
-    if (this.workspaceRegistry && typeof this.workspaceRegistry.create === 'function') {
-      try {
-        sandboxWorkspace = await this.workspaceRegistry.create(effSandbox, 'fleet-sandbox');
-      } catch { /* 沙箱注册失败不阻断 */ }
-    }
+    const assistantWorkspace = await this.#ensureAssistantWorkspace(next).catch(() => null);
     const baseResult = await this.bootstrap();
     return {
       ...baseResult,
       initializedConfirmed: true,
       globalMemoryRoot: effGlobal,
+      assistantWorkspacePath: this.home.effectiveAssistantPath(next),
+      assistantWorkspace,
       sandboxWorkspacePath: effSandbox,
-      sandboxWorkspace,
     };
   }
 
@@ -1293,12 +1318,15 @@ export class SuperagentFleetService {
     for (const id of ids) {
       if (!id || seen.has(id)) continue;
       seen.add(id);
-      if (id === 'sandbox') {
+      if (id === 'assistant' || id === 'sandbox') {
+        if (seen.has('__assistant_added')) continue;
+        seen.add('__assistant_added');
         list.push({
-          workspaceId: 'sandbox',
-          workspaceName: '临时沙箱 (fleet-sandbox)',
-          routingProfile: '无特定项目归属的临时对话与脚本',
-          isSandbox: true,
+          workspaceId: 'assistant',
+          workspaceName: '个人助理',
+          routingProfile: '日常对话、跨项目整理与临时实验',
+          isAssistant: true,
+          isSandbox: false,
         });
       } else {
         const w = byId.get(id);
@@ -1307,16 +1335,18 @@ export class SuperagentFleetService {
           workspaceId: w.id,
           workspaceName: w.title || baseNameOfPath(w.path),
           routingProfile: w.routingProfile ?? '',
+          isAssistant: false,
           isSandbox: false,
         });
       }
     }
-    if (!seen.has('sandbox')) {
+    if (!seen.has('__assistant_added')) {
       list.push({
-        workspaceId: 'sandbox',
-        workspaceName: '临时沙箱 (fleet-sandbox)',
-        routingProfile: '无特定项目归属的临时对话与脚本',
-        isSandbox: true,
+        workspaceId: 'assistant',
+        workspaceName: '个人助理',
+        routingProfile: '日常对话、跨项目整理与临时实验',
+        isAssistant: true,
+        isSandbox: false,
       });
     }
     return list;
@@ -1363,15 +1393,15 @@ export class SuperagentFleetService {
 
     if (!cleanText) {
       return attachModelInfo({
-        kind: 'sandbox',
-        workspaceId: 'sandbox',
-        workspaceName: 'fleet-sandbox',
+        kind: 'assistant',
+        workspaceId: 'assistant',
+        workspaceName: '个人助理',
         isPureNav: true,
         tier: null,
         confidence: 1,
         reason: '',
         source: 'name',
-        matchReason: 'sandbox',
+        matchReason: 'assistant',
       });
     }
 
@@ -1388,13 +1418,20 @@ export class SuperagentFleetService {
 
     const profilesSig = activeProfiles.map((p) => `${p.id}:${p.name}:${p.whenToUse}`).join('|');
 
-    // 0. 已锁定工作区、沙箱或个人助理：解耦工作区识别
+    // 0. 已锁定目标（项目工作区或个人助理；旧 lockedSandbox/sandbox 静默转发至个人助理）
     const hasLockedTarget = lockedSandbox === true
       || lockedAssistant === true
       || (typeof lockedWorkspaceId === 'string' && lockedWorkspaceId.trim().length > 0);
     if (hasLockedTarget) {
-      if (lockedAssistant === true || lockedWorkspaceId === 'assistant') {
-        return attachModelInfo({
+      const isAssistantLocked = lockedAssistant === true
+        || lockedSandbox === true
+        || lockedWorkspaceId === 'assistant'
+        || lockedWorkspaceId === 'sandbox';
+      const lockedWs = !isAssistantLocked
+        ? userWorkspaces.find((w) => w.id === lockedWorkspaceId)
+        : null;
+      const baseRes = isAssistantLocked || !lockedWs
+        ? {
           kind: 'assistant',
           workspaceId: 'assistant',
           workspaceName: '个人助理',
@@ -1404,23 +1441,6 @@ export class SuperagentFleetService {
           reason: '个人助理',
           source: 'locked',
           matchReason: 'assistant',
-        });
-      }
-      const isSandbox = lockedSandbox === true || lockedWorkspaceId === 'sandbox';
-      const lockedWs = !isSandbox
-        ? userWorkspaces.find((w) => w.id === lockedWorkspaceId)
-        : null;
-      const baseRes = isSandbox || !lockedWs
-        ? {
-          kind: 'sandbox',
-          workspaceId: 'sandbox',
-          workspaceName: 'fleet-sandbox',
-          isPureNav: false,
-          tier: null,
-          confidence: 1,
-          reason: '',
-          source: 'locked',
-          matchReason: 'sandbox',
         }
         : {
           kind: 'workspace',
@@ -1435,26 +1455,33 @@ export class SuperagentFleetService {
           matchReason: 'explicit',
         };
 
-      // 工作区已有固定模型/档案策略 → 0ms 直接返回，不调 LLM
-      const preResolved = resolveEffectiveSessionModel({
-        modelRouting: mr,
-        targetWorkspaceId: baseRes.kind === 'workspace' ? baseRes.workspaceId : null,
-        isSandbox: baseRes.kind === 'sandbox',
-      });
-      if (preResolved.source === 'workspace-model' || preResolved.source === 'workspace-profile') {
-        return {
-          ...baseRes,
-          tier: preResolved.tier,
-          profileId: preResolved.profileId,
-          profileName: preResolved.profileName,
-          profileIcon: preResolved.profileIcon,
-          resolvedModel: preResolved.slot,
-          modelSource: preResolved.source,
-          reason: '工作区固定模型',
-        };
+      // 目标已有固定模型策略（项目固定模型/档案，或个人助理手动锁定 model/profile/dsh）→ 0ms 直接返回
+      if (baseRes.kind === 'assistant') {
+        const asstMode = settings.assistant?.model?.mode || 'auto';
+        if (asstMode !== 'auto') {
+          return attachModelInfo({ ...baseRes, reason: '个人助理固定模型' });
+        }
+      } else {
+        const preResolved = resolveEffectiveSessionModel({
+          modelRouting: mr,
+          targetWorkspaceId: baseRes.workspaceId,
+          isSandbox: false,
+        });
+        if (preResolved.source === 'workspace-model' || preResolved.source === 'workspace-profile') {
+          return {
+            ...baseRes,
+            tier: preResolved.tier,
+            profileId: preResolved.profileId,
+            profileName: preResolved.profileName,
+            profileIcon: preResolved.profileIcon,
+            resolvedModel: preResolved.slot,
+            modelSource: preResolved.source,
+            reason: '工作区固定模型',
+          };
+        }
       }
 
-      // 关闭路由或未启用档案自动选择或无可用档案 → 0ms 返回 Fleet 兜底默认
+      // 关闭路由或未启用档案自动选择或无可用档案 → 0ms 返回兜底默认
       if (!routerEnabled || !tieringActive) {
         return attachModelInfo({ ...baseRes, source: routerEnabled ? 'locked' : 'disabled' });
       }
@@ -1622,15 +1649,15 @@ export class SuperagentFleetService {
         };
       }
       return attachModelInfo({
-        kind: 'sandbox',
-        workspaceId: 'sandbox',
-        workspaceName: 'fleet-sandbox',
+        kind: 'assistant',
+        workspaceId: 'assistant',
+        workspaceName: '个人助理',
         isPureNav: false,
         tier: null,
         confidence: 1,
         reason: '',
         source: 'disabled',
-        matchReason: 'sandbox',
+        matchReason: 'assistant',
       });
     }
 
@@ -1704,34 +1731,19 @@ export class SuperagentFleetService {
             latencyMs: llmRes.latencyMs ?? null,
           };
 
-          if (llmRes.workspaceId === 'assistant' && llmRes.confidence >= 0.5) {
+          if (llmRes.confidence < 0.5 || llmRes.workspaceId === 'assistant' || llmRes.workspaceId === 'sandbox') {
+            const isLow = llmRes.confidence < 0.5;
             return attachModelInfo({
               kind: 'assistant',
               workspaceId: 'assistant',
               workspaceName: '个人助理',
-              isPureNav: isStrictlyPureNavigation(cleanText, ['个人助理', '助理', 'assistant']),
+              isPureNav: !isLow && isStrictlyPureNavigation(cleanText, ['个人助理', '助理', 'assistant']),
               tier: tieringActive ? llmRes.tier : null,
               confidence: llmRes.confidence,
               reason: llmRes.reason,
+              ...(isLow ? { lowConfidence: true } : {}),
               source: 'llm',
               matchReason: 'assistant',
-              latencyMs: llmRes.latencyMs,
-              cached: Boolean(llmRes.cached),
-            }, { routedProfileId: llmRes.profileId, routedTier: llmRes.tier });
-          }
-
-          if (llmRes.confidence < 0.5 || llmRes.workspaceId === 'sandbox') {
-            return attachModelInfo({
-              kind: 'sandbox',
-              workspaceId: 'sandbox',
-              workspaceName: 'fleet-sandbox',
-              isPureNav: false,
-              tier: tieringActive ? llmRes.tier : null,
-              confidence: llmRes.confidence,
-              reason: llmRes.reason,
-              lowConfidence: llmRes.confidence < 0.5,
-              source: 'llm',
-              matchReason: 'sandbox',
               latencyMs: llmRes.latencyMs,
               cached: Boolean(llmRes.cached),
             }, { routedProfileId: llmRes.profileId, routedTier: llmRes.tier });
@@ -1811,15 +1823,15 @@ export class SuperagentFleetService {
       };
     }
     return attachModelInfo({
-      kind: 'sandbox',
-      workspaceId: 'sandbox',
-      workspaceName: 'fleet-sandbox',
+      kind: 'assistant',
+      workspaceId: 'assistant',
+      workspaceName: '个人助理',
       isPureNav: false,
       tier: null,
       confidence: 0,
       reason: '',
       source: 'fallback',
-      matchReason: 'sandbox',
+      matchReason: 'assistant',
       routerDegraded: true,
       routerError: routerErrMsg ?? 'router_unavailable',
       routerErrorCode: routerErrCode ?? 'ROUTER_UNAVAILABLE',
@@ -1954,7 +1966,13 @@ export class SuperagentFleetService {
     let routedProviderCode = null;
     let workspaceExplicitlyLocked = false;
 
-    if (useAssistant === true || workspaceId === 'assistant') {
+    // 二元模型：旧 useSandbox / workspaceId === 'sandbox' 一律静默转发至个人助理
+    const forwardToAssistant = useAssistant === true
+      || useSandbox === true
+      || workspaceId === 'assistant'
+      || workspaceId === 'sandbox';
+
+    if (forwardToAssistant) {
       workspaceExplicitlyLocked = !preRouted;
       target = await this.#ensureAssistantWorkspace(settings);
       targetCandidateNames = ['个人助理', '助理', 'assistant'];
@@ -1962,18 +1980,6 @@ export class SuperagentFleetService {
       isPureNav = cleanText.length === 0
         || (Boolean(preRouted?.isPureNav) && isStrictlyPureNavigation(cleanText, targetCandidateNames));
       matchReason = typeof preRouted?.matchReason === 'string' ? preRouted.matchReason : 'assistant';
-      if (preRouted?.routerDegraded) {
-        routerDegraded = true;
-        routerError = preRouted.routerError ?? null;
-        routedErrorCode = preRouted.routerErrorCode ?? null;
-      }
-      if (typeof preRouted?.source === 'string') routedSource = preRouted.source;
-      if (Number.isFinite(preRouted?.latencyMs)) routedLatencyMs = preRouted.latencyMs;
-    } else if (useSandbox === true || workspaceId === 'sandbox') {
-      workspaceExplicitlyLocked = !preRouted;
-      target = await this.#ensureSandboxWorkspace(settings);
-      isPureNav = cleanText.length === 0;
-      matchReason = typeof preRouted?.matchReason === 'string' ? preRouted.matchReason : 'sandbox';
       if (preRouted?.routerDegraded) {
         routerDegraded = true;
         routerError = preRouted.routerError ?? null;
@@ -2006,9 +2012,10 @@ export class SuperagentFleetService {
       if (typeof preRouted?.source === 'string') routedSource = preRouted.source;
       if (Number.isFinite(preRouted?.latencyMs)) routedLatencyMs = preRouted.latencyMs;
     } else if (!cleanText) {
-      target = await this.#ensureSandboxWorkspace(settings);
+      target = await this.#ensureAssistantWorkspace(settings);
+      await this.refreshAssistantBriefingCache().catch(() => {});
       isPureNav = true;
-      matchReason = 'sandbox';
+      matchReason = 'assistant';
     } else {
       const routed = await this.routeIntent({ text: cleanText, timeoutMs: 10000, signal });
       routedSource = routed.source ?? null;
@@ -2026,33 +2033,23 @@ export class SuperagentFleetService {
           };
         }
         const first = routed.candidates[0];
-        if (!first || first.isSandbox || first.workspaceId === 'sandbox') {
-          target = await this.#ensureSandboxWorkspace(settings);
-          matchReason = 'sandbox';
+        if (!first || first.isAssistant || first.isSandbox || first.workspaceId === 'assistant' || first.workspaceId === 'sandbox') {
+          target = await this.#ensureAssistantWorkspace(settings);
+          await this.refreshAssistantBriefingCache().catch(() => {});
+          matchReason = 'assistant';
         } else {
           const hit = userWorkspaces.find((w) => w.id === first.workspaceId);
           if (hit) {
             target = { id: hit.id, path: hit.path, title: hit.title || path.basename(hit.path), isSandbox: false };
             matchReason = routed.source === 'llm' ? 'llm' : 'name';
           } else {
-            target = await this.#ensureSandboxWorkspace(settings);
-            matchReason = 'sandbox';
+            target = await this.#ensureAssistantWorkspace(settings);
+            await this.refreshAssistantBriefingCache().catch(() => {});
+            matchReason = 'assistant';
           }
         }
         routedTier = routed.modelSource === 'router-profile' ? (routed.tier ?? null) : null;
         routedProfileId = routed.modelSource === 'router-profile' ? (routed.profileId ?? null) : null;
-      } else if (routed.kind === 'assistant') {
-        target = await this.#ensureAssistantWorkspace(settings);
-        targetCandidateNames = ['个人助理', '助理', 'assistant'];
-        await this.refreshAssistantBriefingCache().catch(() => {});
-        isPureNav = Boolean(routed.isPureNav) && isStrictlyPureNavigation(cleanText, targetCandidateNames);
-        matchReason = routed.matchReason;
-        routedTier = routed.modelSource === 'router-profile' ? (routed.tier ?? null) : null;
-        routedProfileId = routed.modelSource === 'router-profile' ? (routed.profileId ?? null) : null;
-        if (routed.routerDegraded || routed.source === 'fallback') {
-          routerDegraded = true;
-          routerError = routed.routerError ?? null;
-        }
       } else if (routed.kind === 'workspace') {
         const hit = routed.workspace;
         target = { id: hit.id, path: hit.path, title: hit.title || path.basename(hit.path), isSandbox: false };
@@ -2066,9 +2063,11 @@ export class SuperagentFleetService {
           routerError = routed.routerError ?? null;
         }
       } else {
-        target = await this.#ensureSandboxWorkspace(settings);
-        isPureNav = routed.isPureNav;
-        matchReason = routed.matchReason;
+        target = await this.#ensureAssistantWorkspace(settings);
+        targetCandidateNames = ['个人助理', '助理', 'assistant'];
+        await this.refreshAssistantBriefingCache().catch(() => {});
+        isPureNav = Boolean(routed.isPureNav) && isStrictlyPureNavigation(cleanText, targetCandidateNames);
+        matchReason = routed.matchReason || 'assistant';
         routedTier = routed.modelSource === 'router-profile' ? (routed.tier ?? null) : null;
         routedProfileId = routed.modelSource === 'router-profile' ? (routed.profileId ?? null) : null;
         if (routed.routerDegraded || routed.source === 'fallback') {
@@ -2078,12 +2077,13 @@ export class SuperagentFleetService {
       }
     }
 
-    // 2.5 若工作区已被显式锁定，且未手动指定模型/档案/档位，自动补跑一次纯模型档案路由（优先复用缓存）
+    // 2.5 目标已显式锁定时（含 mode==='auto' 的个人助理），自动补跑一次纯模型档案路由（优先复用缓存）
     const mr = settings.modelRouting ?? {};
     const activeProfiles = listActiveProfiles(mr);
+    const assistantIsAuto = (settings.assistant?.model?.mode || 'auto') === 'auto';
     const shouldAutoPickProfile = Boolean(
       workspaceExplicitlyLocked
-      && !target.isAssistant
+      && (!target.isAssistant || assistantIsAuto)
       && cleanText
       && !draftOnly
       && !(isPureNav && resolvedBots.length === 0)
@@ -2096,18 +2096,20 @@ export class SuperagentFleetService {
       && activeProfiles.length > 0,
     );
     if (shouldAutoPickProfile) {
-      const preCheck = resolveEffectiveSessionModel({
-        modelRouting: mr,
-        targetWorkspaceId: target.isSandbox ? null : target.id,
-        isSandbox: Boolean(target.isSandbox),
-      });
-      if (preCheck.source !== 'workspace-model' && preCheck.source !== 'workspace-profile') {
+      const preCheck = target.isAssistant
+        ? { source: assistantIsAuto ? 'auto' : 'assistant-locked' }
+        : resolveEffectiveSessionModel({
+          modelRouting: mr,
+          targetWorkspaceId: target.id,
+          isSandbox: false,
+        });
+      if (preCheck.source !== 'workspace-model' && preCheck.source !== 'workspace-profile' && preCheck.source !== 'assistant-locked') {
         const modelRoute = await this.routeIntent({
           text: cleanText,
           timeoutMs: 8000,
           signal,
-          lockedWorkspaceId: target.isSandbox ? null : target.id,
-          lockedSandbox: Boolean(target.isSandbox),
+          lockedWorkspaceId: target.isAssistant ? null : target.id,
+          lockedAssistant: Boolean(target.isAssistant),
         });
         routedProfileId = modelRoute.modelSource === 'router-profile' ? (modelRoute.profileId ?? null) : null;
         routedTier = modelRoute.modelSource === 'router-profile' ? (modelRoute.tier ?? null) : null;
@@ -2592,7 +2594,7 @@ export class SuperagentFleetService {
     };
 
     const normClean = cleanDoc.replace(/^(\.\/)+/, '').replace(/\\/g, '/');
-    if (normClean.includes('\0') || path.isAbsolute(normClean) || normClean.split('/').some((seg) => seg === '..' || seg === '.env' || seg.startsWith('.env.'))) {
+    if (normClean.includes('\0') || path.isAbsolute(normClean) || normClean.split('/').some((seg) => seg === '..' || seg === '.env' || seg.startsWith('.env.') || (isAssistantTarget && seg === 'scratch'))) {
       throw new FleetServiceError('INVALID_INPUT', `invalid or unsafe doc path: ${cleanDoc}`);
     }
     const upperClean = normClean.toUpperCase();
@@ -2967,38 +2969,38 @@ export class SuperagentFleetService {
 
   async refreshRouterDirectoryCache() {
     try {
-      const settings = await this.home.readSettings();
-      this.#assistantRootCache = path.resolve(this.home.effectiveAssistantPath(settings));
-      const userWorkspaces = await this.#listUserWorkspaces(settings);
-      const sandboxPath = this.home.effectiveSandboxPath(settings);
-      const bots = await this.home.listBots();
-      const experts = bots.filter((b) => b.kind === 'expert').slice(0, 12);
+    const settings = await this.home.readSettings();
+    this.#assistantRootCache = path.resolve(this.home.effectiveAssistantPath(settings));
+    const userWorkspaces = await this.#listUserWorkspaces(settings);
+    const assistantPath = this.home.effectiveAssistantPath(settings);
+    const bots = await this.home.listBots();
+    const experts = bots.filter((b) => b.kind === 'expert').slice(0, 12);
 
-      const adopted = userWorkspaces.filter((w) => w.adopted).slice(0, 12);
-      const unadopted = userWorkspaces.filter((w) => !w.adopted).slice(0, 8);
-      const formatWorkspaceRoute = (w) => {
-        const profile = typeof w.routingProfile === 'string' && w.routingProfile.trim()
-          ? `（${w.routingProfile.trim().slice(0, 60)}）`
-          : '';
-        return `${w.title || w.id}${profile}(${w.path})`;
-      };
+    const adopted = userWorkspaces.filter((w) => w.adopted).slice(0, 12);
+    const unadopted = userWorkspaces.filter((w) => !w.adopted).slice(0, 8);
+    const formatWorkspaceRoute = (w) => {
+      const profile = typeof w.routingProfile === 'string' && w.routingProfile.trim()
+        ? `（${w.routingProfile.trim().slice(0, 60)}）`
+        : '';
+      return `${w.title || w.id}${profile}(${w.path})`;
+    };
 
-      const lines = ['[Fleet 路由名录（命中即调用 fleet_jump 干净跳转，无归属进沙箱）]'];
-      if (adopted.length > 0) {
-        lines.push('已接管工作区：' + adopted.map(formatWorkspaceRoute).join('；'));
+    const lines = ['[Fleet 路由名录（明确改项目去对应工作区，其余一切默认转交个人助理）]'];
+    if (adopted.length > 0) {
+      lines.push('已接管工作区：' + adopted.map(formatWorkspaceRoute).join('；'));
+    }
+    if (unadopted.length > 0) {
+      lines.push('未接管工作区：' + unadopted.map(formatWorkspaceRoute).join('；'));
+    }
+    if (experts.length > 0) {
+      const expItems = [];
+      for (const b of experts) {
+        const bDir = await memOps.resolveBotWorkspacePath(this, b).catch(() => null);
+        expItems.push(`${b.name}${b.description ? `(${b.description.slice(0, 40)})` : ''}${bDir ? `[${bDir}]` : ''}`);
       }
-      if (unadopted.length > 0) {
-        lines.push('未接管工作区：' + unadopted.map(formatWorkspaceRoute).join('；'));
-      }
-      if (experts.length > 0) {
-        const expItems = [];
-        for (const b of experts) {
-          const bDir = await memOps.resolveBotWorkspacePath(this, b).catch(() => null);
-          expItems.push(`${b.name}${b.description ? `(${b.description.slice(0, 40)})` : ''}${bDir ? `[${bDir}]` : ''}`);
-        }
-        lines.push('跨项目专家（用户主动 @ 召唤或需协同时可传 bot_ids）：' + expItems.join('；'));
-      }
-      lines.push(`统一沙箱工作区：${sandboxPath}（无明确工作区归属时传 use_sandbox: true 落入此处）`);
+      lines.push('跨项目专家（用户主动 @ 召唤或需协同时可传 bot_ids）：' + expItems.join('；'));
+    }
+    lines.push(`个人助理工作区：${assistantPath}（日常问答、跨项目整理、调研与临时脚本传 use_assistant: true；旧 use_sandbox: true 同样转发至此）`);
       this.#routerDirectoryCache = { text: lines.join('\n'), updatedAt: Date.now() };
       const routeScope = adopted.length > 0 ? userWorkspaces.filter((w) => w.adopted) : userWorkspaces;
       const entries = this.#toRouterDirectoryEntries(routeScope);
@@ -3029,21 +3031,7 @@ export class SuperagentFleetService {
   }
 
   async inspectAssistantColdStart(assistantPath = null) {
-    const targetDir = assistantPath || this.home.effectiveAssistantPath(await this.home.readSettings().catch(() => null));
-    const memDir = path.join(targetDir, '.memory');
-    const hasMeaningfulContent = async (fileName) => {
-      const p = path.join(memDir, fileName);
-      if (!existsSync(p)) return false;
-      try {
-        const text = await readFile(p, 'utf8');
-        return Boolean(extractMeaningfulAssistantBody(text));
-      } catch {
-        return false;
-      }
-    };
-    const hasProfile = await hasMeaningfulContent('profile.md');
-    const hasFocus = await hasMeaningfulContent('focus.md');
-    return !hasProfile && !hasFocus;
+    return this.#assistantMemory.isColdStart(assistantPath);
   }
 
   async refreshAssistantBriefingCacheIfStale(maxAgeMs = 15_000) {
@@ -3055,164 +3043,25 @@ export class SuperagentFleetService {
   async refreshAssistantBriefingCache() {
     try {
       const settings = await this.home.readSettings();
-      const assistantPath = this.home.effectiveAssistantPath(settings);
-      this.#assistantRootCache = path.resolve(assistantPath);
-      const memDir = path.join(assistantPath, '.memory');
-      const isColdStart = await this.inspectAssistantColdStart(assistantPath);
-
-      const sections = ['[Fleet 个人助理上下文（实时注入，勿复读，直接结合此状态判断与决策）]'];
-
-      if (isColdStart) {
-        sections.push([
-          '## 冷启动提示',
-          '- 用户尚无个人画像与主线记录（仍为初始模板）。首次对话请主动建议执行一次 `fleet_recall({ mode: "bootstrap_digest" })`，基于近 30 天各项目与会话真实证据生成画像/主线/红线草稿供确认。',
-        ].join('\n'));
-      } else {
-        const extractInboxForBriefing = (raw) => {
-          const compact = extractMeaningfulAssistantBody(raw);
-          if (!compact) return null;
-          const sectionsByHeading = [];
-          let curHeading = '';
-          let curItems = [];
-          for (const line of compact.split(/\r?\n/)) {
-            const t = line.trim();
-            if (!t) continue;
-            if (/^##\s+/.test(t)) {
-              if (curItems.length > 0) sectionsByHeading.push({ heading: curHeading, items: curItems });
-              curHeading = t;
-              curItems = [];
-            } else if (t.startsWith('- ') || t.startsWith('* ')) {
-              curItems.push(t);
-            }
-          }
-          if (curItems.length > 0) sectionsByHeading.push({ heading: curHeading, items: curItems });
-          if (sectionsByHeading.length === 0) return compact;
-
-          const out = [];
-          const todoSec = sectionsByHeading.find((s) => /待推进/.test(s.heading));
-          const poolSec = sectionsByHeading.find((s) => /灵感暂存池/.test(s.heading));
-          const otherSecs = sectionsByHeading.filter((s) => s !== todoSec && s !== poolSec);
-
-          if (todoSec && todoSec.items.length > 0) {
-            out.push(todoSec.heading, ...todoSec.items.slice(0, 4));
-          }
-          if (poolSec && poolSec.items.length > 0) {
-            // 从尾部取最新 4 条灵感，确保后台静默刚捞入的新想法永远进入助理视野
-            out.push('## 灵感暂存池（最新）', ...poolSec.items.slice(-4));
-          }
-          for (const sec of otherSecs) {
-            if (sec.heading) out.push(sec.heading);
-            out.push(...sec.items.slice(0, 2));
-          }
-          return out.join('\n').trim() || compact;
-        };
-
-        const memParts = [];
-        for (const [fname, label, cap] of [
-          ['profile.md', 'Profile', 520],
-          ['focus.md', 'Focus', 620],
-          ['preferences.md', 'Preferences', 720],
-          ['inbox.md', 'Inbox', 620],
-        ]) {
-          const fpath = path.join(memDir, fname);
-          if (!existsSync(fpath)) continue;
-          const raw = await readFile(fpath, 'utf8').catch(() => '');
-          const compact = fname === 'inbox.md'
-            ? extractInboxForBriefing(raw)
-            : extractMeaningfulAssistantBody(raw);
-          if (!compact) continue;
-          const redacted = await this.redactText(compact, { maxChars: cap });
-          memParts.push(`### ${label}\n${redacted}`);
-        }
-
-        const jDir = path.join(memDir, 'journal');
-        if (existsSync(jDir)) {
-          const jFiles = (await readdir(jDir).catch(() => [])).filter((n) => n.endsWith('.md')).sort();
-          if (jFiles.length > 0) {
-            const latestJ = await readFile(path.join(jDir, jFiles[jFiles.length - 1]), 'utf8').catch(() => '');
-            const bullets = latestJ
-              .split(/\r?\n/)
-              .map((l) => l.trim())
-              .filter((l) => (l.startsWith('- ') || l.startsWith('* ')) && !l.includes('[对账]'))
-              .slice(-5);
-            if (bullets.length > 0) {
-              memParts.push(`### 近期纪要（${jFiles[jFiles.length - 1]}）\n${await this.redactText(bullets.join('\n'), { maxChars: 680 })}`);
-            }
-          }
-        }
-        if (memParts.length > 0) {
-          sections.push(`## 个人记忆摘要\n${memParts.join('\n')}`);
-        }
-      }
-
-      const home = await this.panelHome().catch(() => null);
-      const adopted = (home?.projects ?? []).filter((p) => p.adopted).slice(0, 12);
-      if (adopted.length > 0) {
-        const lines = [];
-        for (const p of adopted) {
-          const flags = [];
-          if (p.runningCount > 0) flags.push(`${p.runningCount}运行`);
-          if (p.pulse?.dirtyCount > 0) flags.push(`${p.pulse.dirtyCount}未提交`);
-          const stale = await pulseOps.inspectNowStaleAfterCommit(p.path, p.pulse?.lastCommitAt ?? null).catch(() => false);
-          if (stale) flags.push('NOW滞后');
-          const prof = p.routingProfile ? `（${String(p.routingProfile).slice(0, 40)}）` : '';
-          const nowHead = p.nowDigest?.summaryItems?.[0]
-            ? `｜${await this.redactText(String(p.nowDigest.summaryItems[0]).slice(0, 80))}`
-            : '';
-          lines.push(`- ${p.title} [${p.id}]${prof}${flags.length > 0 ? `｜${flags.join('/')}` : ''}${nowHead}`);
-        }
-        sections.push(`## 已接管项目实时脉冲\n${lines.join('\n')}`);
-      }
-
-      const waitingSessions = (home?.activeSessions ?? []).filter((s) => s.waitingUser).slice(0, 3);
-      if (waitingSessions.length > 0) {
-        sections.push('## 待用户拍板会话\n' + waitingSessions.map((s) => `- [${s.workspaceName}] ${s.title}${s.pendingQuestion ? `：${String(s.pendingQuestion).slice(0, 90)}` : ''}`).join('\n'));
-      }
-
-      const bots = await this.home.listBots().catch(() => []);
-      const experts = bots.filter((b) => b.kind === 'expert').slice(0, 8);
-      if (experts.length > 0) {
-        sections.push(`## 跨项目专家 Bot\n${experts.map((b) => `@${b.name}`).join('、')}`);
-      }
-
-      const state = await this.home.readAssistantState();
-      if (this.sessions && typeof this.sessions.listSessionsForRecall === 'function') {
-        const allowedCwds = [
-          this.#assistantRootCache,
-          ...(settings.assistant?.recall?.includeSandbox !== false ? [path.resolve(this.home.effectiveSandboxPath(settings))] : []),
-          ...adopted.map((p) => p.path).filter(Boolean),
-        ];
-        const recent = await this.sessions.listSessionsForRecall({ allowedCwds }).catch(() => []);
-        const newCount = recent.filter((s) => Number(s.updatedAtMs || 0) > state.lastProcessedSessionAt).length;
-        if (newCount >= 3) {
-          sections.push(`## 近期新增跨项目对话\n- 距上次整理已有 ${newCount} 场新对话，可按需调用 \`fleet_recall({ mode: "user_signals_since_cursor" })\` 了解用户近期关注点与习惯。`);
-        }
-      }
-      const latestStale = (state.latestStaleNotes ?? []).slice(0, 3);
-      if (latestStale.length > 0) {
-        sections.push([
-          '## 待核对的项目与重点变更',
-          ...latestStale.map((n) => `- ${n}`),
-          '- （与用户聊天时顺手用大白话确认，确认后再更新 focus.md 或提醒对应项目更新记忆。）',
-        ].join('\n'));
-      }
-      const pendingBlindspots = (state.blindspotCandidates ?? []).filter((c) => c?.pendingPromotion).slice(0, 3);
-      if (pendingBlindspots.length > 0) {
-        sections.push([
-          '## 多次观察到的习惯提醒（待用户确认）',
-          ...pendingBlindspots.map((c) => `- 「${c.pattern}」（已在不同场合留意到 ${c.count} 次）：下次聊天时用大白话询问用户是否认同、要不要记进长期提醒清单（确认后再写入 preferences.md，提问时不要暴露内部文件名或术语）`),
-        ].join('\n'));
-      }
-
-      let finalText = sections.join('\n\n');
-      if (finalText.length > 5200) {
-        finalText = `${finalText.slice(0, 5140)}\n…（上下文已按 5.2KB 截断，需要更多细节请调 fleet_recall 或 fleet_workspace_memory_read）`;
-      }
+      this.#assistantRootCache = path.resolve(this.home.effectiveAssistantPath(settings));
+      const finalText = await this.#assistantMemory.buildSlimBriefing();
       this.#assistantBriefingCache = { text: finalText, updatedAt: Date.now() };
       return finalText;
     } catch {
       return this.#assistantBriefingCache.text;
     }
+  }
+
+  readAssistantMemory(opts = {}) {
+    return this.#assistantMemory.read(opts);
+  }
+
+  writeAssistantMemory(opts = {}) {
+    return this.#assistantMemory.write(opts);
+  }
+
+  forgetAssistantMemory(opts = {}) {
+    return this.#assistantMemory.forget(opts);
   }
 
   readAssistantBriefingSection(context) {
@@ -3324,12 +3173,20 @@ export class SuperagentFleetService {
         throw new FleetServiceError('WORKSPACE_NOT_ADOPTED', '该会话所属工作区尚未接管，拒绝跨区读取历史对话');
       }
 
+      const forgottenStore = this.#assistantMemory.forgottenStore;
+      const forgottenSnap = await forgottenStore.load().catch(() => null);
+      if (forgottenSnap && forgottenStore.isSessionForgottenSync(sid, forgottenSnap)) {
+        throw new FleetServiceError('SESSION_NOT_FOUND', `session has been forgotten: ${sid}`);
+      }
+
       const finalTurns = turnData ?? await sessions.readSessionTurns(sid, { aroundSeq, maxTurns, maxChars });
       const redactedTurns = [];
       for (const item of finalTurns.turns ?? []) {
+        const filtered = forgottenSnap ? forgottenStore.filterLinesSync(item.text, forgottenSnap) : item.text;
+        if (!filtered.trim()) continue;
         redactedTurns.push({
           ...item,
-          text: await this.redactText(item.text),
+          text: await this.redactText(filtered),
         });
       }
       return {
