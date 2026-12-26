@@ -24,7 +24,7 @@ assert.deepEqual(manifest.dsh.client.inject, [
   '@deepseek-ai/dsh-client-ui-workspace',
   '@deepseek-ai/dsh-client-ui-input-trigger',
 ]);
-assert.equal(manifest.engines.dsh, '>=0.2.2-rc.5');
+assert.equal(manifest.engines.dsh, '>=0.2.2-rc.5 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0');
 assert.equal(manifest.dependencies, undefined, 'bundle stays dependency-free');
 assert.equal(manifest.exports['.'], './index.js');
 assert.equal(manifest.exports['./client'], './client.js');
