@@ -52,7 +52,11 @@ Superagent Fleet is built for **individuals (or tiny teams) juggling many parall
 2. **One screen for all projects (desktop & mobile)** — surfaces waiting approvals, unread completions, running sessions, and per-project todos in one view. Type one sentence to jump to the right project or your **🧭 Personal Assistant** (including quick one-off tasks, with temporary files isolated in `scratch/`), with per-session Model Profiles that never overwrite DSH's global default.
 3. **Quiet Personal Assistant, Readonly Delegation & `@Bot` helpers** — backed by a 4-layer live Markdown memory (`core.md`, `active.md`, on-demand `people/`/`topics/`/`artifacts/` deliverables, and append-only `evidence/`) with full-pipeline forget support; target-driven silent organize updates active progress and knowledge cards while you're idle (**zero unread spam**, 0-token skip when nothing changed, clickable 5-run history log, core principles strictly protected); delegates read-only code audits into adopted repos without leaving your assistant window (DSH `0.3.0+`), and lets you `@` reusable expert folders or other projects on demand.
 
-![One-line smart routing demo](https://raw.githubusercontent.com/geyonder/dsh-superagent-fleet/main/docs/assets/smart-routing-demo.gif)
+![One-line smart routing, auto model profile, and background run demo](https://raw.githubusercontent.com/geyonder/dsh-superagent-fleet/main/docs/assets/smart-routing-demo.gif)
+
+**Read-only cross-project delegation (DSH `0.3.0+`)** — inspect another adopted repo from your Personal Assistant without leaving the thread (file writes and shell commands hard-blocked at the tool guard layer):
+
+![Read-only cross-project delegation demo](https://raw.githubusercontent.com/geyonder/dsh-superagent-fleet/main/docs/assets/memory-scene-d-delegate.gif)
 
 ## Deliberately simple (and open to collaboration)
 

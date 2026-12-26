@@ -33,7 +33,9 @@ dsh web
 2. **一屏管完所有项目，手机也顺手**：所有目录里「等你确认 / 刚跑完 / 正在跑」的会话、待办和未提交改动集中在一页；首页一句话自动送到对应项目并选好合适模型，不改乱全局默认。
 3. **安静克制的个人助理、只读跨项目调研与 `@Bot`**：4 层纯 Markdown 活记忆与成品目录随时续接；后台空闲时围绕当前事项悄悄整理进度与专题笔记（没变化 0 消耗、不发早报垃圾、绝不擅改核心原则、最近 5 次明细可查）；需要深入查某项目源码时可发起只读委托回收结论（DSH `0.3.0+`）；任意对话里打 `@` 即可请自己的专家或其他项目来帮忙。
 
-![首页一句话智能路由演示](https://raw.githubusercontent.com/geyonder/dsh-superagent-fleet/main/docs/assets/smart-routing-demo.gif)
+![一句话智能路由、自动选模型与后台运行演示](https://raw.githubusercontent.com/geyonder/dsh-superagent-fleet/main/docs/assets/smart-routing-demo.gif)
+
+![活记忆实战：6 个字自动关联专题记忆关闭客厅投影仪](https://raw.githubusercontent.com/geyonder/dsh-superagent-fleet/main/docs/assets/memory-scene-a-projector.gif)
 
 ## 文档导航
 
