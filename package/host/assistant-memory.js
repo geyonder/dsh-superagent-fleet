@@ -663,13 +663,16 @@ export class AssistantMemoryStore {
     const assistantDir = this.#service.home.effectiveAssistantPath(settings);
     const memDir = path.join(assistantDir, '.memory');
     const scratchDir = path.join(assistantDir, 'scratch');
+    const deliverablesDir = path.join(assistantDir, 'artifacts');
     await mkdir(scratchDir, { recursive: true });
+    await mkdir(deliverablesDir, { recursive: true });
     await mkdir(memDir, { recursive: true });
     for (const sub of ['people', 'topics', 'artifacts', 'evidence', 'journal']) {
       await mkdir(path.join(memDir, sub), { recursive: true });
     }
     const memReal = await realpath(memDir).catch(() => path.resolve(memDir));
-    return { settings, assistantDir, memDir, scratchDir, memReal };
+    const deliverablesReal = await realpath(deliverablesDir).catch(() => path.resolve(deliverablesDir));
+    return { settings, assistantDir, memDir, scratchDir, deliverablesDir, memReal, deliverablesReal };
   }
 
   async #resolveSafeMemPath(memDir, memReal, relDoc) {
@@ -851,6 +854,14 @@ export class AssistantMemoryStore {
         return false;
       }
     }
+    for (const cat of KNOWLEDGE_CATEGORIES) {
+      const dir = path.join(memDir, cat);
+      if (!existsSync(dir)) continue;
+      const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+      if (entries.some((e) => e.isFile() && e.name.endsWith('.md') && !e.name.includes('.bak-'))) {
+        return false;
+      }
+    }
     return true;
   }
 
@@ -931,30 +942,49 @@ export class AssistantMemoryStore {
     const assistantDir = this.#service.home.effectiveAssistantPath(settings);
     const memDir = path.join(assistantDir, '.memory');
     const scratchDir = path.join(assistantDir, 'scratch');
+    const deliverablesDir = path.join(assistantDir, 'artifacts');
     const memReal = existsSync(memDir)
       ? await realpath(memDir).catch(() => path.resolve(memDir))
       : path.resolve(memDir);
-    return { settings, assistantDir, memDir, scratchDir, memReal };
+    const deliverablesReal = existsSync(deliverablesDir)
+      ? await realpath(deliverablesDir).catch(() => path.resolve(deliverablesDir))
+      : path.resolve(deliverablesDir);
+    return { settings, assistantDir, memDir, scratchDir, deliverablesDir, memReal, deliverablesReal };
   }
 
   async read({ layer = 'overview', doc = null, includeExpired = false, maxChars = 8192 } = {}) {
-    const { memDir, scratchDir, memReal } = await this.#resolveDirsReadOnly();
+    const { memDir, scratchDir, deliverablesDir, memReal, deliverablesReal } = await this.#resolveDirsReadOnly();
     const forgottenSnap = await this.#forgotten.load();
     const cap = Math.min(Math.max(Number(maxChars) || 8192, 256), MAX_READ_BYTES);
 
     if (typeof doc === 'string' && doc.trim()) {
       const rawRel = doc.trim().replace(/^\.memory\//i, '');
       const { norm, target } = await this.#resolveSafeMemPath(memDir, memReal, rawRel);
-      if (!existsSync(target)) {
+      let resolvedTarget = target;
+      let resolvedNorm = norm;
+      if (!existsSync(resolvedTarget) && norm.startsWith('artifacts/')) {
+        const subName = norm.slice('artifacts/'.length);
+        if (subName && !subName.includes('/') && !subName.includes('..') && existsSync(deliverablesDir)) {
+          const candidate = path.resolve(deliverablesDir, subName);
+          if (isInsideDir(path.resolve(deliverablesDir), candidate) && existsSync(candidate)) {
+            const realCand = await realpath(candidate).catch(() => null);
+            if (realCand && isInsideDir(deliverablesReal, realCand)) {
+              resolvedTarget = realCand;
+              resolvedNorm = `artifacts/${subName}`;
+            }
+          }
+        }
+      }
+      if (!existsSync(resolvedTarget)) {
         throw new FleetServiceError('DOC_NOT_FOUND', `assistant memory doc not found: ${norm}`);
       }
-      const st = await stat(target);
-      const raw = await readFile(target, 'utf8');
+      const st = await stat(resolvedTarget);
+      const raw = await readFile(resolvedTarget, 'utf8');
       const filtered = this.#forgotten.filterLinesSync(raw, forgottenSnap);
       const redacted = await this.#service.redactText(filtered, { maxChars: cap });
       return {
         ok: true,
-        doc: norm,
+        doc: resolvedNorm,
         updatedAt: st.mtime.toISOString(),
         truncated: filtered.length > cap,
         content: redacted,
@@ -1023,6 +1053,7 @@ export class AssistantMemoryStore {
         slug = null,
         summary = '',
         artifactPath = null,
+        replaceBody = false,
         confidence = 'fact',
         source = null,
         supersedesId = null,
@@ -1032,6 +1063,7 @@ export class AssistantMemoryStore {
         userConfirmed = false,
         callerRole = 'assistant',
         outcome = 'completed',
+        skipRefresh = false,
       } = params;
 
       if (typeof action !== 'string' || !action.trim()) {
@@ -1044,9 +1076,20 @@ export class AssistantMemoryStore {
         throw new FleetServiceError('SECRET_DETECTED', `拒绝写入疑似密钥/凭据（${secretHit}）`);
       }
 
-      const { memDir, memReal } = await this.#resolveDirs();
+      const { assistantDir, memDir, memReal } = await this.#resolveDirs();
       const now = this.#service.now();
       const today = formatDateYmd(now);
+      await migrateLegacyAssistantMemoryIfNeeded(assistantDir, { now }).catch(() => {});
+
+      // 后台整理写入严格受遗忘墓碑拦截，绝不复活用户已要求遗忘的内容
+      if (callerRole === 'background' && action !== 'complete_active') {
+        const forgottenSnap = await this.#forgotten.load();
+        const candidateText = [title, content, summary].filter(Boolean).join('\n');
+        if (candidateText && this.#forgotten.matchesTextSync(candidateText, forgottenSnap)) {
+          return { ok: true, skipped: true, reason: 'forgotten_blocked', action };
+        }
+      }
+
       let result = null;
       let evidenceFile = null;
 
@@ -1149,38 +1192,59 @@ export class AssistantMemoryStore {
         const cleanBody = String(content ?? '').trim();
 
         let nextDoc = '';
-        if (existsSync(target)) {
+        const cleanArtifactPath = typeof artifactPath === 'string' && artifactPath.trim() ? artifactPath.trim() : null;
+        const cleanLinkedId = typeof entryId === 'string' && entryId.trim() ? entryId.trim().slice(0, 48) : null;
+        if (existsSync(target) && replaceBody !== true) {
           const existing = await readFile(target, 'utf8');
           const lines = existing.split(/\r?\n/);
-          let updatedHeader = false;
+          let updatedSummary = false;
+          let updatedExp = false;
+          let updatedArtifact = false;
+          let updatedLinked = false;
           const outLines = lines.map((l) => {
             if (cleanSummary && /^>\s*摘要[：:]/.test(l.trim())) {
-              updatedHeader = true;
+              updatedSummary = true;
               return `> 摘要：${cleanSummary}`;
             }
             if (normExp && /^>\s*有效期至[：:]/.test(l.trim())) {
+              updatedExp = true;
               return `> 有效期至：${normExp}`;
+            }
+            if (cleanArtifactPath && /^>\s*成品路径[：:]/.test(l.trim())) {
+              updatedArtifact = true;
+              return `> 成品路径：${cleanArtifactPath}`;
+            }
+            if (cleanLinkedId && /^>\s*关联事项[：:]/.test(l.trim())) {
+              updatedLinked = true;
+              return `> 关联事项：${cleanLinkedId}`;
             }
             return l;
           });
-          if (cleanSummary && !updatedHeader) {
+          const insertMetaAfterHeader = (lineText) => {
             const hIdx = outLines.findIndex((l) => l.startsWith('# '));
-            outLines.splice(hIdx >= 0 ? hIdx + 1 : 0, 0, `> 摘要：${cleanSummary}`);
-          }
-          if (normExp && !outLines.some((l) => /^>\s*有效期至[：:]/.test(l.trim()))) {
-            const sIdx = outLines.findIndex((l) => /^>\s*摘要[：:]/.test(l.trim()));
-            outLines.splice(sIdx >= 0 ? sIdx + 1 : 1, 0, `> 有效期至：${normExp}`);
-          }
+            let pos = hIdx >= 0 ? hIdx + 1 : 0;
+            while (pos < outLines.length && outLines[pos].trim().startsWith('>')) pos += 1;
+            outLines.splice(pos, 0, lineText);
+          };
+          if (cleanSummary && !updatedSummary) insertMetaAfterHeader(`> 摘要：${cleanSummary}`);
+          if (normExp && !updatedExp) insertMetaAfterHeader(`> 有效期至：${normExp}`);
+          if (cleanArtifactPath && !updatedArtifact) insertMetaAfterHeader(`> 成品路径：${cleanArtifactPath}`);
+          if (cleanLinkedId && !updatedLinked) insertMetaAfterHeader(`> 关联事项：${cleanLinkedId}`);
           nextDoc = outLines.join('\n').trimEnd();
           if (cleanBody) {
-            nextDoc += `\n- [${today}] ${stripBulletMeta(cleanBody)}${formatMetaTags({ confidence: normConf, source: source || callerRole })}`;
+            const cleanBullet = stripBulletMeta(cleanBody);
+            const alreadyPresent = existing.toLowerCase().includes(cleanBullet.toLowerCase());
+            if (!alreadyPresent) {
+              nextDoc += `\n- [${today}] ${cleanBullet}${formatMetaTags({ confidence: normConf, source: source || callerRole })}`;
+            }
           }
           nextDoc += '\n';
         } else {
           const hdr = [`# ${cleanTitle}`];
           if (cleanSummary) hdr.push(`> 摘要：${cleanSummary}`);
           if (normExp) hdr.push(`> 有效期至：${normExp}`);
-          if (artifactPath) hdr.push(`> 成品路径：${String(artifactPath).trim()}`);
+          if (cleanArtifactPath) hdr.push(`> 成品路径：${cleanArtifactPath}`);
+          if (cleanLinkedId) hdr.push(`> 关联事项：${cleanLinkedId}`);
           hdr.push('');
           if (cleanBody) {
             hdr.push(`- [${today}] ${stripBulletMeta(cleanBody)}${formatMetaTags({ confidence: normConf, source: source || callerRole })}`);
@@ -1192,7 +1256,7 @@ export class AssistantMemoryStore {
           memDir, type: 'knowledge_updated', confidence: normConf, source: source || callerRole,
           summary: `更新知识地图 ${relDoc}：${cleanSummary || cleanTitle}`, now,
         });
-        result = { ok: true, action, doc: relDoc, slug: safeSlug, evidenceFile };
+        result = { ok: true, action, doc: relDoc, slug: safeSlug, ...(cleanArtifactPath ? { artifactPath: cleanArtifactPath } : {}), evidenceFile };
       } else if (action === 'supersede') {
         const cleanNew = stripBulletMeta(content || title);
         if (!cleanNew) {
@@ -1240,6 +1304,20 @@ export class AssistantMemoryStore {
           summary: `${norm} 新旧取代（原因：${reason || '信息更新'}）：${cleanNew}`, now,
         });
         result = { ok: true, action, doc: norm, evidenceFile };
+      } else if (action === 'save_artifact') {
+        return this.#saveArtifactUnlocked({
+          slug,
+          title,
+          summary,
+          content,
+          project,
+          linkedActiveId: entryId,
+          source: source || callerRole,
+          confidence: normConf,
+          callerRole,
+          filename: typeof artifactPath === 'string' && artifactPath.trim() ? path.basename(artifactPath.trim()) : null,
+          skipRefresh,
+        });
       } else if (action === 'append_evidence') {
         const cleanContent = stripBulletMeta(content || title);
         if (!cleanContent) {
@@ -1253,13 +1331,131 @@ export class AssistantMemoryStore {
         throw new FleetServiceError('INVALID_INPUT', `unsupported assistant memory action: ${action}`);
       }
 
+      if (!skipRefresh) {
+        await this.#service.refreshAssistantBriefingCache?.().catch(() => {});
+        const recallIndex = this.#service.getRecallIndex?.();
+        if (recallIndex && typeof recallIndex.syncSources === 'function') {
+          await recallIndex.syncSources().catch(() => {});
+        }
+      }
+      return result;
+    });
+  }
+
+  /**
+   * 落盘一份正式交付成品到 <assistantDir>/artifacts/ 并同步登记到 .memory/artifacts/<slug>.md 知识地图目录。
+   */
+  async saveArtifact(opts = {}) {
+    return this.#withLock(() => this.#saveArtifactUnlocked(opts));
+  }
+
+  async #saveArtifactUnlocked({
+    slug = null,
+    title = '',
+    summary = '',
+    content = '',
+    project = null,
+    linkedActiveId = null,
+    source = 'assistant',
+    confidence = 'fact',
+    callerRole = 'assistant',
+    filename = null,
+    skipRefresh = false,
+  } = {}) {
+    const cleanTitle = stripBulletMeta(title || slug);
+    const cleanBody = String(content ?? '').trim();
+    if (!cleanTitle || !cleanBody) {
+      throw new FleetServiceError('INVALID_INPUT', 'title and content are required to save artifact');
+    }
+    const secretHit = detectSecret([cleanTitle, summary, cleanBody, project].filter(Boolean).join('\n'));
+    if (secretHit) {
+      throw new FleetServiceError('SECRET_DETECTED', `拒绝写入疑似密钥/凭据（${secretHit}）`);
+    }
+
+    const { assistantDir, memDir, deliverablesDir, memReal, deliverablesReal } = await this.#resolveDirs();
+    const now = this.#service.now();
+    const today = formatDateYmd(now);
+    await migrateLegacyAssistantMemoryIfNeeded(assistantDir, { now }).catch(() => {});
+
+    if (callerRole === 'background') {
+      const forgottenSnap = await this.#forgotten.load();
+      if (this.#forgotten.matchesTextSync(`${cleanTitle}\n${summary}\n${cleanBody}`, forgottenSnap)) {
+        return { ok: true, skipped: true, reason: 'forgotten_blocked' };
+      }
+    }
+
+    const safeSlug = sanitizeSlug(slug || cleanTitle);
+    const fileName = (typeof filename === 'string' && filename.trim())
+      ? `${sanitizeSlug(filename.replace(/\.md$/i, ''))}.md`
+      : `${today}-${safeSlug}.md`;
+    const deliverablePath = path.resolve(deliverablesDir, fileName);
+    if (!isInsideDir(path.resolve(deliverablesDir), deliverablePath)) {
+      throw new FleetServiceError('INVALID_INPUT', `artifact filename escapes deliverables dir: ${fileName}`);
+    }
+    if (existsSync(deliverablePath)) {
+      const realExisting = await realpath(deliverablePath);
+      if (!isInsideDir(deliverablesReal, realExisting)) {
+        throw new FleetServiceError('INVALID_INPUT', `artifact symlink escapes deliverables dir: ${fileName}`);
+      }
+    }
+
+    const cleanSummary = stripBulletMeta(summary) || cleanTitle.slice(0, 120);
+    const relArtifactPath = `artifacts/${fileName}`;
+    const normConf = CONFIDENCE_LEVELS.includes(confidence) ? confidence : 'fact';
+
+    const deliverableDoc = [
+      `# ${cleanTitle}`,
+      '',
+      `> 生成日期：${today}`,
+      ...(project ? [`> 关联项目：${stripBulletMeta(project)}`] : []),
+      ...(linkedActiveId ? [`> 关联事项：${stripBulletMeta(linkedActiveId)}`] : []),
+      `> 来源：${stripBulletMeta(source || callerRole)}`,
+      `> 摘要：${cleanSummary}`,
+      '',
+      cleanBody,
+      '',
+    ].join('\n');
+    await writeFileAtomicFsync(deliverablePath, deliverableDoc);
+
+    const cardRel = `artifacts/${safeSlug}.md`;
+    const { target: cardTarget } = await this.#resolveSafeMemPath(memDir, memReal, cardRel);
+    const cardDoc = [
+      `# ${cleanTitle}`,
+      `> 摘要：${cleanSummary}`,
+      `> 成品路径：${relArtifactPath}`,
+      ...(linkedActiveId ? [`> 关联事项：${stripBulletMeta(linkedActiveId)}`] : []),
+      '',
+      `- [${today}] 成品已落盘（${relArtifactPath}）${project ? `，关联项目 ${stripBulletMeta(project)}` : ''}${formatMetaTags({ confidence: normConf, source: source || callerRole })}`,
+      '',
+    ].join('\n');
+    await writeFileAtomicFsync(cardTarget, cardDoc);
+
+    const evidenceFile = await this.#appendEvidenceLine({
+      memDir,
+      type: 'artifact_saved',
+      confidence: normConf,
+      source: source || callerRole,
+      summary: `保存成品「${cleanTitle}」→ ${relArtifactPath}`,
+      now,
+    });
+
+    if (!skipRefresh) {
       await this.#service.refreshAssistantBriefingCache?.().catch(() => {});
       const recallIndex = this.#service.getRecallIndex?.();
       if (recallIndex && typeof recallIndex.syncSources === 'function') {
         await recallIndex.syncSources().catch(() => {});
       }
-      return result;
-    });
+    }
+
+    return {
+      ok: true,
+      action: 'save_artifact',
+      slug: safeSlug,
+      doc: cardRel,
+      artifactPath: relArtifactPath,
+      fullPath: deliverablePath,
+      evidenceFile,
+    };
   }
 
   async #listAllMemoryFiles(memDir, memReal) {
@@ -1294,8 +1490,9 @@ export class AssistantMemoryStore {
         throw new FleetServiceError('INVALID_INPUT', 'at least one of entryId, doc, query, or sessionId is required');
       }
 
-      const { memDir, memReal } = await this.#resolveDirs();
+      const { memDir, deliverablesDir, memReal, deliverablesReal } = await this.#resolveDirs();
       let deleteDocTarget = null;
+      let deleteDeliverableTargets = [];
       if (cleanDoc) {
         const checked = await this.#resolveSafeMemPath(memDir, memReal, cleanDoc);
         if (checked.norm === 'core.md' || checked.norm === 'active.md' || LEGACY_FILES.includes(checked.norm)) {
@@ -1306,6 +1503,19 @@ export class AssistantMemoryStore {
           throw new FleetServiceError('INVALID_INPUT', `whole-file delete only allowed under ${KNOWLEDGE_CATEGORIES.join('/')}`);
         }
         deleteDocTarget = checked;
+        if (topDir === 'artifacts' && existsSync(checked.target)) {
+          const cardRaw = await readFile(checked.target, 'utf8').catch(() => '');
+          const m = cardRaw.match(/^>\s*成品路径[：:]\s*artifacts\/([^\s/\r\n]+\.md)/m);
+          if (m?.[1]) {
+            const linked = path.resolve(deliverablesDir, m[1]);
+            if (isInsideDir(path.resolve(deliverablesDir), linked) && existsSync(linked)) {
+              const realLinked = await realpath(linked).catch(() => null);
+              if (realLinked && isInsideDir(deliverablesReal, realLinked)) {
+                deleteDeliverableTargets.push({ full: realLinked, rel: `artifacts/${m[1]}` });
+              }
+            }
+          }
+        }
       }
 
       const needles = [cleanEntryId, cleanQuery, cleanSessionId].filter(Boolean).map((x) => x.toLowerCase());
@@ -1320,6 +1530,10 @@ export class AssistantMemoryStore {
 
       if (deleteDocTarget && existsSync(deleteDocTarget.target)) {
         affectedFiles.push({ doc: deleteDocTarget.norm, mode: 'delete-file', count: 1 });
+        matchedCount += 1;
+      }
+      for (const delTarget of deleteDeliverableTargets) {
+        affectedFiles.push({ doc: delTarget.rel, mode: 'delete-deliverable', count: 1 });
         matchedCount += 1;
       }
 
@@ -1340,6 +1554,31 @@ export class AssistantMemoryStore {
             matchedCount += removed;
             affectedFiles.push({ doc: f.rel, mode: 'strip-lines', count: removed });
             fileEdits.push({ full: f.full, content: kept.join('\n') });
+          }
+        }
+        // 同步扫描 <assistantDir>/artifacts/*.md 成品文件
+        if (existsSync(deliverablesDir)) {
+          const delEnts = await readdir(deliverablesDir, { withFileTypes: true }).catch(() => []);
+          const alreadyDeleting = new Set(deleteDeliverableTargets.map((d) => d.full));
+          for (const ent of delEnts) {
+            if (!ent.isFile() || !ent.name.endsWith('.md') || ent.name.includes('.bak-')) continue;
+            const full = path.join(deliverablesDir, ent.name);
+            const real = await realpath(full).catch(() => null);
+            if (!real || !isInsideDir(deliverablesReal, real) || alreadyDeleting.has(real)) continue;
+            const raw = await readFile(real, 'utf8').catch(() => '');
+            if (!raw) continue;
+            const lines = raw.split(/\r?\n/);
+            const kept = [];
+            let removed = 0;
+            for (const line of lines) {
+              if (matchesLine(line)) removed += 1;
+              else kept.push(line);
+            }
+            if (removed > 0) {
+              matchedCount += removed;
+              affectedFiles.push({ doc: `artifacts/${ent.name}`, mode: 'strip-lines', count: removed });
+              fileEdits.push({ full: real, content: kept.join('\n') });
+            }
           }
         }
       }
@@ -1366,6 +1605,9 @@ export class AssistantMemoryStore {
         return {
           ...rec,
           summary: needles.length > 0 && matchesLine(rec.summary) ? '（相关记录已遗忘）' : rec.summary,
+          activeUpdates: filterL(rec.activeUpdates),
+          knowledgeUpdates: filterL(rec.knowledgeUpdates),
+          evidenceNotes: filterL(rec.evidenceNotes),
           journalBullets: filterL(rec.journalBullets),
           inboxItems: filterL(rec.inboxItems),
           staleMemoryNotes: filterL(rec.staleMemoryNotes),
@@ -1395,6 +1637,9 @@ export class AssistantMemoryStore {
       // 1. 删除文件或清理匹配行
       if (deleteDocTarget && existsSync(deleteDocTarget.target)) {
         await rm(deleteDocTarget.target, { force: true });
+      }
+      for (const delTarget of deleteDeliverableTargets) {
+        await rm(delTarget.full, { force: true });
       }
       for (const edit of fileEdits) {
         await writeFileAtomicFsync(edit.full, edit.content);

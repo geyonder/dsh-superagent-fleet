@@ -23,6 +23,16 @@ export function resolveScheduleService(ctx) {
   return schedule && typeof schedule.create === 'function' ? schedule : null;
 }
 
+export function resolveSubagentsService(ctx) {
+  let subagents;
+  try {
+    subagents = typeof ctx.reflect?.get === 'function' ? ctx.reflect.get('subagents') : undefined;
+  } catch {
+    subagents = undefined;
+  }
+  return subagents && typeof subagents.startActivation === 'function' ? subagents : null;
+}
+
 export function apply(ctx, config = {}) {
   const service = new SuperagentFleetService({
     controlRoot: config.controlRoot,
@@ -30,12 +40,24 @@ export function apply(ctx, config = {}) {
     sessions: new SessionAdapter(ctx),
     getSchedule: () => resolveScheduleService(ctx),
     getLlm: () => resolveLlm(ctx),
+    getSubagents: () => resolveSubagentsService(ctx),
   });
 
   registerRoutes(ctx, service);
   registerCommands(ctx, service, { timezoneDefault: config.timezoneDefault });
   if (ctx.tools && typeof ctx.tools.register === 'function') {
     registerTools(ctx, service);
+  }
+
+  // 只读跨项目委托硬边界：优先挂载单调 ctx.tools.guard（不可被审批或插件绕过），旧版回退 tools/pre-execute。
+  if (ctx.tools && typeof ctx.tools.guard === 'function') {
+    ctx.effect(() => ctx.tools.guard((exec) => service.checkReadonlyDelegationToolCall(exec)));
+  } else if (typeof ctx.on === 'function') {
+    ctx.effect(() => ctx.on('tools/pre-execute', async (exec, next) => {
+      const denied = service.checkReadonlyDelegationToolCall(exec);
+      if (denied) return { kind: 'deny', reason: denied };
+      return next();
+    }, { prepend: true }));
   }
 
   // @Bot 按需召唤拦截器与空白会话默认模型预设（agent/created 为 serial 事件，内部已兜底不得抛错）。
@@ -73,6 +95,9 @@ export function apply(ctx, config = {}) {
   // 启动个人助理后台静默做梦检查循环（内置 0-Token 闸门与 .unref()，卸载时清理）。
   service.startAssistantBackgroundLoop();
   if (typeof ctx.effect === 'function') {
-    ctx.effect(() => () => service.stopAssistantBackgroundLoop());
+    ctx.effect(() => () => {
+      service.stopAssistantBackgroundLoop();
+      service.disposeReadonlyDelegations().catch(() => {});
+    });
   }
 }

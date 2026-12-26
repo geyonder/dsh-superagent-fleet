@@ -2,6 +2,20 @@
 
 All notable releases of **Superagent Fleet** (`dsh-superagent-fleet`) are documented in this file.
 
+## [0.14.0] - 2026-12-26
+
+### Added
+- **Readonly Cross-Project Delegation (`fleet_delegate_readonly`)**: Personal Assistant can now delegate read-only code/architecture inspection into any adopted workspace without interrupting the current conversation (using DSH `0.3.0` `ctx.subagents.startActivation` with `maxDepth: 1`, `delivery: 'caller'`, monotonic `ctx.tools.guard` blocking all write/command/side-effect tools including `bash`, `.env`/credential path blocking, and `approval/policy: 'never'`). Supports both `sync` (return redacted report inline) and `async` (auto-save deliverable into `artifacts/`, update `active.md` status, and record into `evidence/`). Gracefully degrades with `DELEGATION_UNSUPPORTED` on older DSH versions.
+- **Deliverables (`artifacts/`) Loop & `save_artifact`**: Added `action: 'save_artifact'` and `replace_body` support to `fleet_assistant_memory_write`, persisting full deliverables under `<assistantDir>/artifacts/YYYY-MM-DD-<slug>.md`, registering index cards in `.memory/artifacts/`, indexing them in `fleet_recall` SQLite FTS5, and cleaning deliverable files during full-pipeline `fleet_assistant_memory_forget`.
+- **New HTTP Routes & Spikes**: Added `GET /api/superagent-fleet/assistant/delegations` and `POST /api/superagent-fleet/assistant/delegate` (57 routes / 25 tools total) plus `spikes/assistant-bg/readonly-delegation.test.mjs` (31 spikes total) and `v0140-assistant-step2.test.mjs` (154 tests total).
+
+### Changed
+- **Target-Driven Background Silent Organize**: Upgraded `AssistantDreamer` to inspect current `active.md` items and the knowledge map directory, directly apply incremental `activeUpdates` (add, update progress/due date, or archive completed items with clear evidence), `knowledgeUpdates` (`people/`, `topics/`, `artifacts/` with conflict superseding and expiry), and `evidenceNotes` through `AssistantMemoryStore` (`callerRole: 'background'`), while strictly enforcing core principles protection, forgotten tombstone blocking, and secret detection.
+- **Settings History Details & Assistant Rules v5**: Updated Settings' 5-run organize history viewer to display active-item updates, refreshed knowledge cards, and progress notes (synced across `client.js` and `locale/{zh,en}.json`); upgraded Personal Assistant `AGENTS.md` to v5 with plain-language guidance for digesting pasted notes, saving deliverables, and choosing readonly delegation vs. `fleet_jump`.
+
+### Fixed
+- **Cold-Start Detection with Knowledge/Artifacts**: Fixed `AssistantMemoryStore.isColdStart()` treating assistants that already have `people/`, `topics/`, or `artifacts/` entries as cold-start and hiding the Knowledge Map in the slim briefing.
+
 ## [0.13.0] - 2026-12-24
 
 ### Added

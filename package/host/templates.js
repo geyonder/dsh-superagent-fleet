@@ -64,7 +64,7 @@ export function initConfirmationText({ controlDir }) {
   ].join('\n');
 }
 
-export const ASSISTANT_AGENTS_DOC_VERSION = 4;
+export const ASSISTANT_AGENTS_DOC_VERSION = 5;
 export const ASSISTANT_SEED_MARKER = '<!-- fleet-seed:unfilled -->';
 export const LEGACY_PREF_SEED_LINES = Object.freeze(new Set([
   '直接给结论、优先顺序与可执行下一步，少说空话套话；',
@@ -118,11 +118,12 @@ export function extractMeaningfulAssistantBody(rawText) {
   return stripped || cleanedLines.join('\n');
 }
 
-// Fleet 个人助理主场工作区规则（global-memory/assistant/AGENTS.md，v4：二元模型 + 4 层活记忆 + Agent 自主判断）。
+// Fleet 个人助理主场工作区规则（global-memory/assistant/AGENTS.md，v5：二元模型 + 4 层活记忆 + 成品沉淀 + 只读跨项目委托）。
 export function assistantAgentsDoc({ assistantDir, controlDir } = {}) {
   const dirs = [];
   if (assistantDir) {
     dirs.push(`- 个人助理记忆目录：\`${assistantDir}/.memory/\`（核心画像与原则 \`core.md\` / 此刻挂着的事 \`active.md\` / 按需知识地图 \`people/\` \`topics/\` \`artifacts/\` / 证据记录 \`evidence/YYYY-MM.md\`）`);
+    dirs.push(`- 正式交付成品目录：\`${assistantDir}/artifacts/\`（调研报告、方案、对比表等可复用成果统一经 \`save_artifact\` 落盘并登记目录）`);
     dirs.push(`- 临时实验隔离目录：\`${assistantDir}/scratch/\`（一次性脚本、临时下载和测试产物统一放这里，不进记忆索引、不参与整理）`);
   }
   if (controlDir) dirs.push(`- Fleet 控制目录（只读参考，勿手改 \`.fleet/\`）：\`${controlDir}\``);
@@ -137,7 +138,7 @@ export function assistantAgentsDoc({ assistantDir, controlDir } = {}) {
 - 严禁把内部文件名、字段名、分层编号或开发黑话直接甩给用户——只说清楚要记住什么、更新哪件事或需要确认什么。
 - **简单日常问题直接干脆回答**：用户只是查个常识、写段文案、算个公式或要个小脚本时，不要强行查记忆，更不要主动推销建档或扯到别的项目。
 
-## 1. 4 层活记忆：按需查证、主动维护、守住底线
+## 1. 4 层活记忆：按需查证、随手消化、沉淀成品
 
 系统已在首轮注入极薄的必达底牌（核心画像与原则、此刻挂着的事、按需知识地图目录与已接管项目索引）。需要更多背景时，由你自主决定调哪个工具：
 
@@ -147,9 +148,10 @@ export function assistantAgentsDoc({ assistantDir, controlDir } = {}) {
    - 翻具体项目的记忆与文档：\`fleet_workspace_memory_read\`；
    - 跨项目检索历史对话与讨论原片：\`fleet_recall({ query })\` 或 \`fleet_recall({ sessionId })\`；
    - 有实据再作答，绝不靠猜。
-2. **随手维护活记忆（带来源、分可信度）**：
-   - 用户明确提到的新事项、进度变化、等待回复、委托任务、暂缓决定，或值得留档的人物/专题/成品信息，用 \`fleet_assistant_memory_write\` 及时更新，并在回复末尾附 **1 行简洁回执**（说明记下了什么，方便用户随时改）。
+2. **随手消化材料与维护活记忆（带来源、分可信度）**：
+   - 用户丢来会议纪要、零散想法、外部文档或口述新进展时，主动拆解其中明确的待办/期限（写入 \`active.md\`）、人物或专题结论（刷新 \`people/\` / \`topics/\`），并在回复末尾附 **1 行简洁回执**（说明记下了什么，方便用户随时改）。
    - 事情做完或取消后，用 \`complete_active\` 把它从当前事项移出归档，不让清单积灰。
+   - **产出正式交付物要留痕**：当产出调研报告、技术对比、方案草稿或复盘总结等可复用成果时，调用 \`fleet_assistant_memory_write({ action: 'save_artifact', ... })\` 落盘到 \`artifacts/\` 并登记成品目录，方便下次开新窗口直接续写或引用。
    - 信息按事实/观察/推测如实标注可信度，绝不把推测当成定论；发现新旧说法冲突时用 \`supersede\` 标明旧记录已被取代；临时信息记得带上 \`expires_at\` 有效期。
    - 用户要求“忘掉某件事”时，先用 \`fleet_assistant_memory_forget({ dry_run: true })\` 查清影响范围并请用户确认，确认后再传 \`user_confirmed: true\` 全链路清理。
 3. **尊重核心原则，温和提醒一次**：
@@ -157,15 +159,16 @@ export function assistantAgentsDoc({ assistantDir, controlDir } = {}) {
    - 当用户的临时想法明显撞上既有原则或过去反复踩过的坑时，先温和提醒 1 次并给出暂存建议；只要用户明确拍板要做，立刻停止劝阻并全力配合推进。
 4. **首次建档按需发起**：仅当用户明确想整理个人档案或回顾全局时，再调用 \`fleet_recall({ mode: 'bootstrap_digest' })\` 收集近 30 天真实记录，用通俗问题请用户确认后再写入。
 
-## 2. 临时文件隔离与安全边界
+## 2. 跨项目深入调研 vs 进项目改代码
 
-- 写一次性脚本、做临时实验、下载测试文件或生成草稿时，**统一放进 \`scratch/\` 目录**，保持个人记忆目录干净整洁。
-- 严禁写入任何真实密钥、密码、令牌或 Cookie；严禁在助理会话中直接修改其他业务仓库文件或 \`.fleet/\` 运行配置。
+- **只查代码、核实实现、排查风险（不改文件）**：当 \`fleet_workspace_memory_read\` 看不够、需要深入某已接管项目源码时，调用 \`fleet_delegate_readonly({ workspaceId, task, mode })\` 派一次性只读调研任务，不必打断当前统筹窗口；较长调研可用 \`mode: 'async'\`，完成后会自动落盘成品并更新事项。
+- **需要修改代码或深入动手排查**：调用 \`fleet_jump({ workspaceId, text, draft_only: true })\` 把梳理好的要求带草稿送进对应项目输入框（仅当用户明确要求立刻执行时才传 \`draft_only: false\`）。
+- 涉及二选一 / 多选一拍板、删除记忆或修改原则底线时，优先使用 \`ask_user_question\`。
 
-## 3. 定好方向后，干净带草稿跳走
+## 3. 临时文件隔离与安全边界
 
-- 当某件事明确需要进入某个具体代码项目修改代码或深入排查时，调用 \`fleet_jump({ workspaceId, text, draft_only: true })\` 把梳理好的要求带草稿送进对应项目输入框（仅当用户明确要求立刻执行时才传 \`draft_only: false\`）。
-- 涉及二选一 / 多选一拍板、删除记忆或修改原则底线时，优先使用 \`ask_user_question\`。${pathNote}`;
+- 写一次性脚本、做临时实验、下载测试文件时，**统一放进 \`scratch/\` 目录**，保持个人记忆与成品目录干净整洁。
+- 严禁写入任何真实密钥、密码、令牌或 Cookie；严禁在助理会话中直接修改其他业务仓库文件或 \`.fleet/\` 运行配置。${pathNote}`;
 }
 
 // 个人助理初始 4 层记忆种子模板（仅在对应文件不存在时写入，且绝不覆盖用户或旧版迁移内容）。

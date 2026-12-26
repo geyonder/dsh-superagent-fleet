@@ -8,6 +8,9 @@ import path from 'node:path';
 
 import { callRouterModel } from './llm-router.js';
 import {
+  ACTIVE_STATUSES,
+  CONFIDENCE_LEVELS,
+  KNOWLEDGE_CATEGORIES,
   isOwnedAssistantLayerFile,
   migrateLegacyAssistantMemoryIfNeeded,
   parseActiveItems,
@@ -241,6 +244,82 @@ export function parseDreamJsonOutput(rawText) {
     return out;
   };
 
+  const cleanShort = (val, maxLen = 220) => {
+    const s = String(val ?? '').replace(/\s+/g, ' ').trim();
+    if (!s) return null;
+    return s.length > maxLen ? `${s.slice(0, maxLen - 1)}…` : s;
+  };
+  const cleanIsoDate = (val) => {
+    if (typeof val !== 'string') return null;
+    const t = val.trim();
+    return /^\d{4}-\d{2}-\d{2}$/.test(t) ? t : null;
+  };
+
+  // v0.14.0 目标驱动结构化更新：第 2 层 active.md 事项更新（最多 5 条）
+  const activeUpdates = [];
+  if (Array.isArray(parsed.activeUpdates)) {
+    for (const item of parsed.activeUpdates) {
+      if (!item || typeof item !== 'object') continue;
+      const rawOp = String(item.op ?? item.action ?? 'upsert').trim().toLowerCase();
+      const op = rawOp === 'complete' || rawOp === 'done'
+        ? 'complete'
+        : (rawOp === 'cancel' || rawOp === 'cancelled' ? 'cancel' : 'upsert');
+      const entryId = cleanShort(item.entryId ?? item.entry_id ?? item.id, 48);
+      const title = cleanShort(item.title ?? item.content, 240);
+      if (op === 'upsert' && !title) continue;
+      if ((op === 'complete' || op === 'cancel') && !entryId && !title) continue;
+      const rawStatus = String(item.status ?? 'active').trim().toLowerCase();
+      const status = ACTIVE_STATUSES.includes(rawStatus) ? rawStatus : 'active';
+      const rawConf = String(item.confidence ?? 'observation').trim().toLowerCase();
+      const confidence = CONFIDENCE_LEVELS.includes(rawConf) ? rawConf : 'observation';
+      activeUpdates.push({
+        op,
+        entryId,
+        title,
+        status,
+        due: cleanIsoDate(item.due),
+        project: cleanShort(item.project, 64),
+        owner: cleanShort(item.owner, 64),
+        confidence,
+        source: cleanShort(item.source, 80) || 'dream',
+        reason: cleanShort(item.reason, 180),
+      });
+      if (activeUpdates.length >= 5) break;
+    }
+  }
+
+  // v0.14.0 第 3 层按需知识地图更新（people / topics / artifacts，最多 4 条）
+  const knowledgeUpdates = [];
+  if (Array.isArray(parsed.knowledgeUpdates)) {
+    for (const item of parsed.knowledgeUpdates) {
+      if (!item || typeof item !== 'object') continue;
+      const cat = String(item.category ?? '').trim().toLowerCase();
+      if (!KNOWLEDGE_CATEGORIES.includes(cat)) continue;
+      const title = cleanShort(item.title, 120);
+      const slug = cleanShort(item.slug, 64);
+      const content = cleanShort(item.content, 360);
+      const summary = cleanShort(item.summary, 160);
+      if ((!title && !slug) || (!content && !summary)) continue;
+      const rawConf = String(item.confidence ?? 'observation').trim().toLowerCase();
+      const confidence = CONFIDENCE_LEVELS.includes(rawConf) ? rawConf : 'observation';
+      knowledgeUpdates.push({
+        category: cat,
+        slug,
+        title: title || slug,
+        summary: summary || '',
+        content: content || summary || '',
+        confidence,
+        source: cleanShort(item.source, 80) || 'dream',
+        expiresAt: cleanIsoDate(item.expiresAt ?? item.expires_at),
+        supersedesText: cleanShort(item.supersedesText ?? item.supersedes_text, 120),
+        reason: cleanShort(item.reason, 160),
+      });
+      if (knowledgeUpdates.length >= 4) break;
+    }
+  }
+
+  const evidenceNotes = cleanList(parsed.evidenceNotes, 5);
+
   const blindspotCandidates = [];
   if (Array.isArray(parsed.blindspotCandidates)) {
     for (const item of parsed.blindspotCandidates) {
@@ -267,6 +346,9 @@ export function parseDreamJsonOutput(rawText) {
   }
 
   return {
+    activeUpdates,
+    knowledgeUpdates,
+    evidenceNotes,
     journalBullets: cleanList(parsed.journalBullets, 5),
     inboxItems: cleanList(parsed.inboxItems, 3),
     blindspotCandidates,
@@ -378,19 +460,26 @@ async function appendJournalBullets(assistantDir, date, bullets) {
   return { appended: toAppend.length, addedItems, file };
 }
 
-async function readRecentJournalBullets(assistantDir, limit = 8) {
-  const journalDir = path.join(assistantDir, '.memory', 'journal');
-  if (!existsSync(journalDir)) return [];
-  const files = (await readdir(journalDir).catch(() => [])).filter((n) => n.endsWith('.md')).sort();
-  if (files.length === 0) return [];
-  const latest = await readFile(path.join(journalDir, files[files.length - 1]), 'utf8').catch(() => '');
-  return latest
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => (l.startsWith('- ') || l.startsWith('* ')) && !l.includes('[对账]'))
-    .map((l) => l.replace(/^[-*]\s*/, '').trim())
-    .filter(Boolean)
-    .slice(-limit);
+async function readRecentEvidenceLines(assistantDir, limit = 8) {
+  const memDir = path.join(assistantDir, '.memory');
+  const readLatestBullets = async (subDir) => {
+    const dir = path.join(memDir, subDir);
+    if (!existsSync(dir)) return [];
+    const files = (await readdir(dir).catch(() => [])).filter((n) => n.endsWith('.md')).sort();
+    if (files.length === 0) return [];
+    const latest = await readFile(path.join(dir, files[files.length - 1]), 'utf8').catch(() => '');
+    return latest
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => (l.startsWith('- ') || l.startsWith('* ')) && !l.includes('[对账]') && !l.includes('[forgotten]'))
+      .map((l) => l.replace(/^[-*]\s*/, '').trim())
+      .filter(Boolean)
+      .slice(-limit);
+  };
+  const ev = await readLatestBullets('evidence');
+  if (ev.length >= limit) return ev.slice(-limit);
+  const jr = await readLatestBullets('journal');
+  return [...jr, ...ev].slice(-limit);
 }
 
 async function readExistingInboxItems(assistantDir, limit = 25) {
@@ -652,7 +741,10 @@ export class AssistantDreamer {
     const prefRaw = ownedCore
       ? coreRaw
       : await readFile(path.join(assistantDir, '.memory', 'preferences.md'), 'utf8').catch(() => '');
-    const recentJournal = await readRecentJournalBullets(assistantDir, 8);
+    const memOverview = svc.assistantMemory
+      ? await svc.assistantMemory.read({ layer: 'overview' }).catch(() => null)
+      : null;
+    const recentEvidence = await readRecentEvidenceLines(assistantDir, 8);
     const existingInbox = await readExistingInboxItems(assistantDir, 25);
     const existingBlindspots = (state.blindspotCandidates ?? []).slice(-20).map((c) => ({
       key: normalizeBlindspotKey(c.key),
@@ -684,24 +776,48 @@ export class AssistantDreamer {
     }
 
     const systemPrompt = [
-      '你是用户跨项目个人助理的后台静默整理助手。',
-      '你的任务是把本轮新增的对话记录、各项目 .memory/ 与归档讨论切片提纯为结构化 JSON。',
-      '核心原则（宁缺毋滥、只说人话、严禁凑数复读）：',
+      '你是用户跨项目个人助理的目标驱动后台整理助手。',
+      '你的任务是围绕用户当前挂着的事（activeItems）与按需知识地图（knowledgeMap），把本轮新增对话、各项目 .memory/ 与讨论原片切片提纯为结构化更新 JSON。',
+      '核心原则（宁缺毋滥、只说人话、严禁凑数复读、绝不碰核心原则底线）：',
       '1. 只输出一个合法 JSON 对象，不要 markdown 代码块外废话。',
-      '2. 所有输出文字（纪要、灵感、提醒、习惯观察）必须使用自然直白的日常语言，绝不使用「冷轨」「热轨」「晋升」「水位」「Dreamer」「拍肩」「节拍」等内部术语。',
-      '3. 严格基于本轮新增增量（sessionSignals / memoryDeltas / episodeDeltas）提炼新事实；若某字段无新内容或已被 recentJournal / existingInbox 覆盖，必须输出空数组 []，绝不对静态旧状态换词复读。',
-      '4. journalBullets（0–5 条，每条 ≤ 120 字完整句子）：只记值得长期留档的新进展、决策或技术结论；不要写对账提醒，不要重复 recentJournal 已有内容。',
-      '5. inboxItems（0–3 条，每条 ≤ 120 字）：只打捞「与当前主线无关、暂不该冲动开坑但值得留存」的新灵感或跨项目待调研点子；严禁把主线 P0/P1 的执行建议、催办或对账步骤塞进灵感池，严禁重复 existingInbox 已有条目。',
-      '6. blindspotCandidates（0–3 项，每项含 key/pattern/evidence）：仅当本轮新增会话或新增记忆中出现新的独立习惯/踩坑证据时才上报，用自然人话描述；若与 existingBlindspots 中已有模式语义一致，必须复用其既有 key（全小写短横线连接），禁止另造同义新 key。',
-      '7. staleMemoryNotes（0–5 条，每条 ≤ 120 字）：列出当前仍成立的个人重点或已接管项目记忆滞后/需要更新的事项（覆盖式当前快照，已对齐的不要再列，绝不直接改业务仓）。',
-      '8. nudge：{ shouldNudge: boolean, severity: "low"|"high", title: string, summary: string, reason: string }；只有确实发生严重偏离重点或重大断线风险才给 high。',
+      '2. 所有文字必须使用自然直白的日常语言，绝不使用内部术语或文件名代号。',
+      '3. 严格基于本轮新增增量（sessionSignals / memoryDeltas / episodeDeltas）提炼新事实；若某字段无新内容或已被现状覆盖，必须输出空数组 []，绝不对旧状态换词复读。',
+      '4. activeUpdates（0–5 项）：围绕用户正在推进的事更新进度、补齐新出现的明确事项或截止日期；只有在本轮新增记录中有明确完成/取消证据时，才输出 op:"complete" 或 op:"cancel" 并附 reason（有对应既有事项时务必复用其 entryId）。字段：{ op: "upsert"|"complete"|"cancel", entryId?: string, title: string, status?: "active"|"waiting"|"delegated"|"paused", due?: "YYYY-MM-DD", project?: string, owner?: string, confidence?: "fact"|"observation"|"hypothesis", reason?: string }。',
+      '5. knowledgeUpdates（0–4 项）：提炼值得长期沉淀的新人物背景、专题结论或环境信息写入按需知识地图（严禁修改用户核心原则与底线）。若发现旧说法已被推翻，可带 supersedesText。字段：{ category: "people"|"topics"|"artifacts", slug?: string, title: string, summary?: string, content: string, confidence?: "fact"|"observation"|"hypothesis", expiresAt?: "YYYY-MM-DD", supersedesText?: string, reason?: string }。',
+      '6. evidenceNotes（0–5 条，每条 ≤ 140 字）：记录值得留档的新进展、决策结论或踩坑教训（不要重复 recentEvidence 已有内容，不要写对账提醒）。',
+      '7. blindspotCandidates（0–3 项，每项含 key/pattern/evidence）：仅当新增记录中出现新的独立习惯/踩坑证据时上报，语义一致时必须复用 existingBlindspots 的既有 key。',
+      '8. staleMemoryNotes（0–5 条，每条 ≤ 120 字）：列出当前仍成立的项目记忆滞后提醒（覆盖式当前快照，已对齐的不要再列）。',
+      '9. nudge：{ shouldNudge: boolean, severity: "low"|"high", title: string, summary: string, reason: string }；只有确有紧急期限风险或重大断线才给 high。',
     ].join('\n');
 
+    const activeItemsPayload = (memOverview?.active?.items ?? [])
+      .filter((it) => !it.superseded)
+      .slice(0, 20)
+      .map((it) => ({
+        id: it.id,
+        title: it.title,
+        status: it.status,
+        ...(it.due ? { due: it.due } : {}),
+        ...(it.project ? { project: it.project } : {}),
+        ...(it.owner ? { owner: it.owner } : {}),
+      }));
+    const knowledgeMapPayload = memOverview?.knowledgeMap
+      ? {
+        people: (memOverview.knowledgeMap.people ?? []).slice(0, 12).map((x) => ({ slug: x.slug, title: x.title, summary: x.summary })),
+        topics: (memOverview.knowledgeMap.topics ?? []).slice(0, 15).map((x) => ({ slug: x.slug, title: x.title, summary: x.summary })),
+        artifacts: (memOverview.knowledgeMap.artifacts ?? []).slice(0, 10).map((x) => ({ slug: x.slug, title: x.title, summary: x.summary })),
+      }
+      : { people: [], topics: [], artifacts: [] };
+
+    const redactedRecentEvidence = await Promise.all(recentEvidence.map((line) => svc.redactText(line, { maxChars: 160 })));
     const inputPayload = {
       now: nowIso,
-      focusDigest: await svc.redactText(focusRaw, { maxChars: 1200 }),
-      preferencesDigest: await svc.redactText(prefRaw, { maxChars: 1000 }),
-      recentJournal: await Promise.all(recentJournal.map((line) => svc.redactText(line, { maxChars: 160 }))),
+      coreDigest: await svc.redactText(prefRaw, { maxChars: 900 }),
+      activeItems: activeItemsPayload,
+      knowledgeMap: knowledgeMapPayload,
+      focusDigest: await svc.redactText(focusRaw, { maxChars: 1000 }),
+      recentEvidence: redactedRecentEvidence,
+      recentJournal: redactedRecentEvidence,
       existingInbox: await Promise.all(existingInbox.map((line) => svc.redactText(line, { maxChars: 140 }))),
       existingBlindspots,
       previousStaleNotes: (state.latestStaleNotes ?? []).slice(0, 5),
@@ -742,8 +858,118 @@ export class AssistantDreamer {
       };
     }
 
-    // 4. 严格分级写权限落盘（仅允许 journal / active.md 暂缓灵感 / assistant-state.json）
-    // 注意：staleMemoryNotes 是易失的当前状态快照，写入 assistant-state.json.latestStaleNotes 覆盖更新，不再污染 append-only 的月度 journal。
+    // 4. 目标驱动 4 层记忆受控落盘（统一走 AssistantMemoryStore callerRole:'background'，自动守住核心原则保护、遗忘墓碑与密钥检测）
+    const appliedActiveSummaries = [];
+    const appliedKnowledgeSummaries = [];
+    const appliedEvidenceNotes = [];
+    const recentEvNorm = new Set(recentEvidence.map((x) => x.toLowerCase()));
+
+    if (svc.assistantMemory) {
+      for (const act of parsed.activeUpdates) {
+        try {
+          if (act.op === 'complete' || act.op === 'cancel') {
+            const w = await svc.assistantMemory.write({
+              action: 'complete_active',
+              entryId: act.entryId,
+              title: act.title || '',
+              outcome: act.op === 'cancel' ? 'cancelled' : 'completed',
+              reason: act.reason || '后台整理依据最新记录归档',
+              confidence: act.confidence,
+              source: act.source || 'dream',
+              callerRole: 'background',
+              skipRefresh: true,
+            });
+            if (w?.ok && !w.skipped) {
+              appliedActiveSummaries.push(`${act.op === 'cancel' ? '已取消' : '已完成'}：${act.title || w.removedEntryId}`);
+            }
+          } else {
+            const w = await svc.assistantMemory.write({
+              action: 'upsert_active',
+              entryId: act.entryId,
+              title: act.title,
+              status: act.status,
+              due: act.due,
+              project: act.project,
+              owner: act.owner,
+              confidence: act.confidence,
+              source: act.source || 'dream',
+              callerRole: 'background',
+              skipRefresh: true,
+            });
+            if (w?.ok && !w.skipped) {
+              const prefix = act.entryId ? '更新事项' : '新增事项';
+              appliedActiveSummaries.push(`${prefix}：${act.title}${act.due ? `（期限 ${act.due}）` : ''}`);
+            }
+          }
+        } catch {
+          // 单条事项匹配不到或含密钥时跳过，不阻塞其余更新
+        }
+      }
+
+      for (const kn of parsed.knowledgeUpdates) {
+        try {
+          let w = null;
+          if (kn.supersedesText) {
+            w = await svc.assistantMemory.write({
+              action: 'supersede',
+              category: kn.category,
+              slug: kn.slug || kn.title,
+              content: kn.content,
+              supersedesText: kn.supersedesText,
+              reason: kn.reason || '后台整理发现新结论取代旧记录',
+              confidence: kn.confidence,
+              source: kn.source || 'dream',
+              callerRole: 'background',
+              skipRefresh: true,
+            }).catch(() => null);
+          }
+          if (!w || !w.ok) {
+            w = await svc.assistantMemory.write({
+              action: 'upsert_knowledge',
+              category: kn.category,
+              slug: kn.slug || kn.title,
+              title: kn.title,
+              summary: kn.summary,
+              content: kn.content,
+              expiresAt: kn.expiresAt,
+              confidence: kn.confidence,
+              source: kn.source || 'dream',
+              callerRole: 'background',
+              skipRefresh: true,
+            });
+          }
+          if (w?.ok && !w.skipped) {
+            const catLabel = kn.category === 'people' ? '人物' : (kn.category === 'artifacts' ? '成品' : '专题');
+            appliedKnowledgeSummaries.push(`${catLabel}「${kn.title}」：${kn.summary || kn.content.slice(0, 60)}`);
+          }
+        } catch {
+          // 跳过单条含密钥或非法条目
+        }
+      }
+
+      for (const note of parsed.evidenceNotes) {
+        const clean = String(note ?? '').trim();
+        if (!clean || recentEvNorm.has(clean.toLowerCase())) continue;
+        try {
+          const w = await svc.assistantMemory.write({
+            action: 'append_evidence',
+            content: clean,
+            confidence: 'observation',
+            source: 'dream',
+            callerRole: 'background',
+            skipRefresh: true,
+          });
+          if (w?.ok && !w.skipped) {
+            recentEvNorm.add(clean.toLowerCase());
+            appliedEvidenceNotes.push(clean);
+          }
+        } catch {
+          // 忽略单条含密钥记录
+        }
+      }
+    }
+
+    // 兼容旧格式 journalBullets / inboxItems（若模型或测试仍返回旧字段，平滑写入且不重复）
     const journalRes = await appendJournalBullets(assistantDir, nowDate, parsed.journalBullets);
     const inboxRes = await svc.appendAssistantPausedIdeas(parsed.inboxItems, { source: 'dream' });
     const nextCandidates = mergeBlindspotCandidates(state.blindspotCandidates, parsed.blindspotCandidates, nowIso);
@@ -752,8 +978,15 @@ export class AssistantDreamer {
     const nextMemCursor = Math.max(state.lastProcessedMemoryMtimeMs, Number(memRes.maxMemoryMtimeMs || 0));
     const memDocCount = (memRes.memoryDeltaCount || 0) + (memRes.episodeDeltaCount || 0);
     const staleCount = parsed.staleMemoryNotes.length;
-    const stalePart = staleCount > 0 ? `、${staleCount} 条待对账` : '';
-    const summaryText = `新增 ${journalRes.appended} 条纪要、${inboxRes.appended} 条待办灵感${stalePart}（参考 ${sessionRes.newSessionCount || 0} 场对话、${memDocCount} 份项目记忆）`;
+    const summaryParts = [];
+    if (appliedActiveSummaries.length > 0) summaryParts.push(`更新 ${appliedActiveSummaries.length} 件活跃事项`);
+    if (appliedKnowledgeSummaries.length > 0) summaryParts.push(`刷新 ${appliedKnowledgeSummaries.length} 份知识卡片`);
+    if (appliedEvidenceNotes.length > 0) summaryParts.push(`新增 ${appliedEvidenceNotes.length} 条进展记录`);
+    if (journalRes.appended > 0) summaryParts.push(`新增 ${journalRes.appended} 条纪要`);
+    if (inboxRes.appended > 0) summaryParts.push(`新增 ${inboxRes.appended} 条待办灵感`);
+    if (staleCount > 0) summaryParts.push(`${staleCount} 条待对账`);
+    const actionSummary = summaryParts.length > 0 ? summaryParts.join('、') : '本轮无新增记忆变动';
+    const summaryText = `${actionSummary}（参考 ${sessionRes.newSessionCount || 0} 场对话、${memDocCount} 份项目记忆）`;
 
     const refWorkspaces = [...new Set([
       ...(sessionRes.signals ?? []).map((s) => s?.workspaceName).filter(Boolean),
@@ -770,6 +1003,9 @@ export class AssistantDreamer {
       sessionCount: sessionRes.newSessionCount || 0,
       memoryDocCount: memDocCount,
       workspaces: refWorkspaces,
+      activeUpdates: appliedActiveSummaries.slice(0, 6),
+      knowledgeUpdates: appliedKnowledgeSummaries.slice(0, 5),
+      evidenceNotes: appliedEvidenceNotes.slice(0, 5),
       journalBullets: addedJournalBullets.slice(0, 5),
       inboxItems: addedInboxItems.slice(0, 3),
       staleMemoryNotes: parsed.staleMemoryNotes.slice(0, 5),
@@ -789,11 +1025,17 @@ export class AssistantDreamer {
       blindspotCandidates: nextCandidates,
     });
     await svc.refreshAssistantBriefingCache().catch(() => {});
+    if (recallIndex && typeof recallIndex.syncSources === 'function') {
+      await recallIndex.syncSources().catch(() => {});
+    }
+
+    // 重新读取最新的 active.md 供下方期限提醒检测使用
+    const latestActiveRaw = await readFile(path.join(assistantDir, '.memory', 'active.md'), 'utf8').catch(() => activeRaw);
 
     // 5. 第二层：到期事项提醒与可选周期复盘（同指纹 7 天内不重复打扰）
     const effectiveAllowNudge = allowNudge !== null ? Boolean(allowNudge) : !force;
     const hardSignals = detectHardNudgeSignals({
-      activeText: ownedActive ? activeRaw : focusRaw,
+      activeText: isOwnedAssistantLayerFile(latestActiveRaw) ? latestActiveRaw : focusRaw,
       nowMs,
     });
     const freshHardSignals = filterFreshHardNudgeSignals(
@@ -855,6 +1097,9 @@ export class AssistantDreamer {
       skipped: false,
       trigger,
       summary: summaryText,
+      activeUpdatedCount: appliedActiveSummaries.length,
+      knowledgeUpdatedCount: appliedKnowledgeSummaries.length,
+      evidenceAppended: appliedEvidenceNotes.length,
       journalAppended: journalRes.appended,
       inboxAppended: inboxRes.appended,
       sessionDeltaCount: sessionRes.newSessionCount || 0,

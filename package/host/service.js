@@ -30,6 +30,7 @@ import {
 import { FleetRecallIndex } from './recall-index.js';
 import { AssistantDreamer, countAssistantPendingPrepItems } from './assistant-dreamer.js';
 import { AssistantMemoryStore } from './assistant-memory.js';
+import { AssistantDelegationManager } from './assistant-delegation.js';
 import {
   FleetServiceError,
   atomicWriteAbs,
@@ -482,7 +483,7 @@ function extractAssistantText(data) {
 }
 
 export class SuperagentFleetService {
-  constructor({ controlRoot, sessions, now, workspaceRegistry, getSchedule, getLlm, pulseGitRunner } = {}) {
+  constructor({ controlRoot, sessions, now, workspaceRegistry, getSchedule, getLlm, getSubagents, pulseGitRunner } = {}) {
     if (controlRoot !== undefined && (typeof controlRoot !== 'string' || !path.isAbsolute(controlRoot))) {
       throw new FleetServiceError('INVALID_INPUT', 'controlRoot must be an absolute path when provided');
     }
@@ -491,6 +492,7 @@ export class SuperagentFleetService {
     this.workspaceRegistry = workspaceRegistry ?? null;
     this.getSchedule = typeof getSchedule === 'function' ? getSchedule : null;
     this.getLlm = typeof getLlm === 'function' ? getLlm : null;
+    this.getSubagents = typeof getSubagents === 'function' ? getSubagents : null;
     this.sessions = sessions ?? null;
     this.now = now ?? (() => new Date());
     this.#routerDirectoryCache = { text: '', updatedAt: 0 };
@@ -500,6 +502,7 @@ export class SuperagentFleetService {
     this.#recallIndex = new FleetRecallIndex(this);
     this.#assistantMemory = new AssistantMemoryStore(this);
     this.#assistantDreamer = new AssistantDreamer(this);
+    this.#assistantDelegation = new AssistantDelegationManager(this);
     this.#lastUserActivityAtMs = this.now().getTime();
     this.#assistantBgTimer = null;
     this.#routeCache = new RouteCache({ now: () => this.now().getTime() });
@@ -535,8 +538,13 @@ export class SuperagentFleetService {
   #assistantRootCache;
   #assistantMemory;
   #assistantDreamer;
+  #assistantDelegation;
   #lastUserActivityAtMs;
   #assistantBgTimer;
+
+  get assistantMemory() {
+    return this.#assistantMemory;
+  }
 
   touchUserActivity() {
     this.#lastUserActivityAtMs = this.now().getTime();
@@ -2785,6 +2793,16 @@ export class SuperagentFleetService {
   async handleAgentCreated({ agent, source } = {}) {
     this.touchUserActivity();
     try {
+      if (agent?.id && this.#assistantDelegation?.isManagedReadonlyAgent(agent.id)) {
+        try {
+          if (typeof this.sessions?.setApprovalPolicy === 'function') {
+            this.sessions.setApprovalPolicy(agent.id, 'never');
+          } else if (typeof agent.session?.append === 'function') {
+            agent.session.append('approval/policy', { policy: 'never' });
+          }
+        } catch { /* ignore */ }
+        return { applied: false, reason: 'readonly-delegation' };
+      }
       if (!agent?.id || !agent?.model || typeof agent.model.select !== 'function') {
         return { applied: false, reason: 'invalid-agent' };
       }
@@ -3066,6 +3084,32 @@ export class SuperagentFleetService {
 
   appendAssistantPausedIdeas(items, opts = {}) {
     return this.#assistantMemory.appendPausedIdeas(items, opts);
+  }
+
+  checkReadonlyDelegationToolCall(exec) {
+    return this.#assistantDelegation.checkReadonlyToolCall(exec);
+  }
+
+  isManagedReadonlyDelegationAgent(agentId) {
+    return this.#assistantDelegation.isManagedReadonlyAgent(agentId);
+  }
+
+  delegateReadonlyTask(opts = {}) {
+    const parentAgent = opts.parentAgent
+      ?? (opts.sessionId && typeof this.sessions?.getLiveAgent === 'function' ? this.sessions.getLiveAgent(opts.sessionId) : null);
+    return this.#assistantDelegation.delegate({ ...opts, parentAgent });
+  }
+
+  listAssistantDelegations() {
+    return this.#assistantDelegation.listDelegations();
+  }
+
+  waitForAssistantDelegations() {
+    return this.#assistantDelegation.waitForIdle();
+  }
+
+  disposeReadonlyDelegations() {
+    return this.#assistantDelegation.disposeAll();
   }
 
   readAssistantBriefingSection(context) {

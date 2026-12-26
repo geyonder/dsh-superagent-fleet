@@ -770,10 +770,39 @@ export class FleetHome {
           workspaces: cleanStrList(item.workspaces, 8, 80),
           journalBullets: cleanStrList(item.journalBullets, 5, 360),
           inboxItems: cleanStrList(item.inboxItems, 3, 360),
+          activeUpdates: cleanStrList(item.activeUpdates, 6, 360),
+          knowledgeUpdates: cleanStrList(item.knowledgeUpdates, 5, 360),
+          evidenceNotes: cleanStrList(item.evidenceNotes, 5, 360),
           staleMemoryNotes: cleanStrList(item.staleMemoryNotes, 5, 360),
           blindspotNotes: cleanStrList(item.blindspotNotes, 3, 240),
         });
         if (out.length >= 5) break;
+      }
+      return out;
+    };
+    const normalizeRecentDelegations = (raw, fallbackArr = []) => {
+      if (!Array.isArray(raw)) return fallbackArr;
+      const out = [];
+      for (const item of raw) {
+        if (!isRecord(item)) continue;
+        const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim().slice(0, 64) : null;
+        if (!id) continue;
+        out.push({
+          id,
+          workspaceId: typeof item.workspaceId === 'string' ? item.workspaceId.slice(0, 96) : '',
+          workspaceName: typeof item.workspaceName === 'string' ? item.workspaceName.slice(0, 120) : '',
+          task: typeof item.task === 'string' ? item.task.slice(0, 240) : '',
+          mode: item.mode === 'async' ? 'async' : 'sync',
+          status: typeof item.status === 'string' ? item.status.slice(0, 32) : 'completed',
+          startedAt: typeof item.startedAt === 'string' ? item.startedAt : null,
+          completedAt: typeof item.completedAt === 'string' ? item.completedAt : null,
+          activeEntryId: typeof item.activeEntryId === 'string' ? item.activeEntryId.slice(0, 64) : null,
+          artifactDoc: typeof item.artifactDoc === 'string' ? item.artifactDoc.slice(0, 160) : null,
+          artifactPath: typeof item.artifactPath === 'string' ? item.artifactPath.slice(0, 200) : null,
+          summary: typeof item.summary === 'string' ? item.summary.slice(0, 360) : null,
+          error: typeof item.error === 'string' ? item.error.slice(0, 240) : null,
+        });
+        if (out.length >= 8) break;
       }
       return out;
     };
@@ -787,6 +816,7 @@ export class FleetHome {
       lastDreamStatus: null,
       lastDreamSummary: null,
       recentDreams: [],
+      recentDelegations: [],
       latestStaleNotes: [],
       lastPulseFingerprint: null,
       lastNudgeAt: null,
@@ -815,6 +845,7 @@ export class FleetHome {
         lastDreamStatus: typeof parsed.lastDreamStatus === 'string' ? parsed.lastDreamStatus : null,
         lastDreamSummary: typeof parsed.lastDreamSummary === 'string' ? parsed.lastDreamSummary : null,
         recentDreams: normalizeRecentDreams(parsed.recentDreams),
+        recentDelegations: normalizeRecentDelegations(parsed.recentDelegations, []),
         latestStaleNotes: normalizeStaleNotes(parsed.latestStaleNotes, []),
         lastPulseFingerprint: typeof parsed.lastPulseFingerprint === 'string' ? parsed.lastPulseFingerprint : null,
         lastNudgeAt: typeof parsed.lastNudgeAt === 'string' ? parsed.lastNudgeAt : null,
@@ -868,10 +899,39 @@ export class FleetHome {
           workspaces: cleanStrList(item.workspaces, 8, 80),
           journalBullets: cleanStrList(item.journalBullets, 5, 360),
           inboxItems: cleanStrList(item.inboxItems, 3, 360),
+          activeUpdates: cleanStrList(item.activeUpdates, 6, 360),
+          knowledgeUpdates: cleanStrList(item.knowledgeUpdates, 5, 360),
+          evidenceNotes: cleanStrList(item.evidenceNotes, 5, 360),
           staleMemoryNotes: cleanStrList(item.staleMemoryNotes, 5, 360),
           blindspotNotes: cleanStrList(item.blindspotNotes, 3, 240),
         });
         if (out.length >= 5) break;
+      }
+      return out;
+    };
+    const normalizeRecentDelegations = (raw) => {
+      if (!Array.isArray(raw)) return current.recentDelegations ?? [];
+      const out = [];
+      for (const item of raw) {
+        if (!isRecord(item)) continue;
+        const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim().slice(0, 64) : null;
+        if (!id) continue;
+        out.push({
+          id,
+          workspaceId: typeof item.workspaceId === 'string' ? item.workspaceId.slice(0, 96) : '',
+          workspaceName: typeof item.workspaceName === 'string' ? item.workspaceName.slice(0, 120) : '',
+          task: typeof item.task === 'string' ? item.task.slice(0, 240) : '',
+          mode: item.mode === 'async' ? 'async' : 'sync',
+          status: typeof item.status === 'string' ? item.status.slice(0, 32) : 'completed',
+          startedAt: typeof item.startedAt === 'string' ? item.startedAt : null,
+          completedAt: typeof item.completedAt === 'string' ? item.completedAt : null,
+          activeEntryId: typeof item.activeEntryId === 'string' ? item.activeEntryId.slice(0, 64) : null,
+          artifactDoc: typeof item.artifactDoc === 'string' ? item.artifactDoc.slice(0, 160) : null,
+          artifactPath: typeof item.artifactPath === 'string' ? item.artifactPath.slice(0, 200) : null,
+          summary: typeof item.summary === 'string' ? item.summary.slice(0, 360) : null,
+          error: typeof item.error === 'string' ? item.error.slice(0, 240) : null,
+        });
+        if (out.length >= 8) break;
       }
       return out;
     };
@@ -925,6 +985,9 @@ export class FleetHome {
         : {}),
       ...(patch.recentDreams !== undefined
         ? { recentDreams: normalizeRecentDreams(patch.recentDreams) }
+        : {}),
+      ...(patch.recentDelegations !== undefined
+        ? { recentDelegations: normalizeRecentDelegations(patch.recentDelegations) }
         : {}),
       ...(patch.latestStaleNotes !== undefined
         ? { latestStaleNotes: normalizeStaleNotes(patch.latestStaleNotes) }

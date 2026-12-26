@@ -124,6 +124,8 @@ export const ROUTES = [
   { method: 'POST', path: '/api/superagent-fleet/assistant/recall', handler: (s, b) => s.recallAssistantMemory(b) },
   { method: 'POST', path: '/api/superagent-fleet/assistant/dream', handler: (s, b) => s.runAssistantDream({ force: b?.force !== false, ignoreDelta: b?.ignoreDelta === true, trigger: 'manual', allowNudge: b?.allowNudge === true }) },
   { method: 'POST', path: '/api/superagent-fleet/assistant/prep', handler: (s, b) => s.runAssistantInboxPrep({ force: b?.force !== false }) },
+  { method: 'GET', path: '/api/superagent-fleet/assistant/delegations', handler: (s) => s.listAssistantDelegations() },
+  { method: 'POST', path: '/api/superagent-fleet/assistant/delegate', handler: (s, b) => s.delegateReadonlyTask(b) },
 ];
 
 export function buildRouteTable(service) {
@@ -242,6 +244,8 @@ export function mapError(error) {
     case 'ASSISTANT_UNAVAILABLE':
     case 'SESSIONS_UNAVAILABLE':
     case 'PULSE_REFRESH_IN_PROGRESS':
+    case 'DELEGATION_BUSY':
+    case 'DELEGATION_ABORTED':
       return { status: 409, code, message };
     default:
       return { status: 500, code: 'INTERNAL', message };

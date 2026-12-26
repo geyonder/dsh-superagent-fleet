@@ -47,7 +47,7 @@ const ctx = {
 apply(ctx, { controlRoot: root });
 assert.equal(fetchRegistrations.length >= 30, true, `expected route registrations, got ${fetchRegistrations.length}`);
 assert.equal(commandRegistrations.length, 2, 'fleet-init + fleet-status');
-assert.equal(toolRegistrations.length, 24, 'v0.13.0 工具集（含 4 层个人助理活记忆 read/write/forget）');
+assert.equal(toolRegistrations.length, 25, 'v0.14.0 工具集（含 4 层活记忆与只读跨项目委托）');
 
 // 零 Session、未初始化控制目录时 status 路由仍可应答（面板引导路径）。
 const status = fetchRegistrations.find((r) => r.path === '/api/superagent-fleet/status');
@@ -72,6 +72,7 @@ assert.deepEqual(toolRegistrations.map((t) => t.name), [
   'fleet_recall',
   'fleet_assistant_memory_read',
   'fleet_assistant_memory_write',
+  'fleet_delegate_readonly',
   'fleet_assistant_memory_forget',
   'fleet_workspaces',
   'fleet_workspace_adopt',

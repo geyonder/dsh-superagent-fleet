@@ -480,6 +480,24 @@ export class FleetRecallIndex {
           });
         }
       }
+      // 同步索引 <assistantDir>/artifacts/*.md 正式交付成品（继续严禁扫描 scratch/）
+      const deliverablesDir = path.join(wl.assistantCanon, 'artifacts');
+      if (existsSync(deliverablesDir)) {
+        const delEnts = await readdir(deliverablesDir, { withFileTypes: true }).catch(() => []);
+        for (const ent of delEnts) {
+          if (!ent.isFile() || !ent.name.endsWith('.md') || ent.name.includes('.bak-')) continue;
+          await syncMarkdownFile({
+            docKey: `asst:deliverable/${ent.name}`,
+            sourceType: 'assistant',
+            workspaceId: 'assistant',
+            workspaceName: '个人助理',
+            relPath: `artifacts/${ent.name}`,
+            title: `个人助理成品 · ${ent.name}`,
+            filePath: path.join(deliverablesDir, ent.name),
+            rootReal: asstReal,
+          });
+        }
+      }
     }
 
     // 2. 已接管工作区（.memory/ + episodes/ + AGENTS.md/CLAUDE.md/README.md + docs/*.md）
