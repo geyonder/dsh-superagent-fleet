@@ -459,6 +459,7 @@ export function normalizeAssistantSettings(raw, profiles = []) {
     : ['due', 'delegation', 'waiting'];
   const notifications = {
     browserEnabled: notifRaw.browserEnabled !== false,
+    soundEnabled: notifRaw.soundEnabled !== false,
     dueReminders: notifRaw.dueReminders !== false,
     delegationAlerts: notifRaw.delegationAlerts !== false,
     sessionWaitingAlerts: notifRaw.sessionWaitingAlerts !== false,

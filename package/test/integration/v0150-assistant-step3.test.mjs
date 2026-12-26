@@ -340,7 +340,9 @@ test('v0.15.0 跨项目会话状态跳变提醒（首轮建基线不刷屏，跳
 
   const getRes = await callRoute('GET', '/api/superagent-fleet/assistant/notifications');
   assert.equal(getRes.ok, true);
-  assert.ok(getRes.data.notifications.length >= 2);
+  // s-running-1 离开等待列表后，其 waiting 提醒应自动核销，仅保留 s-running-2 的 done 提醒
+  assert.equal(getRes.data.notifications.length, 1);
+  assert.equal(getRes.data.notifications[0].kind, 'done');
 
   const testRes = await callRoute('POST', '/api/superagent-fleet/assistant/notifications/test', {
     channel: 'all',
@@ -351,11 +353,16 @@ test('v0.15.0 跨项目会话状态跳变提醒（首轮建基线不刷屏，跳
   assert.equal(testRes.data.webhook.sent, true);
   assert.equal(webhookCalls.length, 1);
 
-  const dismissRes = await callRoute('POST', '/api/superagent-fleet/assistant/notifications/action', {
-    id: testRes.data.notification.id,
-    action: 'dismiss',
+  // 测试通知不应污染持久化未读计数，且可通过 clear_all 彻底清空未读
+  const afterTest = await callRoute('GET', '/api/superagent-fleet/assistant/notifications');
+  assert.equal(afterTest.data.notifications.some((n) => n.kind === 'test'), false);
+
+  const clearRes = await callRoute('POST', '/api/superagent-fleet/assistant/notifications/action', {
+    action: 'clear_all',
   });
-  assert.equal(dismissRes.ok, true);
+  assert.equal(clearRes.ok, true);
+  const afterClear = await callRoute('GET', '/api/superagent-fleet/assistant/notifications');
+  assert.equal(afterClear.data.unreadCount, 0);
 
   const scanRes = await callRoute('POST', '/api/superagent-fleet/assistant/notifications/scan', {});
   assert.equal(scanRes.ok, true);

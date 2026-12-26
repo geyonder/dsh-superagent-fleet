@@ -209,6 +209,7 @@ export class AssistantNotifier {
     const pro = settings.assistant?.proactivity ?? { quietHours: '23:00-08:00', nudgeEnabled: true };
     const notif = settings.assistant?.notifications ?? {
       browserEnabled: true,
+      soundEnabled: true,
       dueReminders: true,
       delegationAlerts: true,
       sessionWaitingAlerts: true,
@@ -479,8 +480,11 @@ export class AssistantNotifier {
     if (!this.#seededSessions) {
       this.#seenSessions = currentMap;
       this.#seededSessions = true;
+      await this.#reconcileSessionNotifications(currentMap).catch(() => {});
       return { seeded: true, createdCount: 0 };
     }
+
+    await this.#reconcileSessionNotifications(currentMap).catch(() => {});
 
     let createdCount = 0;
     for (const [sid, cur] of currentMap) {
@@ -541,16 +545,58 @@ export class AssistantNotifier {
   }
 
   /**
-   * 列出当前提醒（默认排除已忽略项；用于前端轮询、首页轻提醒条与浏览器系统通知）。
+   * 当会话已不再等待确认或重新开始运行时，自动核销对应的过期 waiting/done 提醒，避免未读角标常驻消不掉。
+   */
+  async #reconcileSessionNotifications(currentMap) {
+    const state = await this.#service.home.readAssistantState();
+    const list = Array.isArray(state.notifications) ? state.notifications : [];
+    const nowIso = this.#service.now().toISOString();
+    let changed = false;
+    const nextList = list.map((n) => {
+      if (n.dismissedAt) return n;
+      if (n.kind === 'test') {
+        changed = true;
+        return { ...n, readAt: n.readAt || nowIso, dismissedAt: nowIso };
+      }
+      const sid = n.action?.sessionId;
+      if (!sid) return n;
+      const cur = currentMap.get(sid) ?? null;
+      if (n.kind === 'waiting' && (!cur || !cur.waitingUser)) {
+        changed = true;
+        return { ...n, readAt: n.readAt || nowIso, dismissedAt: nowIso };
+      }
+      if (n.kind === 'done' && (!cur || cur.running || cur.waitingUser)) {
+        changed = true;
+        return { ...n, readAt: n.readAt || nowIso, dismissedAt: nowIso };
+      }
+      return n;
+    });
+    if (changed) {
+      await this.#service.home.writeAssistantState({ notifications: nextList });
+    }
+  }
+
+  /**
+   * 列出当前提醒（默认排除已忽略项与历史残留 test 项；用于前端轮询、首页轻提醒条与浏览器系统通知）。
    */
   async listNotifications({ includeDismissed = false, limit = 15 } = {}) {
     const { pro, notif } = await this.#getConfig();
     const nowDate = this.#service.now();
+    const nowIso = nowDate.toISOString();
     const state = await this.#service.home.readAssistantState();
-    const all = Array.isArray(state.notifications) ? state.notifications : [];
-    const filtered = includeDismissed ? all : all.filter((n) => !n.dismissedAt);
+    const rawAll = Array.isArray(state.notifications) ? state.notifications : [];
+    const hadStaleTest = rawAll.some((n) => n.kind === 'test' && !n.dismissedAt);
+    const all = hadStaleTest
+      ? rawAll.map((n) => (n.kind === 'test' && !n.dismissedAt ? { ...n, readAt: n.readAt || nowIso, dismissedAt: nowIso } : n))
+      : rawAll;
+    if (hadStaleTest) {
+      await this.#service.home.writeAssistantState({ notifications: all }).catch(() => {});
+    }
+    const filtered = includeDismissed
+      ? all
+      : all.filter((n) => !n.dismissedAt && n.kind !== 'test');
     const items = filtered.slice(0, Math.max(1, Math.min(30, Number(limit) || 15)));
-    const unreadCount = all.filter((n) => !n.dismissedAt && !n.readAt).length;
+    const unreadCount = all.filter((n) => !n.dismissedAt && !n.readAt && n.kind !== 'test').length;
     const bannerItems = all.filter((n) => !n.dismissedAt && (n.kind === 'due' || n.kind === 'delegation' || n.kind === 'cadence')).slice(0, 5);
     return {
       ok: true,
@@ -565,15 +611,11 @@ export class AssistantNotifier {
   }
 
   /**
-   * 对单条提醒执行动作：read / dismiss / snooze（真实改写 active.md 期限）/ complete（归档 active.md 事项）。
+   * 对提醒执行动作：read / dismiss / snooze（真实改写 active.md 期限）/ complete（归档 active.md 事项）/ clear_all。
    */
   async actOnNotification({ id, action = 'dismiss', snoozeDays = 1 } = {}) {
-    const cleanId = String(id ?? '').trim();
-    if (!cleanId) {
-      throw new FleetServiceError('INVALID_INPUT', 'notification id is required');
-    }
     const cleanAction = String(action ?? 'dismiss').trim().toLowerCase();
-    if (!['read', 'dismiss', 'snooze', 'complete'].includes(cleanAction)) {
+    if (!['read', 'dismiss', 'snooze', 'complete', 'clear_all'].includes(cleanAction)) {
       throw new FleetServiceError('INVALID_INPUT', `unsupported notification action: ${action}`);
     }
 
@@ -581,6 +623,17 @@ export class AssistantNotifier {
     const nowIso = nowDate.toISOString();
     const state = await this.#service.home.readAssistantState();
     const list = Array.isArray(state.notifications) ? state.notifications : [];
+
+    if (cleanAction === 'clear_all') {
+      const nextList = list.map((n) => (n.dismissedAt ? n : { ...n, readAt: n.readAt || nowIso, dismissedAt: nowIso }));
+      await this.#service.home.writeAssistantState({ notifications: nextList });
+      return { ok: true, action: 'clear_all' };
+    }
+
+    const cleanId = String(id ?? '').trim();
+    if (!cleanId) {
+      throw new FleetServiceError('INVALID_INPUT', 'notification id is required');
+    }
     const target = list.find((n) => n.id === cleanId);
     if (!target) {
       throw new FleetServiceError('NOT_FOUND', `notification not found: ${cleanId}`);
@@ -655,17 +708,23 @@ export class AssistantNotifier {
     const title = '🔔 DSH轻舰队测试通知';
     const body = '桌面浏览器通知与提醒通道工作正常——到期事项、异步调研结果与会话待确认都会按此方式提醒你。';
 
-    let webResult = null;
+    let testNotification = null;
     if (channel === 'all' || channel === 'web') {
-      webResult = await this.#enqueueNotification({
+      // 测试通知不落库为持久化未读条目，避免浏览器标签页出现消不掉的未读数字
+      testNotification = {
+        id: newNotificationId(),
         fingerprint: `test:${Date.now()}`,
         kind: 'test',
         severity: 'normal',
         title,
         body,
-        dedupeOnce: false,
+        createdAt: nowIso,
+        readAt: nowIso,
+        dismissedAt: nowIso,
+        snoozedUntil: null,
         action: { type: 'none' },
-      }, { skipWebhook: true });
+        webhookSentAt: null,
+      };
     }
 
     let webhookResult = { sent: false, skipped: true, reason: 'not_requested' };
@@ -687,7 +746,7 @@ export class AssistantNotifier {
     return {
       ok: true,
       channel,
-      notification: webResult?.notification ?? null,
+      notification: testNotification,
       webhook: webhookResult,
     };
   }

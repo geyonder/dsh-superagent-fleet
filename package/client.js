@@ -887,6 +887,50 @@ window.__ModuleLoader__.load({
         flex-wrap: wrap;
         flex-shrink: 0;
       }
+      .fleet-float-notice {
+        position: fixed;
+        top: 16px;
+        right: 16px;
+        z-index: 9999;
+        width: 340px;
+        max-width: calc(100vw - 32px);
+        padding: 12px 14px;
+        border-radius: 12px;
+        background: ${T.bgLayer1};
+        border: 1px solid ${T.borderSelected};
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24);
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        color: ${T.label};
+        font-size: 12.5px;
+      }
+      .fleet-float-notice-hd {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .fleet-float-notice-title {
+        font-weight: 600;
+        font-size: 13px;
+        line-height: 1.35;
+      }
+      .fleet-float-notice-body {
+        color: ${T.label2};
+        font-size: 12px;
+        line-height: 1.45;
+      }
+      .fleet-float-notice-close {
+        border: 0;
+        background: transparent;
+        color: ${T.label3};
+        cursor: pointer;
+        font-size: 15px;
+        line-height: 1;
+        padding: 0 2px;
+      }
+      .fleet-float-notice-close:hover { color: ${T.label}; }
         white-space: nowrap;
         padding: 2px 8px;
         border-radius: 999px;
@@ -1046,14 +1090,64 @@ window.__ModuleLoader__.load({
       recordRoutedJump(null);
     }
 
-    // ---- 浏览器原生桌面通知 + 标签页未读标题徽标（零依赖，仅授权后触发）----
+    // ---- 浏览器原生桌面通知 + 页内右上角浮层卡 + 轻提示音 + 标签页未读标题徽标（零依赖）----
     const SEEN_NOTIF_STORAGE_KEY = 'fleet_seen_notif_ids_v1';
     const seenNotifMemory = new Set();
     let notifBootSeeded = false;
     let baseDocTitle = null;
+    let activeFloatingNotice = null;
+    let floatingNoticeTimer = null;
+    const floatingNoticeListeners = new Set();
+
+    function emitFloatingNotice(item) {
+      if (floatingNoticeTimer) {
+        clearTimeout(floatingNoticeTimer);
+        floatingNoticeTimer = null;
+      }
+      activeFloatingNotice = item || null;
+      for (const fn of floatingNoticeListeners) {
+        try { fn(activeFloatingNotice); } catch { /* ignore */ }
+      }
+      if (activeFloatingNotice) {
+        floatingNoticeTimer = setTimeout(() => {
+          activeFloatingNotice = null;
+          floatingNoticeTimer = null;
+          for (const fn of floatingNoticeListeners) {
+            try { fn(null); } catch { /* ignore */ }
+          }
+        }, 9000);
+      }
+    }
+
+    function playNotificationChime() {
+      if (typeof window === 'undefined') return;
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      try {
+        const ctx = new AudioCtx();
+        const now = ctx.currentTime;
+        const freqs = [659.25, 880]; // 柔和双音 E5 -> A5
+        freqs.forEach((freq, i) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, now + i * 0.09);
+          gain.gain.setValueAtTime(0.0001, now + i * 0.09);
+          gain.gain.exponentialRampToValueAtTime(0.06, now + i * 0.09 + 0.015);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.09 + 0.22);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now + i * 0.09);
+          osc.stop(now + i * 0.09 + 0.24);
+        });
+        setTimeout(() => { try { ctx.close(); } catch { /* ignore */ } }, 600);
+      } catch { /* 浏览器自动播放策略阻止时静默忽略 */ }
+    }
 
     function getBrowserNotificationPermission() {
-      if (typeof window === 'undefined' || typeof window.Notification === 'undefined') return 'unsupported';
+      if (typeof window === 'undefined') return 'unsupported';
+      if (window.isSecureContext === false) return 'insecure';
+      if (typeof window.Notification === 'undefined') return 'unsupported';
       return window.Notification.permission || 'default';
     }
 
@@ -1113,18 +1207,21 @@ window.__ModuleLoader__.load({
       openFleetHome();
     }
 
-    function syncBrowserNotifications(notifications, { browserEnabled = true, assistantWorkspaceId = null, showMessage = null } = {}) {
-      const list = Array.isArray(notifications) ? notifications.filter((n) => n && n.id && !n.dismissedAt) : [];
+    function syncBrowserNotifications(notifications, { browserEnabled = true, soundEnabled = true, assistantWorkspaceId = null, showMessage = null } = {}) {
+      const list = Array.isArray(notifications) ? notifications.filter((n) => n && n.id && !n.dismissedAt && n.kind !== 'test') : [];
       const seen = readSeenNotifIds();
       if (!notifBootSeeded) {
         notifBootSeeded = true;
-        // 首次加载时把历史提醒标记为已见，不重播旧通知（仅放行显式 test 通知）
-        markNotifIdsSeen(list.filter((n) => n.kind !== 'test').map((n) => n.id));
+        markNotifIdsSeen(list.map((n) => n.id));
         return;
       }
       const fresh = list.filter((n) => !seen.has(n.id));
       if (fresh.length === 0) return;
       markNotifIdsSeen(fresh.map((n) => n.id));
+
+      const top = fresh[0];
+      emitFloatingNotice({ ...top, _assistantWorkspaceId: assistantWorkspaceId });
+      if (soundEnabled !== false) playNotificationChime();
 
       if (!browserEnabled || getBrowserNotificationPermission() !== 'granted') return;
       for (const item of fresh.slice(0, 3)) {
@@ -1140,6 +1237,46 @@ window.__ModuleLoader__.load({
           };
         } catch { /* ignore unsupported OS notification errors */ }
       }
+    }
+
+    function FloatingNoticeOverlay({ t, showMessage }) {
+      const [item, setItem] = React.useState(() => activeFloatingNotice);
+      React.useEffect(() => {
+        const listener = (next) => setItem(next);
+        floatingNoticeListeners.add(listener);
+        return () => floatingNoticeListeners.delete(listener);
+      }, []);
+      if (!item) return null;
+      const canOpen = item.action && (item.action.type === 'open_session' || item.action.type === 'assistant_draft');
+      return h('div', {
+        className: 'fleet-float-notice',
+        role: 'status',
+        'data-testid': 'fleet-floating-notice',
+      }, [
+        h('div', { key: 'hd', className: 'fleet-float-notice-hd' }, [
+          h('div', { key: 't', className: 'fleet-float-notice-title' }, item.title),
+          h('button', {
+            key: 'x',
+            type: 'button',
+            className: 'fleet-float-notice-close',
+            'aria-label': t('dismiss'),
+            onClick: () => emitFloatingNotice(null),
+          }, '×'),
+        ]),
+        item.body ? h('div', { key: 'b', className: 'fleet-float-notice-body' }, item.body) : null,
+        canOpen ? h('div', { key: 'acts', className: 'fleet-row', style: { justifyContent: 'flex-end', marginTop: 2 } }, [
+          h(Button, {
+            key: 'open',
+            small: true,
+            primary: true,
+            onClick: () => {
+              const cur = item;
+              emitFloatingNotice(null);
+              openNotificationTarget(cur, { assistantWorkspaceId: cur._assistantWorkspaceId ?? null, showMessage });
+            },
+          }, item.action.type === 'open_session' ? t('reminderOpenSessionBtn') : t('reminderOpenAssistantBtn')),
+        ]) : null,
+      ]);
     }
 
     // ---- 实时智能路由预览（与后端 resolveSmartRoute 1:1 对齐，0 Token 同步计算）----
@@ -3185,6 +3322,7 @@ window.__ModuleLoader__.load({
         proactivity: { enabled: false, quietHours: '23:00-08:00', cadence: 'off', nudgeEnabled: true },
         notifications: {
           browserEnabled: true,
+          soundEnabled: true,
           dueReminders: true,
           delegationAlerts: true,
           sessionWaitingAlerts: true,
@@ -3245,6 +3383,7 @@ window.__ModuleLoader__.load({
         proactivity: { enabled: false, quietHours: '23:00-08:00', cadence: 'off', nudgeEnabled: true },
         notifications: {
           browserEnabled: true,
+          soundEnabled: true,
           dueReminders: true,
           delegationAlerts: true,
           sessionWaitingAlerts: true,
@@ -3997,10 +4136,11 @@ window.__ModuleLoader__.load({
               ]);
             })(),
 
-            // 2.7 Web 桌面通知、三类克制提醒与可选 1 行 Webhook 锁屏推送
+            // 2.7 Web 桌面通知、页内浮层提醒、轻提示音与可选 1 行 Webhook 锁屏推送
             (() => {
               const notifCfg = assistantDraft?.notifications ?? {
                 browserEnabled: true,
+                soundEnabled: true,
                 dueReminders: true,
                 delegationAlerts: true,
                 sessionWaitingAlerts: true,
@@ -4013,6 +4153,7 @@ window.__ModuleLoader__.load({
                   ...prev,
                   notifications: {
                     browserEnabled: true,
+                    soundEnabled: true,
                     dueReminders: true,
                     delegationAlerts: true,
                     sessionWaitingAlerts: true,
@@ -4030,7 +4171,13 @@ window.__ModuleLoader__.load({
                 updateNotif({ webhookEvents: next });
               };
               const requestBrowserPerm = async () => {
-                if (typeof window === 'undefined' || typeof window.Notification === 'undefined') {
+                const curPerm = getBrowserNotificationPermission();
+                if (curPerm === 'insecure') {
+                  setBrowserNotifPerm('insecure');
+                  showMessage(t('notifPermInsecure'), 'warn');
+                  return;
+                }
+                if (curPerm === 'unsupported') {
                   setBrowserNotifPerm('unsupported');
                   showMessage(t('notifPermUnsupported'), 'warn');
                   return;
@@ -4051,23 +4198,29 @@ window.__ModuleLoader__.load({
                 if (testingWebNotif) return;
                 setTestingWebNotif(true);
                 try {
-                  if (typeof window !== 'undefined' && typeof window.Notification !== 'undefined' && window.Notification.permission === 'default') {
+                  const prePerm = getBrowserNotificationPermission();
+                  if (prePerm === 'default' && typeof window.Notification !== 'undefined') {
                     const perm = await window.Notification.requestPermission().catch(() => 'default');
                     setBrowserNotifPerm(perm);
                   }
                   const res = await api('assistant/notifications/test', { method: 'POST', body: { channel: 'web' } });
                   const permNow = getBrowserNotificationPermission();
                   setBrowserNotifPerm(permNow);
+                  if (res?.notification) {
+                    emitFloatingNotice(res.notification);
+                    if (notifCfg.soundEnabled !== false) playNotificationChime();
+                  }
                   if (permNow === 'granted' && res?.notification) {
                     try {
-                      markNotifIdsSeen([res.notification.id]);
                       new window.Notification(res.notification.title, { body: res.notification.body, tag: res.notification.id });
                     } catch { /* ignore */ }
                     showMessage(t('notifTestWebOk'), 'ok');
+                  } else if (permNow === 'insecure') {
+                    showMessage(t('notifPermInsecure'), 'info');
                   } else if (permNow === 'denied') {
                     showMessage(t('notifPermDeniedToast'), 'warn');
                   } else {
-                    showMessage(t('notifPermUnsupported'), 'warn');
+                    showMessage(t('notifPermUnsupported'), 'info');
                   }
                 } catch (e) {
                   showMessage(`${e.code ?? 'TEST_FAILED'}: ${e.message}`, 'error');
@@ -4097,12 +4250,16 @@ window.__ModuleLoader__.load({
                 }
               };
 
-              const permTone = browserNotifPerm === 'granted' ? 'active' : (browserNotifPerm === 'denied' ? 'warn' : 'neutral');
+              const permTone = browserNotifPerm === 'granted'
+                ? 'active'
+                : ((browserNotifPerm === 'denied' || browserNotifPerm === 'insecure') ? 'warn' : 'neutral');
               const permLabel = browserNotifPerm === 'granted'
                 ? t('notifPermGranted')
-                : (browserNotifPerm === 'denied'
-                  ? t('notifPermDenied')
-                  : (browserNotifPerm === 'unsupported' ? t('notifPermUnsupportedShort') : t('notifPermDefault')));
+                : (browserNotifPerm === 'insecure'
+                  ? t('notifPermInsecureShort')
+                  : (browserNotifPerm === 'denied'
+                    ? t('notifPermDenied')
+                    : (browserNotifPerm === 'unsupported' ? t('notifPermUnsupportedShort') : t('notifPermDefault'))));
               const webhookEventsList = Array.isArray(notifCfg.webhookEvents) ? notifCfg.webhookEvents : ['due', 'delegation', 'waiting'];
 
               return h('div', {
@@ -4125,7 +4282,8 @@ window.__ModuleLoader__.load({
                     onChange: (checked) => updateNotif({ browserEnabled: checked }),
                   }),
                 ]),
-                h('div', { key: 'hint', className: 'fleet-muted', style: { fontSize: 11.5, lineHeight: 1.5, marginBottom: 8 } }, t('notifSectionHint')),
+                h('div', { key: 'hint', className: 'fleet-muted', style: { fontSize: 11.5, lineHeight: 1.5, marginBottom: 8 } },
+                  browserNotifPerm === 'insecure' ? t('notifPermInsecure') : t('notifSectionHint')),
                 h('div', { key: 'actions', className: 'fleet-row', style: { gap: 8, marginBottom: 10, flexWrap: 'wrap' } }, [
                   browserNotifPerm === 'default' ? h(Button, {
                     key: 'req',
@@ -4152,6 +4310,7 @@ window.__ModuleLoader__.load({
                   }, webhookOpen || notifCfg.webhookUrl ? t('notifWebhookToggleHide') : t('notifWebhookToggleShow')),
                 ]),
                 h('div', { key: 'triggers', style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 6, marginBottom: (webhookOpen || notifCfg.webhookUrl) ? 10 : 0 } }, [
+                  ['soundEnabled', t('notifTriggerSound')],
                   ['dueReminders', t('notifTriggerDue')],
                   ['delegationAlerts', t('notifTriggerDelegation')],
                   ['sessionWaitingAlerts', t('notifTriggerWaiting')],
@@ -5883,11 +6042,11 @@ window.__ModuleLoader__.load({
             if (hData) {
               syncBrowserNotifications(hData.notifications, {
                 browserEnabled: hData.assistant?.notifications?.browserEnabled !== false,
+                soundEnabled: hData.assistant?.notifications?.soundEnabled !== false,
                 assistantWorkspaceId: hData.assistantWorkspaceId ?? null,
                 showMessage,
               });
-              const waitCnt = (hData.activeSessions ?? []).filter((s) => s.waitingUser || s.completionUnread).length;
-              syncDocumentTitleBadge(Math.max(waitCnt, Number(hData.unreadNotificationCount || 0)));
+              syncDocumentTitleBadge(Number(hData.unreadNotificationCount || 0));
             }
           }
         } catch (e) {
@@ -6154,6 +6313,7 @@ window.__ModuleLoader__.load({
             style: { border: 0, background: 'transparent', color: T.toastLabel, cursor: 'pointer', padding: '0 2px', opacity: 0.75 },
           }, '✕'),
         ]) : null,
+        h(FloatingNoticeOverlay, { key: 'float-notif', t, showMessage }),
       ]);
     }
 
@@ -6188,7 +6348,7 @@ window.__ModuleLoader__.load({
         return () => metaListeners.delete(listener);
       }, []);
 
-      // 在原生会话页也保持 20 秒轻量通知轮询，确保切出主控台后依然弹出桌面通知与更新标题角标
+      // 在原生会话页也保持 20 秒轻量通知轮询，确保切出主控台后依然弹出桌面通知/浮层卡与更新标题角标
       React.useEffect(() => {
         let disposed = false;
         async function pollNotif() {
@@ -6198,14 +6358,15 @@ window.__ModuleLoader__.load({
             if (disposed || !res) return;
             syncBrowserNotifications(res.notifications, {
               browserEnabled: res.settings?.browserEnabled !== false,
+              soundEnabled: res.settings?.soundEnabled !== false,
             });
-            syncDocumentTitleBadge(Math.max(attentionCount, Number(res.unreadCount || 0)));
+            syncDocumentTitleBadge(Number(res.unreadCount || 0));
           } catch { /* ignore */ }
         }
         pollNotif();
         const timer = setInterval(pollNotif, 20_000);
         return () => { disposed = true; clearInterval(timer); };
-      }, [attentionCount]);
+      }, []);
 
       const activeMeta = activeId ? liveSessionsState?.byId?.[activeId] : null;
       const cwdNorm = normalizePath(activeMeta?.cwd ?? '');
@@ -6236,6 +6397,7 @@ window.__ModuleLoader__.load({
       }, [liveSessionsState, liveStatusMap, activeId]);
 
       return h('div', { className: 'fleet-header-utils', 'data-testid': 'fleet-session-header' }, [
+        h(FloatingNoticeOverlay, { key: 'float-notif', t: tr, showMessage: null }),
         ((!hideWorkspaceBadge || cached?.isAssistant) && wsLabel) ? h('span', {
           key: 'ws',
           className: `fleet-header-ws-badge${cached?.isSandbox ? ' fleet-header-ws-sandbox' : ''}`,
@@ -6904,13 +7066,16 @@ window.__ModuleLoader__.load({
         notifPermGranted: 'Authorized',
         notifPermDefault: 'Not enabled',
         notifPermDenied: 'Blocked by browser',
+        notifPermInsecureShort: 'HTTPS / localhost required',
+        notifPermInsecure: 'Current URL is plain HTTP on a non-localhost host, so browsers disable OS notifications here. Use an HTTPS reverse proxy (or localhost) for OS alerts; in-app floating alerts, chime, and Webhook push work everywhere.',
         notifPermUnsupportedShort: 'Unsupported',
-        notifPermUnsupported: 'This browser context does not support Web Notifications (requires desktop browser on localhost or HTTPS; use optional Webhook below for mobile lock-screen push).',
+        notifPermUnsupported: 'This browser context does not support OS Web Notifications (on iOS Safari, add to Home Screen first — or use the optional Webhook below). In-app floating alerts still work.',
         notifPermGrantedToast: 'Browser desktop notifications enabled.',
-        notifPermDeniedToast: 'Browser notifications are blocked — please allow notifications for this site in browser settings.',
+        notifPermDeniedToast: 'Browser notifications are blocked — allow notifications for this site in browser settings (and verify OS notification settings for this browser).',
         notifRequestPermBtn: 'Enable browser notifications',
         notifTestWebBtn: 'Send test notification',
-        notifTestWebOk: 'Test notification sent — check your desktop notification center.',
+        notifTestWebOk: 'Test alert sent (floating card + OS notification). If Edge/Chrome showed no OS banner, check macOS/Windows System Settings → Notifications for that browser.',
+        notifTriggerSound: 'Gentle chime sound when a new alert arrives',
         notifTriggerDue: 'Active item due / overdue (0-token periodic check)',
         notifTriggerDelegation: 'Async read-only research completed',
         notifTriggerWaiting: 'Project session waiting for approval / reply',
@@ -7458,13 +7623,16 @@ window.__ModuleLoader__.load({
         notifPermGranted: '已授权',
         notifPermDefault: '未开启',
         notifPermDenied: '已被浏览器拦截',
+        notifPermInsecureShort: '需 HTTPS / localhost',
+        notifPermInsecure: '当前是普通 HTTP 内网地址（非 localhost/HTTPS），浏览器禁止网页弹系统通知。如需系统桌面弹窗请改用 HTTPS 反代或 localhost；页内浮层提醒卡、轻提示音和 Webhook 推送不受影响。',
         notifPermUnsupportedShort: '当前不支持',
-        notifPermUnsupported: '当前浏览器环境不支持 Web 桌面通知（需桌面浏览器访问 localhost 或 HTTPS；手机锁屏推送可展开下方可选 Webhook）。',
+        notifPermUnsupported: '当前浏览器环境不支持系统级网页通知（iPhone Safari 需先「添加到主屏幕」，或使用下方可选 Webhook）。页内浮层提醒卡仍正常工作。',
         notifPermGrantedToast: '已开启浏览器桌面通知。',
-        notifPermDeniedToast: '浏览器已拦截通知权限，请在浏览器地址栏站点设置中放行通知。',
+        notifPermDeniedToast: '浏览器已拦截通知权限，请在站点设置中放行（如为 Edge/Chrome 也请检查系统设置 → 通知）。',
         notifRequestPermBtn: '开启浏览器通知',
         notifTestWebBtn: '发送测试通知',
-        notifTestWebOk: '已发送测试通知，请留意系统通知弹窗。',
+        notifTestWebOk: '测试通知已发出（页内浮层 + 系统通知）。如果 Edge/Chrome 没弹出系统横幅，请检查「系统设置 → 通知」里是否允许该浏览器显示横幅。',
+        notifTriggerSound: '收到新提醒时播放一声轻提示音',
         notifTriggerDue: '到期 / 临期事项提醒（独立 0-Token 巡检）',
         notifTriggerDelegation: '异步只读调研完成提醒',
         notifTriggerWaiting: '跨项目会话「等你拍板」提醒',
