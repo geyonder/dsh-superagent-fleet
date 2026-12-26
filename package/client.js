@@ -848,6 +848,15 @@ window.__ModuleLoader__.load({
         max-width: 180px;
         overflow: hidden;
         text-overflow: ellipsis;
+        white-space: nowrap;
+        padding: 2px 8px;
+        border-radius: 999px;
+        border: 1px solid ${T.border1};
+        background: ${T.bgPlatform};
+        color: ${T.label2};
+        font-size: 11.5px;
+        font-weight: 500;
+        line-height: 18px;
       }
       .fleet-reminder-bar {
         display: flex;
@@ -931,16 +940,6 @@ window.__ModuleLoader__.load({
         padding: 0 2px;
       }
       .fleet-float-notice-close:hover { color: ${T.label}; }
-        white-space: nowrap;
-        padding: 2px 8px;
-        border-radius: 999px;
-        border: 1px solid ${T.border1};
-        background: ${T.bgPlatform};
-        color: ${T.label2};
-        font-size: 11.5px;
-        font-weight: 500;
-        line-height: 18px;
-      }
       .fleet-header-ws-sandbox {
         border-color: ${T.warn};
         background: ${T.warnSoft};
