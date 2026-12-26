@@ -1,11 +1,11 @@
 # Superagent Fleet（DSH轻舰队）
 
-**在自己的电脑或服务器上，用最简单、看得见的方式，管好十几个项目的进度和记忆——不用数据库、不绑云端、不挑模型，换了 AI 工具也能接着干。**
+**给 DeepSeek Harness 装上个人助理、智能调度和跨工具记忆——一个入口管完你所有的 AI 工作。**
 
 [English README](README_EN.md) ｜ [中文文档](docs/README.md)
 
 [![CI](https://github.com/geyonder/dsh-superagent-fleet/actions/workflows/ci.yml/badge.svg)](https://github.com/geyonder/dsh-superagent-fleet/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-v0.15.0-blue)](#快速开始)
+[![Version](https://img.shields.io/badge/version-v0.15.1-blue)](#快速开始)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![DSH](https://img.shields.io/badge/DSH-0.3.0%20%7C%200.2.2--rc.5%2B-success)](#快速开始)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-brightgreen)](#快速开始)
@@ -14,18 +14,9 @@
 
 ## 快速开始
 
-这套东西共用同一套纯 Markdown 项目记忆（`.memory/`），你可以只装最轻的记忆 Skill，也可以装完整版 DSH 插件：
+完整版作为 DSH 插件运行在本地电脑或常开服务器上；如果你暂时不用 DSH，也可以单独只装其中的跨工具 `.memory/` 记忆 Skill：
 
-### 方式一：只装「Fleet 轻记忆」跨工具 `.memory/` Skill（不用 DSH）
-适合 **WorkBuddy / TRAE / Claude Code / Codex / Cursor / Antigravity** 用户，装进本机全局 Skills 目录，换工具、开新窗不再重讲项目背景（[详细说明](docs/guides/workspace-memory.md)）：
-
-```bash
-git clone https://github.com/geyonder/dsh-superagent-fleet.git
-node dsh-superagent-fleet/skills/superagent-fleet-memory/install.mjs --dry-run   # 先预览会装到哪
-node dsh-superagent-fleet/skills/superagent-fleet-memory/install.mjs             # 一键安装
-```
-
-### 方式二：安装完整版 DSH 插件（DSH轻舰队）
+### 方式一：安装完整版 DSH 插件（DSH轻舰队）
 适合 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）用户，支持本地电脑或自己的常开服务器，需要 Node.js `24.x`（DSH `0.3.0` 需 `>= 24.22.3`；[详细上手指南](docs/guides/getting-started.md)）：
 
 ```bash
@@ -34,6 +25,15 @@ dsh web
 ```
 
 > 也可在 DSH 内置插件市场 **`dsh-market`** 或 **[1024 Store](https://deepseek1024.com)** 搜索 `dsh-superagent-fleet` 一键安装；升级用 `dsh plugin --profile web add dsh-superagent-fleet@latest`。
+
+### 方式二：不用 DSH？只装「Fleet 轻记忆」跨工具 `.memory/` Skill
+适合 **WorkBuddy / TRAE / Claude Code / Codex / Cursor / Antigravity** 用户，装进本机全局 Skills 目录，换工具、开新窗不再重讲项目背景（[详细说明](docs/guides/workspace-memory.md)）：
+
+```bash
+git clone https://github.com/geyonder/dsh-superagent-fleet.git
+node dsh-superagent-fleet/skills/superagent-fleet-memory/install.mjs --dry-run   # 先预览会装到哪
+node dsh-superagent-fleet/skills/superagent-fleet-memory/install.mjs             # 一键安装
+```
 
 ![Superagent Fleet 主控台全景](docs/assets/launchpad-overview.png)
 
@@ -51,25 +51,7 @@ dsh web
 
 ## 核心体验
 
-### 1. 跨工具不断线的 `.memory/` 项目记忆
-不搭数据库，也不跑后台服务，直接用几份控制好长度的 Markdown 把项目进度和踩过的坑留在目录里（比如 `NOW.md` 不超过 60 行，每次直接覆盖更新）。**DSH、Claude Code、Codex、Cursor、Antigravity** 打开同一个目录，读写的是同一份记忆。
-
-默认会在项目目录里建一个 `.memory/` 文件夹（有一定侵入性，换来记忆跟着项目走）；在意目录干净的话，也支持**零改动只接管**或**团队仓无痕模式**（写进本地 `.git/info/exclude`，队友完全看不见）。
-
-![查看项目 .memory/ 分层记忆与历史讨论归档](docs/assets/memory-workflow.png)
-
-### 2. 一屏管完十几个项目，手机单手也能用
-不改 DSH 原来的聊天框，只在外面套一层清爽的总入口：
-- **所有活跃会话一目了然**：哪个项目卡在等你确认、哪个刚跑完还没看、哪个正在跑，全部置顶；点进去还是原生对话，点顶栏 **`[🏠 Fleet]`** 一键退回。
-- **一句话直达 + 按任务自动选模型**：在首页直接说想干嘛，自动送到对应项目，或直接交给 **🧭 个人助理**（随手杂事也归助理，临时文件自动隔离在独立 `scratch/`）；还能按任务自动切模型档案（个人助理自动模式同样生效），只对这一次新开的对话生效，不改乱全局默认。
-
-<p align="center">
-  <img src="docs/assets/mobile-triage.png" alt="手机端一屏单手控场" width="320" />
-</p>
-
-![一句话智能路由、自动选模型与后台运行演示](docs/assets/smart-routing-demo.gif)
-
-### 3. 安静克制的个人助理、只读跨项目调研与 `@Bot`
+### 1. 安静克制的个人助理：4 层记忆、静默整理与只读跨项目调研
 个人助理住在一个独立的目录里，平时不刷屏、不讨好，主要帮你做四件事：
 - **4 层个人记忆 + 成品目录 + 真正可遗忘**：个人助理把你的长期原则（`core.md`）、当前重点与到期事项（`active.md`）、按需专题与成品目录（`people/topics/artifacts` + `artifacts/` 正式交付物）和月度证据（`evidence/`）分层存放；每次开启干净新窗口也能靠本地记忆文件无缝续接，你明确说「忘掉某件事」时会从正文、成品文件与检索索引全链路清理并拦截复活。
 - **目标驱动的后台静默整理与克制 Web 提醒，绝不发早报垃圾**：你空闲时先免费检查有没有新对话或 `.memory/` 变动（没变化直接跳过、0 消耗），有变化时围绕活跃事项安静更新进度并刷新人物/专题笔记；同时提供独立 0 消耗的到期巡检、异步调研交付与跨项目「等你拍板/刚跑完」浏览器桌面通知（切到其他窗口也能弹窗，首页单行轻提醒条支持一键推迟/完成，另可选 1 行 Bark/飞书 Webhook 兜底手机锁屏推送）。
@@ -86,6 +68,24 @@ dsh web
 
 > 更多真实场景演示（全新窗口 5 秒无缝续接、半夜想开新坑时的温和刹车与交互拍板卡、后台静默整理 5 次记录回看），见 [个人助理、静默整理与 `@Bot`](docs/guides/assistant-and-bots.md)。
 
+### 2. 一句话智能路由与自动选模型，一屏管完十几个项目
+不改 DSH 原来的聊天框，只在外面套一层清爽的总入口，手机单手也能用：
+- **一句话直达 + 按任务自动选模型**：在首页直接说想干嘛，自动送到对应项目，或直接交给 **🧭 个人助理**（随手杂事也归助理，临时文件自动隔离在独立 `scratch/`）；还能按任务自动切模型档案（个人助理自动模式同样生效），只对这一次新开的对话生效，不改乱全局默认。
+- **所有活跃会话一目了然**：哪个项目卡在等你确认、哪个刚跑完还没看、哪个正在跑，全部置顶；点进去还是原生对话，点顶栏 **`[🏠 Fleet]`** 一键退回。
+
+<p align="center">
+  <img src="docs/assets/mobile-triage.png" alt="手机端一屏单手控场" width="320" />
+</p>
+
+![一句话智能路由、自动选模型与后台运行演示](docs/assets/smart-routing-demo.gif)
+
+### 3. 跨工具不断线的 `.memory/` 纯 Markdown 记忆
+不搭数据库，也不跑后台服务，直接用几份控制好长度的 Markdown 把项目进度和踩过的坑留在目录里（比如 `NOW.md` 不超过 60 行，每次直接覆盖更新）。**DSH、Claude Code、Codex、Cursor、Antigravity** 打开同一个目录，读写的是同一份记忆。
+
+默认会在项目目录里建一个 `.memory/` 文件夹（有一定侵入性，换来记忆跟着项目走）；在意目录干净的话，也支持**零改动只接管**或**团队仓无痕模式**（写进本地 `.git/info/exclude`，队友完全看不见）。
+
+![查看项目 .memory/ 分层记忆与历史讨论归档](docs/assets/memory-workflow.png)
+
 ## 我们故意不做什么，以及欢迎一起改进
 
 老实说，这套东西目前只是达到了**“初步好用”**的状态，还有很多粗糙的地方，欢迎提 Issue、分享你的用法，或者一起把它打磨得更顺手。
@@ -99,9 +99,9 @@ dsh web
 
 | 文档 | 适合谁看 |
 | --- | --- |
-| **[`.memory/` 跨工具项目记忆指南](docs/guides/workspace-memory.md)** | 只用 Claude Code / Codex / Cursor 的人，或想了解 `.memory/` 文件规则与无痕模式的人 |
 | **[DSH 完整版上手指南](docs/guides/getting-started.md)** | 装了 DSH 插件的人：安装、目录接管、一句话跳转、模型档案与手机日常用法 |
-| **[个人助理、静默整理与 `@Bot`](docs/guides/assistant-and-bots.md)** | 想配好个人助理提醒刹车、后台静默整理和专家 `@Bot` 的人 |
+| **[个人助理、静默整理与 `@Bot`](docs/guides/assistant-and-bots.md)** | 想配好个人助理 4 层记忆、桌面提醒、只读调研、后台静默整理和专家 `@Bot` 的人 |
+| **[`.memory/` 跨工具项目记忆指南](docs/guides/workspace-memory.md)** | 想了解 `.memory/` 文件规则与无痕模式，或只在 Claude Code / Codex / Cursor 里单独装记忆 Skill 的人 |
 | **[设计思路与“我们故意不做什么”](docs/guides/philosophy.md)** | 好奇为什么做成这样、以及它和常见工具取舍边界的人 |
 | **[命令、接口与开发手册](docs/guides/reference.md)** | 维护者和折腾党：全部命令、工具、HTTP 接口、目录结构与测试命令 |
 

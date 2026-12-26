@@ -2,6 +2,11 @@
 
 All notable releases of **Superagent Fleet** (`dsh-superagent-fleet`) are documented in this file.
 
+## [0.15.1] - 2026-12-26
+
+### Changed
+- **Focused DSH Plugin Positioning & Store Metadata Refresh**: Refocused the plugin's positioning, READMEs (`README.md`, `README_EN.md`, `package/README.md`), npm package `description`/`keywords`, `dsh.catalog.summary`, in-app plugin `meta.description` (`client.js` & `locale/{zh,en}.json`), and documentation navigation squarely on the full DeepSeek Harness plugin experience — personal assistant, smart workspace routing, desktop alerts, readonly cross-project delegation, and portable `.memory/` — with the standalone `.memory/` Skill positioned cleanly as an optional entry for non-DSH tools.
+
 ## [0.15.0] - 2026-12-26
 
 ### Added

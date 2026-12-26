@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "DSH轻舰队（Superagent Fleet）",
-    "description": "多项目 AI 主控台、克制个人助理与跨工具纯文本项目记忆（.memory/）"
+    "description": "给 DeepSeek Harness 装上个人助理、智能调度和跨工具记忆——一个入口管完你所有的 AI 工作。"
   },
   "panelLabel": "轻舰队",
   "title": "DSH轻舰队",

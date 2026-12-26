@@ -6553,7 +6553,7 @@ window.__ModuleLoader__.load({
     // ---- 语言包（与 locale/*.json 导出保持同键同值）----
     const localeDictionaries = {
       en: {
-        meta: { title: 'Superagent Fleet', description: 'Multi-project AI console, quiet personal assistant, and portable plain-Markdown .memory/ across tools' },
+        meta: { title: 'Superagent Fleet', description: 'Add a personal assistant, smart routing, and cross-tool memory to DeepSeek Harness — one entry point for all your AI work.' },
         panelLabel: 'Fleet',
         title: 'Superagent Fleet',
         loading: 'Loading…',
@@ -7115,7 +7115,7 @@ window.__ModuleLoader__.load({
         settingsVersionLabel: 'Superagent Fleet',
       },
       zh: {
-        meta: { title: 'DSH轻舰队（Superagent Fleet）', description: '多项目 AI 主控台、克制个人助理与跨工具纯文本项目记忆（.memory/）' },
+        meta: { title: 'DSH轻舰队（Superagent Fleet）', description: '给 DeepSeek Harness 装上个人助理、智能调度和跨工具记忆——一个入口管完你所有的 AI 工作。' },
         panelLabel: '轻舰队',
         title: 'DSH轻舰队',
         loading: '加载中…',
