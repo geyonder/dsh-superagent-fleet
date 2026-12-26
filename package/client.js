@@ -7254,7 +7254,7 @@ window.__ModuleLoader__.load({
         rootPlaceholder: '留空使用默认；必须是绝对路径',
         initButton: '初始化',
         initDone: 'Fleet 主目录已初始化。',
-        workspacesDesc: '接管完全零侵入：仅授权智能路由、脉搏监控并从 README 提取路由名片；是否开启 .memory/ 活记忆可按项目按需决定。',
+        workspacesDesc: '接管完全零侵入：仅授权智能路由、脉搏监控并从 README 提取路由名片；是否开启 .memory/ 项目记忆可按项目按需决定。',
         wsNone: '没有发现 DSH 工作区。',
         wsFilterAll: '全部',
         wsFilterAdopted: '已接管',

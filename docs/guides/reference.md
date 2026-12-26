@@ -21,8 +21,8 @@
 | `fleet_panorama` | 只读获取活跃与近期会话、已接管项目 `.memory/NOW.md` 主线与建议；传 `include_git_recent: true` 时附带各项目最近 3 条脱敏提交与 `NOW.md` 滞后提示 | 所有会话 |
 | `fleet_workspace_memory_read` | 按需只读下钻指定已接管工作区或个人助理（`workspaceId="assistant"`）的 `.memory/`（含 `episodes/`）、`README.md`、`CLAUDE.md`、`AGENTS.md`、`package.json` 安全摘要、`docs/*.md` 或 `git-summary` | 所有会话（严格拒绝未接管项目与路径穿越） |
 | `fleet_recall` | 跨已接管项目记忆/文档/专家 Bot/授权历史对话（兼容历史沙箱只读回溯）的统一全文检索（`query`）、纯净会话精读（`sessionId`）、30 天冷启动建档聚合（`bootstrap_digest`，含截断明示）与水位游标增量信号提取（`user_signals_since_cursor`） | 所有会话（未接管项目历史会话报 403，全量自动脱敏） |
-| `fleet_assistant_memory_read` | 按需读取个人助理 4 层活记忆（`overview` / `core` / `active` / `people` / `topics` / `artifacts` / `evidence`）或指定专题文档正文 | 所有会话（仅限受控 `.memory/`，严禁读取 `scratch/`） |
-| `fleet_assistant_memory_write` | 向个人助理 4 层活记忆写入、更新、取代条目或经 `save_artifact` 落盘正式成品至 `artifacts/`（支持到期日期、新旧取代与 `replace_body` 刷新；改写受保护核心原则需确认） | 所有会话（受保护原则需 `user_confirmed`） |
+| `fleet_assistant_memory_read` | 按需读取个人助理 4 层记忆（`overview` / `core` / `active` / `people` / `topics` / `artifacts` / `evidence`）或指定专题文档正文 | 所有会话（仅限受控 `.memory/`，严禁读取 `scratch/`） |
+| `fleet_assistant_memory_write` | 向个人助理 4 层记忆写入、更新、取代条目或经 `save_artifact` 落盘正式成品至 `artifacts/`（支持到期日期、新旧取代与 `replace_body` 刷新；改写受保护核心原则需确认） | 所有会话（受保护原则需 `user_confirmed`） |
 | `fleet_delegate_readonly` | 向指定已接管项目发起一次性只读源码调研委托（DSH `0.3.0+`；禁用 `bash`/写工具与敏感路径，支持 `sync` 当场返回与 `async` 后台完成后自动落盘成品并更新 `active.md`） | 所有会话（严格限已接管项目，严禁写与命令执行） |
 | `fleet_assistant_memory_forget` | 全链路遗忘指定助理记忆条目与关联成品文件：清理正文与 `artifacts/` 成品、移除 SQLite FTS5 索引、写入防复活墓碑并记录脱敏审计条目 | 所有会话 |
 | `fleet_workspaces` | 列出全部工作区（接管状态、`.memory/` 启用情况、项目 Bot 与路由名片） | 所有会话 |
@@ -51,7 +51,7 @@
 | **初始化与工作区** | `GET /bootstrap/preview`、`POST /bootstrap/confirm`、`POST /bootstrap`、`GET /discovered`、`POST /workspaces/adopt-preview`、`POST /workspaces/adopt`、`POST /workspaces/unadopt`、`POST /workspaces/routing` | 首次路径确认与初始化、工作区发现、接管/取消接管与工作区路由配置更新 |
 | **项目记忆与名片** | `POST /workspaces/memory-preview`、`POST /workspaces/memory-init`、`POST /workspaces/profile-refresh`、`POST /workspace/dream` | `.memory/` 预览与开启、从 README 刷新名片、工作区受控 `chore(memory)` 整理 |
 | **设置** | `GET /settings`、`POST /settings` | 读写 `defaultHomeScreen`、`routingRules`、`modelRouting`、`assistant`（思考模型 `model`、`recall`、`proactivity` 静默整理/免打扰/节拍器与 `notifications` 桌面通知/三类提醒/可选 Webhook）、`ignoredWorkspacePaths`、`sensitivePaths` |
-| **个人助理 4 层活记忆、整理、委托与提醒** | `GET /assistant/status`、`GET /assistant/memory`、`POST /assistant/memory/write`、`POST /assistant/memory/forget`、`POST /assistant/recall`、`POST /assistant/dream`、`POST /assistant/prep`、`GET /assistant/delegations`、`POST /assistant/delegate`、`GET /assistant/notifications`、`POST /assistant/notifications/{scan,action,test}` | 读取助理状态与 `recentDreams`；读写、保存成品与全链路遗忘 4 层活记忆；统一召回；目标驱动静默整理；查询/触发只读跨项目委托；查询、0-Token 巡检、处理（推迟/完成/忽略）与测试 Web 桌面通知/Webhook 提醒 |
+| **个人助理 4 层记忆、整理、委托与提醒** | `GET /assistant/status`、`GET /assistant/memory`、`POST /assistant/memory/write`、`POST /assistant/memory/forget`、`POST /assistant/recall`、`POST /assistant/dream`、`POST /assistant/prep`、`GET /assistant/delegations`、`POST /assistant/delegate`、`GET /assistant/notifications`、`POST /assistant/notifications/{scan,action,test}` | 读取助理状态与 `recentDreams`；读写、保存成品与全链路遗忘 4 层记忆；统一召回；目标驱动静默整理；查询/触发只读跨项目委托；查询、0-Token 巡检、处理（推迟/完成/忽略）与测试 Web 桌面通知/Webhook 提醒 |
 | **目录型 Bot 与记忆** | `GET /fleet-bots`、`GET /fleet-bot/read`、`POST /fleet-bots/create`、`POST /fleet-bot/update`、`GET /fleet-bot/memory`、`GET /fleet-bot/context`、`POST /fleet-bot/memory/{add,revoke,unrevoke,update,delete}` | Bot CRUD、L0/单文档按需只读、名片更新、记忆只读预览、条目增删改与撤回/恢复 |
 | **提案、整理与文档收编** | `GET /fleet-bot/memory-patches`、`POST /fleet-bot/memory-patch/{apply,reject}`、`POST /fleet-bot/dream`、`POST /fleet-bot/ingest` | 记忆提案审批、专家目录记忆整理、零散 Markdown 文档收编 |
 | **Bot 直聊与建 Bot 提案** | `GET /fleet-bot/chat`、`POST /fleet-bot/chat/ensure`、`GET /fleet-bot/create-proposals`、`POST /fleet-bot/create/{confirm,reject}` | 打开专家或项目直聊会话、建 Bot 提案确认与拒绝 |
@@ -68,7 +68,7 @@
 | `~/superagent-fleet/.fleet/recall-index.sqlite` | 零外部依赖 `node:sqlite` FTS5 派生全文检索缓存（可随时删重建） |
 | `~/superagent-fleet/.fleet/session-bot-grants.json` | 会话级 `@Bot` 授权表（用于跨会话保守提案写回鉴权） |
 | `~/superagent-fleet/routing/route-log.jsonl` | 智能路由决策与用户改选纠偏日志（自动保留最新 500–1000 条） |
-| `~/superagent-fleet/global-memory/assistant/` | 个人助理独立主场工作区（`AGENTS.md` v6 + 4 层活记忆 `.memory/{core.md,active.md,people/,topics/,artifacts/,evidence/YYYY-MM.md}` + 正式成品目录 `artifacts/` + 隔离临时区 `scratch/`，旧 4 文件自动无损迁移） |
+| `~/superagent-fleet/global-memory/assistant/` | 个人助理独立主场工作区（`AGENTS.md` v6 + 4 层个人记忆 `.memory/{core.md,active.md,people/,topics/,artifacts/,evidence/YYYY-MM.md}` + 正式成品目录 `artifacts/` + 隔离临时区 `scratch/`，旧 4 文件自动无损迁移） |
 | `~/superagent-fleet/global-memory/experts/` | 跨项目专家 Bot 知识目录（`AGENTS.md` 索引 + 专题 `.md` + `archive/`） |
 | `<项目>/.memory/` | 按需启用的项目记忆目录（`PROTOCOL.md`、`NOW.md`、`architecture.md`、`decisions.md`、`pitfalls.md`、`timeline.md`、`episodes/`、`local/`） |
 
@@ -79,7 +79,7 @@
 | 文件 | 职责 |
 | --- | --- |
 | `index.js` | 宿主入口：装配服务（含惰性 `getLlm`、`getSubagents`）、`ctx.tools.guard` 单调只读委托守卫、`agent/pre-step` `@Bot` 与用户活跃度/助理简报刷新拦截、`agent/created` 空白会话预设模型与委托无值守策略、后台静默整理与独立 0-Token 到期巡检定时器（`.unref()` 卸载清理）、HTTP 路由、命令、25 工具与 `fleet-router-directory` / `fleet-assistant-briefing` 注入 |
-| `host/assistant-memory.js` | 个人助理 4 层活记忆引擎：`core.md` / `active.md` / `{people,topics,artifacts}/` / `evidence/YYYY-MM.md` 读写、`saveArtifact` 成品落盘与目录登记、旧 4 文件无损迁移与回退读、核心原则保护、新旧取代、到期字段、`AssistantForgottenStore` 遗忘墓碑拦截（含后台防复活与成品联动清理）与 `<= 2400` 字符瘦身首轮底牌 |
+| `host/assistant-memory.js` | 个人助理 4 层记忆引擎：`core.md` / `active.md` / `{people,topics,artifacts}/` / `evidence/YYYY-MM.md` 读写、`saveArtifact` 成品落盘与目录登记、旧 4 文件无损迁移与回退读、核心原则保护、新旧取代、到期字段、`AssistantForgottenStore` 遗忘墓碑拦截（含后台防复活与成品联动清理）与 `<= 2400` 字符瘦身首轮底牌 |
 | `host/assistant-delegation.js` | 跨项目只读委托与结果回收引擎：`AssistantDelegationManager`（已接管项目校验、纯文件/搜索只读白名单与敏感路径守卫、并发与超时硬限、DSH `0.3.0` `ctx.subagents` 同步/异步执行、脱敏成品落盘、`active.md` 状态回收与异步完成通知触发） |
 | `host/assistant-notifier.js` | 统一 0-Token Web 提醒与可选 Webhook 推送引擎：`AssistantNotifier`（独立 `active.md` 到期巡检解耦 `no_delta`、异步只读委托完成提醒、跨项目会话 `waiting`/`done` 状态跳变观测、去重指纹、一键推迟改写 `active.md`/标为完成归档/忽略，以及自动识别 Bark/ntfy/飞书/企微/钉钉/通用 JSON 的零依赖 `fetch` Webhook 脱敏推送） |
 | `host/assistant-dreamer.js` | 目标驱动后台静默整理引擎：`isWithinQuietHours`、`sliceEpisodeForDream`（双段式 `≤ 2KB` 抽金切片）、`computePulseFingerprint`、`parseDreamJsonOutput`、`detectHardNudgeSignals`（仅盯 `active.md` 真实期限）、`isCadenceDue`、`parsePendingPrepItems`、`AssistantDreamer`（0-Token 双水位闸门 + `prepareCall` 目标驱动提纯 + 经 `AssistantMemoryStore(callerRole:'background')` 受控更新活跃事项/知识地图/证据） |

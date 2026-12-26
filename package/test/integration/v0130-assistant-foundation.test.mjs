@@ -1,5 +1,5 @@
 // v0.13.0 第一阶段集成测试：二元模型（具体项目 vs 个人助理）、scratch/ 隔离、
-// 模型档案放开自动选型、4 层活记忆无损迁移与原子读写/取代/归档/全链路遗忘、极薄必达底牌与 UI 契约。
+// 模型档案放开自动选型、4 层个人记忆无损迁移与原子读写/取代/归档/全链路遗忘、极薄必达底牌与 UI 契约。
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -237,7 +237,7 @@ test('v0.13.0 二元模型转发、scratch/ 隔离与放开个人助理模型档
   assert.equal(AGENTS_DOC_VERSION, 16);
 });
 
-test('v0.13.0 旧版记忆无损迁移 + 4 层活记忆原子读写/取代/归档/核心原则保护/全链路遗忘/极薄底牌', async (t) => {
+test('v0.13.0 旧版记忆无损迁移 + 4 层个人记忆原子读写/取代/归档/核心原则保护/全链路遗忘/极薄底牌', async (t) => {
   const scratch = await mkdtemp(path.join(tmpdir(), 'fleet-v0130-mem-'));
   const controlRoot = path.join(scratch, 'control');
   const asstDir = path.join(controlRoot, 'global-memory', 'assistant');

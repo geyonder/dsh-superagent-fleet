@@ -436,7 +436,7 @@ export class FleetRecallIndex {
       });
     };
 
-    // 1. 个人助理 4 层活记忆（.memory/*.md + people/topics/artifacts/evidence/journal，严禁扫描 scratch/ 与 .bak-*）
+    // 1. 个人助理 4 层记忆（.memory/*.md + people/topics/artifacts/evidence/journal，严禁扫描 scratch/ 与 .bak-*）
     const asstMemDir = path.join(wl.assistantCanon, '.memory');
     if (existsSync(asstMemDir)) {
       const asstReal = await realpath(wl.assistantCanon).catch(() => wl.assistantCanon);

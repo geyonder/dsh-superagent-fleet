@@ -417,7 +417,7 @@ test('v0.11.0 模板升级 v1→v2（含诤友协议）、panelHome 助理字段
   assert.equal(existsSync(path.join(asstDir, '.memory', 'journal')), true);
   const newAgents = await readFile(path.join(asstDir, 'AGENTS.md'), 'utf8');
   assert.match(newAgents, /对用户永远说人话/);
-  assert.match(newAgents, /4 层活记忆/);
+  assert.match(newAgents, /4 层个人记忆/);
   assert.match(newAgents, /scratch\//);
 
   const rt = createRecallTestRuntime({

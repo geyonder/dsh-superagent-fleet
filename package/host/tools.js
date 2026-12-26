@@ -1,4 +1,4 @@
-// 模型工具（v0.13.0）：二元跳转、全局态势、4 层个人助理活记忆读写/遗忘与目录型 Bot 按需召回（24 个工具）。
+// 模型工具（v0.13.0）：二元跳转、全局态势、4 层个人助理记忆读写/遗忘与目录型 Bot 按需召回（24 个工具）。
 // 零依赖：不导入 @deepseek-ai/dsh-tools，直接提供 register() 要求的 JSON-schema 形状。
 
 import { FleetServiceError } from './service.js';
@@ -174,7 +174,7 @@ export function buildToolDefinitions(service) {
     {
       name: 'fleet_assistant_memory_read',
       description: [
-        '按需读取个人助理 4 层活记忆（自动脱敏并过滤已遗忘记录，严禁读取 scratch/）。',
+        '按需读取个人助理 4 层记忆（自动脱敏并过滤已遗忘记录，严禁读取 scratch/）。',
         '省略 doc 返回分层总览与第 3 层知识地图目录（people/topics/artifacts 仅返回标题与摘要）；',
         '传 doc（如 "core.md"、"active.md"、"people/alice.md"、"topics/homelab.md"、"artifacts/index.md"、"evidence/2026-12.md"）读取正文。',
       ].join(' '),
@@ -205,7 +205,7 @@ export function buildToolDefinitions(service) {
     {
       name: 'fleet_assistant_memory_write',
       description: [
-        '原子更新个人助理 4 层活记忆并自动追加第 4 层证据记录（拒绝密钥与路径穿越；修改 core.md 的 principles 底线必须 user_confirmed:true）。',
+        '原子更新个人助理 4 层记忆并自动追加第 4 层证据记录（拒绝密钥与路径穿越；修改 core.md 的 principles 底线必须 user_confirmed:true）。',
         'action: upsert_core / upsert_active / complete_active / upsert_knowledge / save_artifact / supersede / append_evidence。',
         '生成正式方案、调研报告或对比文档时优先用 save_artifact 落盘至 artifacts/ 并自动登记成品目录。',
       ].join(' '),
@@ -425,7 +425,7 @@ export function buildToolDefinitions(service) {
     {
       name: 'fleet_workspace_memory_init',
       description: [
-        '按需为一个工作区开启 .memory/ 活记忆（仅落 .memory/PROTOCOL.md 与可选 2 行 AGENTS.md 极薄指针，不预铺空壳，备份外置至控制目录）。',
+        '按需为一个工作区开启 .memory/ 项目记忆（仅落 .memory/PROTOCOL.md 与可选 2 行 AGENTS.md 极薄指针，不预铺空壳，备份外置至控制目录）。',
         'preview:true 先扫描预览；已有 AGENTS.md 且选 pointer 时须经用户确认传 user_confirmed:true；scan_project:true 可顺便发起扫描建档。任意会话均可调用。',
       ].join(' '),
       parameters: {

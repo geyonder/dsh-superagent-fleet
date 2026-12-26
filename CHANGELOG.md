@@ -31,7 +31,7 @@ All notable releases of **Superagent Fleet** (`dsh-superagent-fleet`) are docume
 ## [0.13.0] - 2026-12-24
 
 ### Added
-- **4-Layer Personal Assistant Live Memory**: Introduced `package/host/assistant-memory.js` with `.memory/core.md`, `.memory/active.md`, on-demand `.memory/{people,topics,artifacts}/`, append-only `.memory/evidence/YYYY-MM.md`, and isolated `scratch/` directory. Includes non-destructive migration from legacy `profile/focus/preferences/inbox.md`, protected core principles, conflict superseding, expiry metadata, and full-pipeline forget (`AssistantForgottenStore` tombstone + SQLite FTS5 cleanup + redacted audit entry).
+- **4-Layer Personal Assistant Memory**: Introduced `package/host/assistant-memory.js` with `.memory/core.md`, `.memory/active.md`, on-demand `.memory/{people,topics,artifacts}/`, append-only `.memory/evidence/YYYY-MM.md`, and isolated `scratch/` directory. Includes non-destructive migration from legacy `profile/focus/preferences/inbox.md`, protected core principles, conflict superseding, expiry metadata, and full-pipeline forget (`AssistantForgottenStore` tombstone + SQLite FTS5 cleanup + redacted audit entry).
 - **New Memory Tools & HTTP API**: Added `fleet_assistant_memory_read`, `fleet_assistant_memory_write`, `fleet_assistant_memory_forget` (24 tools total) and `/api/superagent-fleet/assistant/memory{,/write,/forget}` routes.
 
 ### Changed

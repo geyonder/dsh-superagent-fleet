@@ -774,7 +774,7 @@ export class SuperagentFleetService {
       },
       willCreate: [
         { path: this.controlRoot, role: 'Fleet 主工作区（控制目录、AGENTS.md、设置与 Bot 注册卡）' },
-        { path: globalMemoryRoot, role: '全局记忆与个人助理目录（assistant/ 含 4 层活记忆与 scratch/ 临时实验隔离目录）' },
+        { path: globalMemoryRoot, role: '全局记忆与个人助理目录（assistant/ 含 4 层个人记忆与 scratch/ 临时实验隔离目录）' },
       ],
     };
   }
