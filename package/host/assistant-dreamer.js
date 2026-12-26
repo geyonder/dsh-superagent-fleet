@@ -782,7 +782,7 @@ export class AssistantDreamer {
       '1. 只输出一个合法 JSON 对象，不要 markdown 代码块外废话。',
       '2. 所有文字必须使用自然直白的日常语言，绝不使用内部术语或文件名代号。',
       '3. 严格基于本轮新增增量（sessionSignals / memoryDeltas / episodeDeltas）提炼新事实；若某字段无新内容或已被现状覆盖，必须输出空数组 []，绝不对旧状态换词复读。',
-      '4. activeUpdates（0–5 项）：围绕用户正在推进的事更新进度、补齐新出现的明确事项或截止日期；只有在本轮新增记录中有明确完成/取消证据时，才输出 op:"complete" 或 op:"cancel" 并附 reason（有对应既有事项时务必复用其 entryId）。字段：{ op: "upsert"|"complete"|"cancel", entryId?: string, title: string, status?: "active"|"waiting"|"delegated"|"paused", due?: "YYYY-MM-DD", project?: string, owner?: string, confidence?: "fact"|"observation"|"hypothesis", reason?: string }。',
+      '4. activeUpdates（0–5 项）：围绕用户正在推进的事更新进度、补齐新出现的明确事项或截止日期；若新增对话中提到明确时间节点或相对日期（如“明天上午”“下周三前”“月底续费”），请对照 inputPayload.now 换算为精确 YYYY-MM-DD 填入 due 字段；只有在本轮新增记录中有明确完成/取消证据时，才输出 op:"complete" 或 op:"cancel" 并附 reason（有对应既有事项时务必复用其 entryId）。字段：{ op: "upsert"|"complete"|"cancel", entryId?: string, title: string, status?: "active"|"waiting"|"delegated"|"paused", due?: "YYYY-MM-DD", project?: string, owner?: string, confidence?: "fact"|"observation"|"hypothesis", reason?: string }。',
       '5. knowledgeUpdates（0–4 项）：提炼值得长期沉淀的新人物背景、专题结论或环境信息写入按需知识地图（严禁修改用户核心原则与底线）。若发现旧说法已被推翻，可带 supersedesText。字段：{ category: "people"|"topics"|"artifacts", slug?: string, title: string, summary?: string, content: string, confidence?: "fact"|"observation"|"hypothesis", expiresAt?: "YYYY-MM-DD", supersedesText?: string, reason?: string }。',
       '6. evidenceNotes（0–5 条，每条 ≤ 140 字）：记录值得留档的新进展、决策结论或踩坑教训（不要重复 recentEvidence 已有内容，不要写对账提醒）。',
       '7. blindspotCandidates（0–3 项，每项含 key/pattern/evidence）：仅当新增记录中出现新的独立习惯/踩坑证据时上报，语义一致时必须复用 existingBlindspots 的既有 key。',
@@ -1032,8 +1032,14 @@ export class AssistantDreamer {
     // 重新读取最新的 active.md 供下方期限提醒检测使用
     const latestActiveRaw = await readFile(path.join(assistantDir, '.memory', 'active.md'), 'utf8').catch(() => activeRaw);
 
-    // 5. 第二层：到期事项提醒与可选周期复盘（同指纹 7 天内不重复打扰）
-    const effectiveAllowNudge = allowNudge !== null ? Boolean(allowNudge) : !force;
+    // 5. 第二层：到期事项改由 0-Token 独立提醒引擎推送（不再默认自动新建 AI 对话烧 Token）；
+    //    仅当显式开启周期复盘（weekly/daily）或显式传入 allowNudge: true 时才创建主动会话。
+    if (svc.assistantNotifier && typeof svc.assistantNotifier.scanDueItems === 'function') {
+      await svc.assistantNotifier.scanDueItems({ trigger, force: false }).catch(() => {});
+    }
+
+    const explicitSessionNudge = allowNudge === true;
+    const effectiveAllowCadence = allowNudge !== null ? Boolean(allowNudge) : !force;
     const hardSignals = detectHardNudgeSignals({
       activeText: isOwnedAssistantLayerFile(latestActiveRaw) ? latestActiveRaw : focusRaw,
       nowMs,
@@ -1047,11 +1053,16 @@ export class AssistantDreamer {
       ? (!Number.isNaN(Date.parse(state.lastNudgeAt)) && (nowMs - Date.parse(state.lastNudgeAt)) < DAY_MS)
       : false;
     const llmHighNudge = parsed.nudge?.shouldNudge === true && parsed.nudge?.severity === 'high';
-    const shouldSendNudge = pro.nudgeEnabled !== false && !nudgeCoolingDown && (freshHardSignals.length > 0 || llmHighNudge);
+    const shouldSendNudge = explicitSessionNudge
+      && pro.nudgeEnabled !== false
+      && !nudgeCoolingDown
+      && (freshHardSignals.length > 0 || llmHighNudge);
+    const shouldSendCadence = effectiveAllowCadence && cadenceDue;
 
     let nudgeSessionId = null;
-    if (effectiveAllowNudge && (shouldSendNudge || cadenceDue)) {
+    if (shouldSendNudge || shouldSendCadence) {
       const promptParts = [];
+      let cadenceLabel = null;
       if (shouldSendNudge) {
         promptParts.push('[个人助理提醒]');
         for (const sig of freshHardSignals) promptParts.push(`- 留意到：${sig.reason}`);
@@ -1060,8 +1071,8 @@ export class AssistantDreamer {
         }
         promptParts.push('请结合我当前的重点和各项目最新状态，用 3 句话内说清楚风险并给 1 个具体建议。');
       } else {
-        const label = pro.cadence === 'daily' ? '每日' : '每周';
-        promptParts.push(`[个人助理${label}复盘]`);
+        cadenceLabel = pro.cadence === 'daily' ? '每日' : '每周';
+        promptParts.push(`[个人助理${cadenceLabel}复盘]`);
         promptParts.push('请结合最近的整理纪要、值得留意的习惯提醒与各项目最新进展，用简洁直白的话帮我做一次周期复盘和下阶段优先级建议。');
       }
       const launched = await svc.launchSession({
@@ -1079,8 +1090,11 @@ export class AssistantDreamer {
         }
         await svc.home.writeAssistantState({
           ...(shouldSendNudge ? { lastNudgeAt: nowIso, nudgedSignalFingerprints: nextFingerprints } : {}),
-          ...(cadenceDue ? { lastCadenceAt: nowIso } : {}),
+          ...(shouldSendCadence ? { lastCadenceAt: nowIso } : {}),
         });
+        if (cadenceLabel && svc.assistantNotifier && typeof svc.assistantNotifier.recordCadenceSession === 'function') {
+          await svc.assistantNotifier.recordCadenceSession({ sessionId: nudgeSessionId, label: cadenceLabel }).catch(() => {});
+        }
       }
     }
 

@@ -2,6 +2,18 @@
 
 All notable releases of **Superagent Fleet** (`dsh-superagent-fleet`) are documented in this file.
 
+## [0.15.0] - 2026-12-26
+
+### Added
+- **Unified Zero-Dependency Notification Engine (`host/assistant-notifier.js`)**: Decoupled `active.md` deadline checks from `assistant-dreamer.js`'s `no_delta` / organize-cooldown gates into an independent 0-token periodic scan (respecting quiet hours and per-item deduplication without spawning unsolicited AI chats). Unifies 4 restrained alert types: `due` (active item deadlines), `delegation` (async readonly delegation completion/failure with artifact path), `waiting` / `done` (cross-project session state transitions, seeded on first load to avoid historical spam), and `cadence` (scheduled reviews).
+- **Web Desktop Notifications, Tab Title Badge & Launchpad Reminder Banner**: Added browser `Notification` API support (with one-click permission request and "Send test notification" button in Settings), click-to-focus/jump handling, dynamic `document.title` unread badge across both Launchpad and native DSH sessions, and a compact single-row `ReminderBanner` on Launchpad (hidden when empty) with one-click **Open assistant / Snooze 1d (updates `active.md` due date) / Done (archives item) / Dismiss**.
+- **Optional 1-Line Webhook Push (Zero Dependency)**: Added an optional external Webhook URL setting (off by default, pure `fetch`) with automatic payload adaptation for **Bark** (iPhone lock-screen push), **ntfy**, **Feishu/Lark**, **WeCom**, **DingTalk**, and generic JSON POST, plus event filtering, quiet-hours respect, automatic secret redaction, and a "Test push" button.
+- **4 New HTTP Routes & Phase 3 Tests**: Added `GET /assistant/notifications` and `POST /assistant/notifications/{scan,action,test}` (61 routes total) plus `package/test/integration/v0150-assistant-step3.test.mjs` (158 tests total).
+
+### Changed
+- **Automatic Structured Due-Date Capture (`AGENTS.md` v6 + Dreamer Prompt)**: Upgraded Personal Assistant rules to v6 and enhanced background organize prompts so concrete dates/deadlines mentioned in chats are converted into explicit `due: YYYY-MM-DD` metadata in `active.md`.
+- **0-Token Default for Deadline Reminders**: Background due-date reminders now surface via the Launchpad reminder bar, browser notifications, and optional Webhook instead of auto-spawning LLM sessions in regular auto ticks.
+
 ## [0.14.0] - 2026-12-26
 
 ### Added

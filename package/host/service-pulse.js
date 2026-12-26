@@ -199,6 +199,8 @@ export async function panelHome(svc) {
         isExpert,
         running,
         waitingUser,
+        completionUnread: s.completionUnread === true,
+        completionFailed: s.completionFailed === true,
         runtime: waitingUser ? 'waiting-user' : (rt?.runtime ?? (running ? 'running' : 'idle')),
         pendingQuestion,
         lastSummary,
@@ -302,6 +304,14 @@ export async function panelHome(svc) {
     ? await svc.sessions.modelCatalog().catch(() => null)
     : null;
 
+  const activeSessionsClean = activeSessions.slice(0, 12).map(({ updatedAtMs: _ignore, ...rest }) => rest);
+  if (svc.assistantNotifier && typeof svc.assistantNotifier.observeSessionTransitions === 'function') {
+    await svc.assistantNotifier.observeSessionTransitions(activeSessionsClean).catch(() => {});
+  }
+  const notifState = (svc.assistantNotifier && typeof svc.assistantNotifier.listNotifications === 'function')
+    ? await svc.assistantNotifier.listNotifications({ limit: 15 }).catch(() => null)
+    : null;
+
   return {
     ok: true,
     initialized: existsSync(path.join(svc.controlRoot, 'settings.json')),
@@ -319,7 +329,10 @@ export async function panelHome(svc) {
     router,
     botCount: bots.length,
     pendingConfirmations,
-    activeSessions: activeSessions.slice(0, 12).map(({ updatedAtMs: _ignore, ...rest }) => rest),
+    activeSessions: activeSessionsClean,
+    notifications: notifState?.notifications ?? [],
+    bannerNotifications: notifState?.bannerItems ?? [],
+    unreadNotificationCount: notifState?.unreadCount ?? 0,
     projects,
     suggestions: suggestions.slice(0, 12),
     advisor,

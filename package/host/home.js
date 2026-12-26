@@ -445,7 +445,29 @@ export function normalizeAssistantSettings(raw, profiles = []) {
     cadence,
   };
 
-  return { model, recall, proactivity };
+  const notifRaw = isRecord(obj.notifications) ? obj.notifications : {};
+  let webhookUrl = '';
+  if (typeof notifRaw.webhookUrl === 'string') {
+    const cleaned = notifRaw.webhookUrl.trim().slice(0, 512);
+    if (cleaned === '' || /^https?:\/\//i.test(cleaned)) {
+      webhookUrl = cleaned;
+    }
+  }
+  const validWebhookEvents = new Set(['due', 'delegation', 'waiting', 'done', 'cadence']);
+  const webhookEvents = Array.isArray(notifRaw.webhookEvents)
+    ? [...new Set(notifRaw.webhookEvents.map((e) => String(e ?? '').trim()).filter((e) => validWebhookEvents.has(e)))]
+    : ['due', 'delegation', 'waiting'];
+  const notifications = {
+    browserEnabled: notifRaw.browserEnabled !== false,
+    dueReminders: notifRaw.dueReminders !== false,
+    delegationAlerts: notifRaw.delegationAlerts !== false,
+    sessionWaitingAlerts: notifRaw.sessionWaitingAlerts !== false,
+    sessionDoneAlerts: notifRaw.sessionDoneAlerts !== false,
+    webhookUrl,
+    webhookEvents,
+  };
+
+  return { model, recall, proactivity, notifications };
 }
 
 function expandTilde(p) {
@@ -806,6 +828,32 @@ export class FleetHome {
       }
       return out;
     };
+    const normalizeNotifications = (raw, defaultVal = []) => {
+      if (!Array.isArray(raw)) return defaultVal;
+      const out = [];
+      for (const item of raw) {
+        if (!isRecord(item)) continue;
+        const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim().slice(0, 64) : null;
+        const title = typeof item.title === 'string' && item.title.trim() ? item.title.trim().slice(0, 140) : null;
+        if (!id || !title) continue;
+        out.push({
+          id,
+          fingerprint: typeof item.fingerprint === 'string' ? item.fingerprint.slice(0, 140) : id,
+          kind: typeof item.kind === 'string' ? item.kind.slice(0, 24) : 'due',
+          severity: item.severity === 'high' ? 'high' : 'normal',
+          title,
+          body: typeof item.body === 'string' ? item.body.slice(0, 420) : '',
+          createdAt: typeof item.createdAt === 'string' ? item.createdAt : null,
+          readAt: typeof item.readAt === 'string' ? item.readAt : null,
+          dismissedAt: typeof item.dismissedAt === 'string' ? item.dismissedAt : null,
+          snoozedUntil: typeof item.snoozedUntil === 'string' ? item.snoozedUntil : null,
+          action: isRecord(item.action) ? item.action : { type: 'none' },
+          webhookSentAt: typeof item.webhookSentAt === 'string' ? item.webhookSentAt : null,
+        });
+        if (out.length >= 24) break;
+      }
+      return out;
+    };
     const fallback = {
       version: 1,
       lastProcessedSessionAt: 0,
@@ -821,6 +869,8 @@ export class FleetHome {
       lastPulseFingerprint: null,
       lastNudgeAt: null,
       nudgedSignalFingerprints: {},
+      notifications: [],
+      notifiedFingerprints: {},
       lastCadenceAt: null,
       lastPrepAt: null,
       lastPrepSessionId: null,
@@ -850,6 +900,8 @@ export class FleetHome {
         lastPulseFingerprint: typeof parsed.lastPulseFingerprint === 'string' ? parsed.lastPulseFingerprint : null,
         lastNudgeAt: typeof parsed.lastNudgeAt === 'string' ? parsed.lastNudgeAt : null,
         nudgedSignalFingerprints: normalizeNudgedFingerprints(parsed.nudgedSignalFingerprints, {}),
+        notifications: normalizeNotifications(parsed.notifications, []),
+        notifiedFingerprints: normalizeNudgedFingerprints(parsed.notifiedFingerprints, {}),
         lastCadenceAt: typeof parsed.lastCadenceAt === 'string' ? parsed.lastCadenceAt : null,
         lastPrepAt: typeof parsed.lastPrepAt === 'string' ? parsed.lastPrepAt : null,
         lastPrepSessionId: typeof parsed.lastPrepSessionId === 'string' ? parsed.lastPrepSessionId : null,
@@ -868,14 +920,40 @@ export class FleetHome {
       if (!Array.isArray(raw)) return current.latestStaleNotes ?? [];
       return raw.map((x) => String(x ?? '').trim()).filter(Boolean).slice(0, 5).map((x) => x.slice(0, 360));
     };
-    const normalizeNudgedFingerprints = (raw) => {
-      if (!isRecord(raw)) return current.nudgedSignalFingerprints ?? {};
+    const normalizeNudgedFingerprints = (raw, maxEntries = 40, fallbackVal = current.nudgedSignalFingerprints ?? {}) => {
+      if (!isRecord(raw)) return fallbackVal;
       const entries = Object.entries(raw)
         .filter(([k, v]) => typeof k === 'string' && k.trim() && typeof v === 'string' && v.trim())
         .map(([k, v]) => [k.trim().slice(0, 140), v.trim().slice(0, 40)])
         .sort((a, b) => b[1].localeCompare(a[1]))
-        .slice(0, 40);
+        .slice(0, maxEntries);
       return Object.fromEntries(entries);
+    };
+    const normalizeNotifications = (raw) => {
+      if (!Array.isArray(raw)) return current.notifications ?? [];
+      const out = [];
+      for (const item of raw) {
+        if (!isRecord(item)) continue;
+        const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim().slice(0, 64) : null;
+        const title = typeof item.title === 'string' && item.title.trim() ? item.title.trim().slice(0, 140) : null;
+        if (!id || !title) continue;
+        out.push({
+          id,
+          fingerprint: typeof item.fingerprint === 'string' ? item.fingerprint.slice(0, 140) : id,
+          kind: typeof item.kind === 'string' ? item.kind.slice(0, 24) : 'due',
+          severity: item.severity === 'high' ? 'high' : 'normal',
+          title,
+          body: typeof item.body === 'string' ? item.body.slice(0, 420) : '',
+          createdAt: typeof item.createdAt === 'string' ? item.createdAt : null,
+          readAt: typeof item.readAt === 'string' ? item.readAt : null,
+          dismissedAt: typeof item.dismissedAt === 'string' ? item.dismissedAt : null,
+          snoozedUntil: typeof item.snoozedUntil === 'string' ? item.snoozedUntil : null,
+          action: isRecord(item.action) ? item.action : { type: 'none' },
+          webhookSentAt: typeof item.webhookSentAt === 'string' ? item.webhookSentAt : null,
+        });
+        if (out.length >= 24) break;
+      }
+      return out;
     };
     const normalizeRecentDreams = (raw) => {
       if (!Array.isArray(raw)) return current.recentDreams ?? [];
@@ -999,7 +1077,13 @@ export class FleetHome {
         ? { lastNudgeAt: typeof patch.lastNudgeAt === 'string' ? patch.lastNudgeAt : null }
         : {}),
       ...(patch.nudgedSignalFingerprints !== undefined
-        ? { nudgedSignalFingerprints: normalizeNudgedFingerprints(patch.nudgedSignalFingerprints) }
+        ? { nudgedSignalFingerprints: normalizeNudgedFingerprints(patch.nudgedSignalFingerprints, 40, current.nudgedSignalFingerprints ?? {}) }
+        : {}),
+      ...(patch.notifications !== undefined
+        ? { notifications: normalizeNotifications(patch.notifications) }
+        : {}),
+      ...(patch.notifiedFingerprints !== undefined
+        ? { notifiedFingerprints: normalizeNudgedFingerprints(patch.notifiedFingerprints, 80, current.notifiedFingerprints ?? {}) }
         : {}),
       ...(patch.lastCadenceAt !== undefined
         ? { lastCadenceAt: typeof patch.lastCadenceAt === 'string' ? patch.lastCadenceAt : null }

@@ -5,7 +5,7 @@
 [English README](README_EN.md) ｜ [中文文档](docs/README.md)
 
 [![CI](https://github.com/geyonder/dsh-superagent-fleet/actions/workflows/ci.yml/badge.svg)](https://github.com/geyonder/dsh-superagent-fleet/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-v0.14.0-blue)](#快速开始)
+[![Version](https://img.shields.io/badge/version-v0.15.0-blue)](#快速开始)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![DSH](https://img.shields.io/badge/DSH-0.3.0%20%7C%200.2.2--rc.5%2B-success)](#快速开始)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-brightgreen)](#快速开始)
@@ -72,7 +72,7 @@ dsh web
 ### 3. 安静克制的个人助理、只读跨项目调研与 `@Bot`
 个人助理住在一个独立的目录里，平时不刷屏、不讨好，主要帮你做四件事：
 - **4 层活记忆 + 成品目录 + 真正可遗忘**：个人助理把你的长期原则（`core.md`）、当前重点与到期事项（`active.md`）、按需专题与成品目录（`people/topics/artifacts` + `artifacts/` 正式交付物）和月度证据（`evidence/`）分层存放；每次开启干净新窗口也能靠活记忆无缝续接，你明确说「忘掉某件事」时会从正文、成品文件与检索索引全链路清理并拦截复活。
-- **目标驱动的后台静默整理，绝不发早报垃圾**：你空闲时先免费检查有没有新对话或 `.memory/` 变动（没变化直接跳过、0 消耗）；有变化时围绕你当前挂着的事安静更新进展、结项归档并刷新人物/专题笔记（绝不擅改核心原则，不弹未读会话），最近 5 次整理明细随时可点开回看。
+- **目标驱动的后台静默整理与克制 Web 提醒，绝不发早报垃圾**：你空闲时先免费检查有没有新对话或 `.memory/` 变动（没变化直接跳过、0 消耗），有变化时围绕活跃事项安静更新进度并刷新人物/专题笔记；同时提供独立 0 消耗的到期巡检、异步调研交付与跨项目「等你拍板/刚跑完」浏览器桌面通知（切到其他窗口也能弹窗，首页单行轻提醒条支持一键推迟/完成，另可选 1 行 Bark/飞书 Webhook 兜底手机锁屏推送）。
 - **只读跨项目调研委托（DSH `0.3.0+`）**：想深入某个已接管项目查代码实现或排查风险、但暂不切过去改代码时，个人助理可派一次性只读委托任务（底层强制禁用写工具与终端命令），同步当场给结论或后台跑完自动把报告落盘到成品目录并更新事项。
 - **随时 `@` 自己的专家或其他项目帮忙**：把常用经验整理成独立文件夹，在任意对话里打个 `@` 就能请进来，默认只带一段简短目录，不撑爆上下文。
 

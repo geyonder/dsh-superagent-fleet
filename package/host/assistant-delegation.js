@@ -314,6 +314,9 @@ export class AssistantDelegationManager {
       error: errorMsg,
     };
     await this.#upsertDelegationRecord(record);
+    if (run.mode === 'async' && this.#service.assistantNotifier) {
+      await this.#service.assistantNotifier.recordDelegationResult(record).catch(() => {});
+    }
 
     try {
       await run.activation?.dispose?.();

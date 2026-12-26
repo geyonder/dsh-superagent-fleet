@@ -126,6 +126,20 @@ export const ROUTES = [
   { method: 'POST', path: '/api/superagent-fleet/assistant/prep', handler: (s, b) => s.runAssistantInboxPrep({ force: b?.force !== false }) },
   { method: 'GET', path: '/api/superagent-fleet/assistant/delegations', handler: (s) => s.listAssistantDelegations() },
   { method: 'POST', path: '/api/superagent-fleet/assistant/delegate', handler: (s, b) => s.delegateReadonlyTask(b) },
+  {
+    method: 'GET',
+    path: '/api/superagent-fleet/assistant/notifications',
+    handler: (s, _b, r) => {
+      const sp = new URL(r.url).searchParams;
+      return s.listAssistantNotifications({
+        includeDismissed: sp.get('includeDismissed') === 'true',
+        limit: sp.get('limit') ? Number(sp.get('limit')) : 15,
+      });
+    },
+  },
+  { method: 'POST', path: '/api/superagent-fleet/assistant/notifications/scan', handler: (s, b) => s.scanAssistantDueReminders({ trigger: 'manual', force: b?.force === true }) },
+  { method: 'POST', path: '/api/superagent-fleet/assistant/notifications/action', handler: (s, b) => s.actOnAssistantNotification(b) },
+  { method: 'POST', path: '/api/superagent-fleet/assistant/notifications/test', handler: (s, b) => s.sendAssistantTestNotification(b) },
 ];
 
 export function buildRouteTable(service) {
@@ -219,6 +233,7 @@ export function mapError(error) {
     case 'PATCH_NOT_FOUND':
     case 'MEMORY_NOT_FOUND':
     case 'PROPOSAL_NOT_FOUND':
+    case 'NOT_FOUND':
       return { status: 404, code, message };
     case 'INVALID_INPUT':
     case 'INVALID_JSON_BODY':

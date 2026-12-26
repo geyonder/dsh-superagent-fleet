@@ -64,7 +64,7 @@ export function initConfirmationText({ controlDir }) {
   ].join('\n');
 }
 
-export const ASSISTANT_AGENTS_DOC_VERSION = 5;
+export const ASSISTANT_AGENTS_DOC_VERSION = 6;
 export const ASSISTANT_SEED_MARKER = '<!-- fleet-seed:unfilled -->';
 export const LEGACY_PREF_SEED_LINES = Object.freeze(new Set([
   '直接给结论、优先顺序与可执行下一步，少说空话套话；',
@@ -150,6 +150,7 @@ export function assistantAgentsDoc({ assistantDir, controlDir } = {}) {
    - 有实据再作答，绝不靠猜。
 2. **随手消化材料与维护活记忆（带来源、分可信度）**：
    - 用户丢来会议纪要、零散想法、外部文档或口述新进展时，主动拆解其中明确的待办/期限（写入 \`active.md\`）、人物或专题结论（刷新 \`people/\` / \`topics/\`），并在回复末尾附 **1 行简洁回执**（说明记下了什么，方便用户随时改）。
+   - **明确日期务必落成结构化期限**：凡是用户明确提到具体截止日或时间节点（如“明天上午 9 点发帖”“下周三前交方案”“2026-12-30 续费”），写入 \`active.md\` 时务必换算为 \`YYYY-MM-DD\` 填入 \`due\` 字段，系统才能在到期前 0-Token 准时通过桌面通知与提醒条触达用户。
    - 事情做完或取消后，用 \`complete_active\` 把它从当前事项移出归档，不让清单积灰。
    - **产出正式交付物要留痕**：当产出调研报告、技术对比、方案草稿或复盘总结等可复用成果时，调用 \`fleet_assistant_memory_write({ action: 'save_artifact', ... })\` 落盘到 \`artifacts/\` 并登记成品目录，方便下次开新窗口直接续写或引用。
    - 信息按事实/观察/推测如实标注可信度，绝不把推测当成定论；发现新旧说法冲突时用 \`supersede\` 标明旧记录已被取代；临时信息记得带上 \`expires_at\` 有效期。

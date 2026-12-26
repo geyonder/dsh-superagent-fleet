@@ -848,6 +848,45 @@ window.__ModuleLoader__.load({
         max-width: 180px;
         overflow: hidden;
         text-overflow: ellipsis;
+      }
+      .fleet-reminder-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-bottom: 12px;
+        padding: 9px 12px;
+        border-radius: 10px;
+        background: ${T.warnSoft};
+        border: 1px solid ${T.borderSelected};
+        font-size: 12.5px;
+      }
+      .fleet-reminder-bar[data-kind='delegation'] {
+        background: ${T.brandSoft};
+      }
+      .fleet-reminder-bar-main {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+        flex: 1 1 260px;
+      }
+      .fleet-reminder-bar-text {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        color: ${T.label};
+        font-weight: 500;
+      }
+      .fleet-reminder-bar-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+        flex-shrink: 0;
+      }
         white-space: nowrap;
         padding: 2px 8px;
         border-radius: 999px;
@@ -1005,6 +1044,102 @@ window.__ModuleLoader__.load({
 
     function clearRoutedJump() {
       recordRoutedJump(null);
+    }
+
+    // ---- 浏览器原生桌面通知 + 标签页未读标题徽标（零依赖，仅授权后触发）----
+    const SEEN_NOTIF_STORAGE_KEY = 'fleet_seen_notif_ids_v1';
+    const seenNotifMemory = new Set();
+    let notifBootSeeded = false;
+    let baseDocTitle = null;
+
+    function getBrowserNotificationPermission() {
+      if (typeof window === 'undefined' || typeof window.Notification === 'undefined') return 'unsupported';
+      return window.Notification.permission || 'default';
+    }
+
+    function readSeenNotifIds() {
+      const set = new Set(seenNotifMemory);
+      try {
+        const raw = window.localStorage?.getItem(SEEN_NOTIF_STORAGE_KEY);
+        if (raw) {
+          for (const id of JSON.parse(raw)) {
+            if (typeof id === 'string') set.add(id);
+          }
+        }
+      } catch { /* ignore storage errors */ }
+      return set;
+    }
+
+    function markNotifIdsSeen(ids) {
+      for (const id of ids) {
+        if (typeof id === 'string' && id) seenNotifMemory.add(id);
+      }
+      try {
+        const merged = [...readSeenNotifIds()].slice(-120);
+        window.localStorage?.setItem(SEEN_NOTIF_STORAGE_KEY, JSON.stringify(merged));
+      } catch { /* ignore storage errors */ }
+    }
+
+    function syncDocumentTitleBadge(count) {
+      if (typeof document === 'undefined') return;
+      const cur = String(document.title ?? '');
+      if (baseDocTitle === null) {
+        baseDocTitle = cur.replace(/^\(\d+\)\s+/, '') || 'DeepSeek Harness';
+      } else if (!/^\(\d+\)\s+/.test(cur) && cur) {
+        baseDocTitle = cur;
+      }
+      const next = count > 0 ? `(${count}) ${baseDocTitle}` : baseDocTitle;
+      if (document.title !== next) {
+        document.title = next;
+      }
+    }
+
+    function openNotificationTarget(item, { assistantWorkspaceId = null, showMessage = null } = {}) {
+      if (!item) return;
+      const act = item.action ?? {};
+      api('assistant/notifications/action', { method: 'POST', body: { id: item.id, action: 'read' } }).catch(() => {});
+      if (act.type === 'open_session' && act.sessionId) {
+        navigateToSession(act.sessionId, {
+          workspaceId: act.workspaceId || null,
+          workspaceName: act.workspaceName || '',
+          title: act.title || item.title,
+        }, showMessage);
+        return;
+      }
+      if (act.type === 'assistant_draft' && assistantWorkspaceId) {
+        navigateToWorkspaceBlank(assistantWorkspaceId, act.prompt || '', showMessage);
+        return;
+      }
+      openFleetHome();
+    }
+
+    function syncBrowserNotifications(notifications, { browserEnabled = true, assistantWorkspaceId = null, showMessage = null } = {}) {
+      const list = Array.isArray(notifications) ? notifications.filter((n) => n && n.id && !n.dismissedAt) : [];
+      const seen = readSeenNotifIds();
+      if (!notifBootSeeded) {
+        notifBootSeeded = true;
+        // 首次加载时把历史提醒标记为已见，不重播旧通知（仅放行显式 test 通知）
+        markNotifIdsSeen(list.filter((n) => n.kind !== 'test').map((n) => n.id));
+        return;
+      }
+      const fresh = list.filter((n) => !seen.has(n.id));
+      if (fresh.length === 0) return;
+      markNotifIdsSeen(fresh.map((n) => n.id));
+
+      if (!browserEnabled || getBrowserNotificationPermission() !== 'granted') return;
+      for (const item of fresh.slice(0, 3)) {
+        try {
+          const n = new window.Notification(item.title || 'DSH轻舰队', {
+            body: item.body || '',
+            tag: item.fingerprint || item.id,
+          });
+          n.onclick = () => {
+            try { window.focus(); } catch { /* ignore */ }
+            openNotificationTarget(item, { assistantWorkspaceId, showMessage });
+            try { n.close(); } catch { /* ignore */ }
+          };
+        } catch { /* ignore unsupported OS notification errors */ }
+      }
     }
 
     // ---- 实时智能路由预览（与后端 resolveSmartRoute 1:1 对齐，0 Token 同步计算）----
@@ -3041,9 +3176,22 @@ window.__ModuleLoader__.load({
       const [proHelpOpen, setProHelpOpen] = React.useState(false);
       const [dreamHistoryOpen, setDreamHistoryOpen] = React.useState(false);
       const [dreamHistoryIdx, setDreamHistoryIdx] = React.useState(0);
+      const [browserNotifPerm, setBrowserNotifPerm] = React.useState(() => getBrowserNotificationPermission());
+      const [webhookOpen, setWebhookOpen] = React.useState(false);
+      const [testingWebNotif, setTestingWebNotif] = React.useState(false);
+      const [testingWebhook, setTestingWebhook] = React.useState(false);
       const [assistantDraft, setAssistantDraft] = React.useState({
         model: { mode: 'auto' },
         proactivity: { enabled: false, quietHours: '23:00-08:00', cadence: 'off', nudgeEnabled: true },
+        notifications: {
+          browserEnabled: true,
+          dueReminders: true,
+          delegationAlerts: true,
+          sessionWaitingAlerts: true,
+          sessionDoneAlerts: true,
+          webhookUrl: '',
+          webhookEvents: ['due', 'delegation', 'waiting'],
+        },
       });
       const [mrDraft, setMrDraft] = React.useState({
         routerEnabled: true,
@@ -3095,6 +3243,15 @@ window.__ModuleLoader__.load({
       const savedAssistant = settings?.settings?.assistant ?? {
         model: { mode: 'auto' },
         proactivity: { enabled: false, quietHours: '23:00-08:00', cadence: 'off', nudgeEnabled: true },
+        notifications: {
+          browserEnabled: true,
+          dueReminders: true,
+          delegationAlerts: true,
+          sessionWaitingAlerts: true,
+          sessionDoneAlerts: true,
+          webhookUrl: '',
+          webhookEvents: ['due', 'delegation', 'waiting'],
+        },
       };
       const savedAssistantKey = JSON.stringify(savedAssistant);
       const savedMrKey = JSON.stringify(savedMr);
@@ -3836,6 +3993,237 @@ window.__ModuleLoader__.load({
                         : null,
                     ]);
                   })(),
+                ]) : null,
+              ]);
+            })(),
+
+            // 2.7 Web 桌面通知、三类克制提醒与可选 1 行 Webhook 锁屏推送
+            (() => {
+              const notifCfg = assistantDraft?.notifications ?? {
+                browserEnabled: true,
+                dueReminders: true,
+                delegationAlerts: true,
+                sessionWaitingAlerts: true,
+                sessionDoneAlerts: true,
+                webhookUrl: '',
+                webhookEvents: ['due', 'delegation', 'waiting'],
+              };
+              const updateNotif = (patch) => {
+                setAssistantDraft((prev) => ({
+                  ...prev,
+                  notifications: {
+                    browserEnabled: true,
+                    dueReminders: true,
+                    delegationAlerts: true,
+                    sessionWaitingAlerts: true,
+                    sessionDoneAlerts: true,
+                    webhookUrl: '',
+                    webhookEvents: ['due', 'delegation', 'waiting'],
+                    ...(prev?.notifications ?? {}),
+                    ...patch,
+                  },
+                }));
+              };
+              const toggleWebhookEvent = (evKey, checked) => {
+                const cur = Array.isArray(notifCfg.webhookEvents) ? notifCfg.webhookEvents : ['due', 'delegation', 'waiting'];
+                const next = checked ? [...new Set([...cur, evKey])] : cur.filter((x) => x !== evKey);
+                updateNotif({ webhookEvents: next });
+              };
+              const requestBrowserPerm = async () => {
+                if (typeof window === 'undefined' || typeof window.Notification === 'undefined') {
+                  setBrowserNotifPerm('unsupported');
+                  showMessage(t('notifPermUnsupported'), 'warn');
+                  return;
+                }
+                try {
+                  const res = await window.Notification.requestPermission();
+                  setBrowserNotifPerm(res || getBrowserNotificationPermission());
+                  if (res === 'granted') {
+                    showMessage(t('notifPermGrantedToast'), 'ok');
+                  } else {
+                    showMessage(t('notifPermDeniedToast'), 'warn');
+                  }
+                } catch (e) {
+                  showMessage(String(e?.message ?? e), 'error');
+                }
+              };
+              const sendWebTest = async () => {
+                if (testingWebNotif) return;
+                setTestingWebNotif(true);
+                try {
+                  if (typeof window !== 'undefined' && typeof window.Notification !== 'undefined' && window.Notification.permission === 'default') {
+                    const perm = await window.Notification.requestPermission().catch(() => 'default');
+                    setBrowserNotifPerm(perm);
+                  }
+                  const res = await api('assistant/notifications/test', { method: 'POST', body: { channel: 'web' } });
+                  const permNow = getBrowserNotificationPermission();
+                  setBrowserNotifPerm(permNow);
+                  if (permNow === 'granted' && res?.notification) {
+                    try {
+                      markNotifIdsSeen([res.notification.id]);
+                      new window.Notification(res.notification.title, { body: res.notification.body, tag: res.notification.id });
+                    } catch { /* ignore */ }
+                    showMessage(t('notifTestWebOk'), 'ok');
+                  } else if (permNow === 'denied') {
+                    showMessage(t('notifPermDeniedToast'), 'warn');
+                  } else {
+                    showMessage(t('notifPermUnsupported'), 'warn');
+                  }
+                } catch (e) {
+                  showMessage(`${e.code ?? 'TEST_FAILED'}: ${e.message}`, 'error');
+                } finally {
+                  setTestingWebNotif(false);
+                }
+              };
+              const sendWebhookTest = async () => {
+                const url = String(notifCfg.webhookUrl ?? '').trim();
+                if (!url) {
+                  showMessage(t('notifWebhookEmptyWarn'), 'warn');
+                  return;
+                }
+                if (testingWebhook) return;
+                setTestingWebhook(true);
+                try {
+                  const res = await api('assistant/notifications/test', { method: 'POST', body: { channel: 'webhook', webhookUrl: url } });
+                  if (res?.webhook?.sent) {
+                    showMessage(t('notifWebhookTestOk').replace('{provider}', res.webhook.provider || 'webhook'), 'ok');
+                  } else {
+                    showMessage(t('notifWebhookTestFail').replace('{err}', res?.webhook?.error || res?.webhook?.reason || 'failed'), 'error');
+                  }
+                } catch (e) {
+                  showMessage(`${e.code ?? 'WEBHOOK_FAILED'}: ${e.message}`, 'error');
+                } finally {
+                  setTestingWebhook(false);
+                }
+              };
+
+              const permTone = browserNotifPerm === 'granted' ? 'active' : (browserNotifPerm === 'denied' ? 'warn' : 'neutral');
+              const permLabel = browserNotifPerm === 'granted'
+                ? t('notifPermGranted')
+                : (browserNotifPerm === 'denied'
+                  ? t('notifPermDenied')
+                  : (browserNotifPerm === 'unsupported' ? t('notifPermUnsupportedShort') : t('notifPermDefault')));
+              const webhookEventsList = Array.isArray(notifCfg.webhookEvents) ? notifCfg.webhookEvents : ['due', 'delegation', 'waiting'];
+
+              return h('div', {
+                key: 'notif-box',
+                className: 'fleet-routing-box',
+                'data-testid': 'fleet-setting-assistant-notifications',
+                style: { marginTop: 12 },
+              }, [
+                h('div', { key: 'hd', className: 'fleet-between', style: { marginBottom: 6, gap: 8 } }, [
+                  h('div', { key: 'l', className: 'fleet-row', style: { gap: 6 } }, [
+                    h('span', { key: 'nm', style: { fontSize: 13, fontWeight: 600 } }, t('notifSectionTitle')),
+                    h(Chip, { key: 'st', tone: permTone }, permLabel),
+                  ]),
+                  h(Switch, {
+                    key: 'sw',
+                    checked: notifCfg.browserEnabled !== false,
+                    disabled: pending,
+                    label: t('notifSectionTitle'),
+                    testid: 'fleet-setting-browser-notif-enabled',
+                    onChange: (checked) => updateNotif({ browserEnabled: checked }),
+                  }),
+                ]),
+                h('div', { key: 'hint', className: 'fleet-muted', style: { fontSize: 11.5, lineHeight: 1.5, marginBottom: 8 } }, t('notifSectionHint')),
+                h('div', { key: 'actions', className: 'fleet-row', style: { gap: 8, marginBottom: 10, flexWrap: 'wrap' } }, [
+                  browserNotifPerm === 'default' ? h(Button, {
+                    key: 'req',
+                    small: true,
+                    primary: true,
+                    disabled: pending,
+                    testid: 'fleet-notif-request-perm-btn',
+                    onClick: requestBrowserPerm,
+                  }, t('notifRequestPermBtn')) : null,
+                  h(Button, {
+                    key: 'test',
+                    small: true,
+                    pending: testingWebNotif,
+                    disabled: pending || testingWebNotif,
+                    testid: 'fleet-notif-test-web-btn',
+                    onClick: sendWebTest,
+                  }, t('notifTestWebBtn')),
+                  h(Button, {
+                    key: 'wh-toggle',
+                    small: true,
+                    disabled: pending,
+                    testid: 'fleet-notif-webhook-toggle',
+                    onClick: () => setWebhookOpen((v) => !v),
+                  }, webhookOpen || notifCfg.webhookUrl ? t('notifWebhookToggleHide') : t('notifWebhookToggleShow')),
+                ]),
+                h('div', { key: 'triggers', style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 6, marginBottom: (webhookOpen || notifCfg.webhookUrl) ? 10 : 0 } }, [
+                  ['dueReminders', t('notifTriggerDue')],
+                  ['delegationAlerts', t('notifTriggerDelegation')],
+                  ['sessionWaitingAlerts', t('notifTriggerWaiting')],
+                  ['sessionDoneAlerts', t('notifTriggerDone')],
+                ].map(([field, label]) => h('label', {
+                  key: field,
+                  className: 'fleet-row',
+                  style: { gap: 6, fontSize: 12, cursor: 'pointer', color: T.label },
+                }, [
+                  h('input', {
+                    key: 'cb',
+                    type: 'checkbox',
+                    checked: notifCfg[field] !== false,
+                    disabled: pending,
+                    'data-testid': `fleet-notif-trigger-${field}`,
+                    onChange: (e) => updateNotif({ [field]: e.target.checked }),
+                  }),
+                  h('span', { key: 'tx' }, label),
+                ]))),
+                (webhookOpen || Boolean(notifCfg.webhookUrl)) ? h('div', {
+                  key: 'wh-box',
+                  'data-testid': 'fleet-notif-webhook-box',
+                  style: {
+                    padding: '9px 10px',
+                    borderRadius: 8,
+                    background: T.bgLayer1,
+                    border: `1px solid ${T.border2}`,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  },
+                }, [
+                  h('div', { key: 'wh-t', style: { fontSize: 12, fontWeight: 600, color: T.label } }, t('notifWebhookLabel')),
+                  h('div', { key: 'wh-h', className: 'fleet-muted', style: { fontSize: 11.5, lineHeight: 1.45 } }, t('notifWebhookHint')),
+                  h('div', { key: 'wh-row', className: 'fleet-row', style: { gap: 6 } }, [
+                    h('input', {
+                      key: 'inp',
+                      type: 'url',
+                      className: 'fleet-input',
+                      'data-testid': 'fleet-notif-webhook-url',
+                      value: notifCfg.webhookUrl || '',
+                      placeholder: t('notifWebhookPlaceholder'),
+                      disabled: pending,
+                      style: { flex: 1, fontSize: 12, padding: '6px 9px' },
+                      onChange: (e) => updateNotif({ webhookUrl: e.target.value }),
+                    }),
+                    h(Button, {
+                      key: 'btn',
+                      small: true,
+                      pending: testingWebhook,
+                      disabled: pending || testingWebhook || !String(notifCfg.webhookUrl ?? '').trim(),
+                      testid: 'fleet-notif-test-webhook-btn',
+                      onClick: sendWebhookTest,
+                    }, t('notifWebhookTestBtn')),
+                  ]),
+                  h('div', { key: 'wh-ev', className: 'fleet-row', style: { gap: 10, flexWrap: 'wrap' } }, [
+                    h('span', { key: 'lbl', className: 'fleet-muted', style: { fontSize: 11.5 } }, t('notifWebhookEventsLabel')),
+                    ...[['due', t('notifEventDue')], ['delegation', t('notifEventDelegation')], ['waiting', t('notifEventWaiting')], ['done', t('notifEventDone')]].map(([evKey, evLabel]) => h('label', {
+                      key: evKey,
+                      className: 'fleet-row',
+                      style: { gap: 4, fontSize: 11.5, cursor: 'pointer', color: T.label2 },
+                    }, [
+                      h('input', {
+                        key: 'cb',
+                        type: 'checkbox',
+                        checked: webhookEventsList.includes(evKey),
+                        disabled: pending,
+                        onChange: (e) => toggleWebhookEvent(evKey, e.target.checked),
+                      }),
+                      h('span', { key: 'tx' }, evLabel),
+                    ])),
+                  ]),
                 ]) : null,
               ]);
             })(),
@@ -5492,6 +5880,15 @@ window.__ModuleLoader__.load({
             setHome(hData);
             setBots(Array.isArray(bData?.bots) ? bData.bots : []);
             syncWorkspaceMetaCache(hData, hData?.router ?? null);
+            if (hData) {
+              syncBrowserNotifications(hData.notifications, {
+                browserEnabled: hData.assistant?.notifications?.browserEnabled !== false,
+                assistantWorkspaceId: hData.assistantWorkspaceId ?? null,
+                showMessage,
+              });
+              const waitCnt = (hData.activeSessions ?? []).filter((s) => s.waitingUser || s.completionUnread).length;
+              syncDocumentTitleBadge(Math.max(waitCnt, Number(hData.unreadNotificationCount || 0)));
+            }
           }
         } catch (e) {
           setError(e);
@@ -5542,6 +5939,83 @@ window.__ModuleLoader__.load({
         }
       }
 
+      function ReminderBanner({ t, items, assistantWorkspaceId, showMessage, onChanged }) {
+        const [busyId, setBusyId] = React.useState(null);
+        const list = Array.isArray(items) ? items : [];
+        if (list.length === 0) return null;
+        const top = list[0];
+        const isBusy = busyId === top.id;
+
+        async function runAction(action) {
+          if (isBusy) return;
+          setBusyId(top.id);
+          try {
+            const res = await api('assistant/notifications/action', {
+              method: 'POST',
+              body: { id: top.id, action, ...(action === 'snooze' ? { snoozeDays: 1 } : {}) },
+            });
+            if (action === 'snooze' && res?.nextDue) {
+              showMessage(t('reminderSnoozedToast').replace('{due}', res.nextDue), 'ok');
+            } else if (action === 'complete') {
+              showMessage(t('reminderCompletedToast'), 'ok');
+            }
+            onChanged();
+          } catch (e) {
+            showMessage(`${e.code ?? 'ACTION_FAILED'}: ${e.message}`, 'error');
+          } finally {
+            setBusyId(null);
+          }
+        }
+
+        return h('div', {
+          className: 'fleet-reminder-bar',
+          'data-testid': 'fleet-reminder-banner',
+          'data-kind': top.kind || 'due',
+        }, [
+          h('div', { key: 'main', className: 'fleet-reminder-bar-main' }, [
+            h('span', { key: 'tx', className: 'fleet-reminder-bar-text', title: `${top.title}\n${top.body || ''}` }, [
+              top.title,
+              top.body ? ` — ${top.body}` : '',
+            ]),
+            list.length > 1 ? h(Chip, { key: 'cnt', tone: 'warn' }, `+${list.length - 1}`) : null,
+          ]),
+          h('div', { key: 'acts', className: 'fleet-reminder-bar-actions' }, [
+            h(Button, {
+              key: 'open',
+              small: true,
+              primary: true,
+              disabled: isBusy,
+              testid: 'fleet-reminder-open-btn',
+              onClick: () => {
+                openNotificationTarget(top, { assistantWorkspaceId, showMessage });
+                onChanged();
+              },
+            }, top.action?.type === 'open_session' ? t('reminderOpenSessionBtn') : t('reminderOpenAssistantBtn')),
+            top.kind === 'due' ? h(Button, {
+              key: 'snooze',
+              small: true,
+              disabled: isBusy,
+              testid: 'fleet-reminder-snooze-btn',
+              onClick: () => runAction('snooze'),
+            }, t('reminderSnoozeBtn')) : null,
+            top.kind === 'due' && top.action?.entryId ? h(Button, {
+              key: 'done',
+              small: true,
+              disabled: isBusy,
+              testid: 'fleet-reminder-complete-btn',
+              onClick: () => runAction('complete'),
+            }, t('reminderCompleteBtn')) : null,
+            h(Button, {
+              key: 'dismiss',
+              small: true,
+              disabled: isBusy,
+              testid: 'fleet-reminder-dismiss-btn',
+              onClick: () => runAction('dismiss'),
+            }, t('reminderDismissBtn')),
+          ]),
+        ]);
+      }
+
       const projects = home?.projects ?? [];
       const wsCounts = home ? {
         adopted: projects.filter((p) => p.adopted).length,
@@ -5590,6 +6064,14 @@ window.__ModuleLoader__.load({
             assistantColdStart: Boolean(home?.assistantColdStart),
             showMessage,
             onLaunched: () => load(),
+          }),
+          h(ReminderBanner, {
+            key: 'reminders',
+            t,
+            items: home?.bannerNotifications ?? [],
+            assistantWorkspaceId: home?.assistantWorkspaceId ?? null,
+            showMessage,
+            onChanged: () => load(),
           }),
           h(LiveFocusSection, {
             key: 'live',
@@ -5705,6 +6187,25 @@ window.__ModuleLoader__.load({
         ensureWorkspaceMetaLoaded().catch(() => {});
         return () => metaListeners.delete(listener);
       }, []);
+
+      // 在原生会话页也保持 20 秒轻量通知轮询，确保切出主控台后依然弹出桌面通知与更新标题角标
+      React.useEffect(() => {
+        let disposed = false;
+        async function pollNotif() {
+          if (disposed) return;
+          try {
+            const res = await api('assistant/notifications');
+            if (disposed || !res) return;
+            syncBrowserNotifications(res.notifications, {
+              browserEnabled: res.settings?.browserEnabled !== false,
+            });
+            syncDocumentTitleBadge(Math.max(attentionCount, Number(res.unreadCount || 0)));
+          } catch { /* ignore */ }
+        }
+        pollNotif();
+        const timer = setInterval(pollNotif, 20_000);
+        return () => { disposed = true; clearInterval(timer); };
+      }, [attentionCount]);
 
       const activeMeta = activeId ? liveSessionsState?.byId?.[activeId] : null;
       const cwdNorm = normalizePath(activeMeta?.cwd ?? '');
@@ -6398,6 +6899,43 @@ window.__ModuleLoader__.load({
         assistantDreamReviewDraftStale: '[Needs reconciliation]',
         assistantDreamReviewDraftInbox: '[Ideas to triage]',
         assistantDreamReviewDraftBlindspots: '[Repeated habit reminders]',
+        notifSectionTitle: '🔔 Browser Notifications & External Push',
+        notifSectionHint: 'Get real OS desktop alerts (and tab title badges) even when DSH is in another tab — 0 tokens, no unsolicited AI chats.',
+        notifPermGranted: 'Authorized',
+        notifPermDefault: 'Not enabled',
+        notifPermDenied: 'Blocked by browser',
+        notifPermUnsupportedShort: 'Unsupported',
+        notifPermUnsupported: 'This browser context does not support Web Notifications (requires desktop browser on localhost or HTTPS; use optional Webhook below for mobile lock-screen push).',
+        notifPermGrantedToast: 'Browser desktop notifications enabled.',
+        notifPermDeniedToast: 'Browser notifications are blocked — please allow notifications for this site in browser settings.',
+        notifRequestPermBtn: 'Enable browser notifications',
+        notifTestWebBtn: 'Send test notification',
+        notifTestWebOk: 'Test notification sent — check your desktop notification center.',
+        notifTriggerDue: 'Active item due / overdue (0-token periodic check)',
+        notifTriggerDelegation: 'Async read-only research completed',
+        notifTriggerWaiting: 'Project session waiting for approval / reply',
+        notifTriggerDone: 'Project session finished',
+        notifWebhookToggleShow: 'Mobile lock-screen / Webhook push (optional) ▾',
+        notifWebhookToggleHide: 'Hide Webhook settings ▴',
+        notifWebhookLabel: 'External Webhook Push (Optional · Zero Dependency)',
+        notifWebhookHint: 'Paste 1 URL to receive lock-screen push on iPhone/Android (auto-detects Bark, ntfy, Feishu/Lark, WeCom, DingTalk, or generic JSON POST). Leave empty to disable; respects quiet hours.',
+        notifWebhookPlaceholder: 'https://api.day.app/your-bark-key or Feishu/ntfy Webhook URL',
+        notifWebhookTestBtn: 'Test push',
+        notifWebhookEmptyWarn: 'Please enter a Webhook URL first.',
+        notifWebhookTestOk: 'Webhook test succeeded ({provider}).',
+        notifWebhookTestFail: 'Webhook test failed: {err}',
+        notifWebhookEventsLabel: 'Forward events:',
+        notifEventDue: 'Due items',
+        notifEventDelegation: 'Research done',
+        notifEventWaiting: 'Needs approval',
+        notifEventDone: 'Session done',
+        reminderOpenAssistantBtn: 'Open assistant →',
+        reminderOpenSessionBtn: 'Open session →',
+        reminderSnoozeBtn: 'Snooze 1d',
+        reminderCompleteBtn: 'Done',
+        reminderDismissBtn: 'Dismiss',
+        reminderSnoozedToast: 'Snoozed to {due} (updated active.md).',
+        reminderCompletedToast: 'Marked item as completed and archived.',
       },
       zh: {
         meta: { title: 'DSH轻舰队（Superagent Fleet）', description: '多项目 AI 主控台、克制个人助理与跨工具纯文本项目记忆（.memory/）' },
@@ -6915,6 +7453,43 @@ window.__ModuleLoader__.load({
         assistantDreamReviewDraftStale: '【待对账项】',
         assistantDreamReviewDraftInbox: '【待筛选灵感】',
         assistantDreamReviewDraftBlindspots: '【多次留意到的习惯提醒】',
+        notifSectionTitle: '🔔 桌面通知与外部推送',
+        notifSectionHint: '即使浏览器切到其他窗口也能弹出系统桌面通知并更新标签页未读角标——纯 0 消耗，绝不擅自新建 AI 对话。',
+        notifPermGranted: '已授权',
+        notifPermDefault: '未开启',
+        notifPermDenied: '已被浏览器拦截',
+        notifPermUnsupportedShort: '当前不支持',
+        notifPermUnsupported: '当前浏览器环境不支持 Web 桌面通知（需桌面浏览器访问 localhost 或 HTTPS；手机锁屏推送可展开下方可选 Webhook）。',
+        notifPermGrantedToast: '已开启浏览器桌面通知。',
+        notifPermDeniedToast: '浏览器已拦截通知权限，请在浏览器地址栏站点设置中放行通知。',
+        notifRequestPermBtn: '开启浏览器通知',
+        notifTestWebBtn: '发送测试通知',
+        notifTestWebOk: '已发送测试通知，请留意系统通知弹窗。',
+        notifTriggerDue: '到期 / 临期事项提醒（独立 0-Token 巡检）',
+        notifTriggerDelegation: '异步只读调研完成提醒',
+        notifTriggerWaiting: '跨项目会话「等你拍板」提醒',
+        notifTriggerDone: '跨项目会话「刚跑完」提醒',
+        notifWebhookToggleShow: '手机锁屏 / 外部 Webhook 推送（可选）▾',
+        notifWebhookToggleHide: '收起 Webhook 设置 ▴',
+        notifWebhookLabel: '外部 Webhook 锁屏推送（可选 · 零依赖）',
+        notifWebhookHint: '填 1 行 URL 即可把重要提醒推到手机锁屏（自动识别 Bark / ntfy / 飞书 / 企微 / 钉钉 / 通用 JSON）。留空即关闭，自动遵守免打扰时段。',
+        notifWebhookPlaceholder: 'https://api.day.app/你的BarkKey 或飞书/ntfy Webhook 地址',
+        notifWebhookTestBtn: '测试推送',
+        notifWebhookEmptyWarn: '请先填写 Webhook 地址。',
+        notifWebhookTestOk: 'Webhook 测试推送成功（{provider}）。',
+        notifWebhookTestFail: 'Webhook 测试失败：{err}',
+        notifWebhookEventsLabel: '推送事件：',
+        notifEventDue: '到期事项',
+        notifEventDelegation: '调研完成',
+        notifEventWaiting: '等你拍板',
+        notifEventDone: '会话跑完',
+        reminderOpenAssistantBtn: '进助理处理 →',
+        reminderOpenSessionBtn: '查看会话 →',
+        reminderSnoozeBtn: '推迟 1 天',
+        reminderCompleteBtn: '完成',
+        reminderDismissBtn: '忽略',
+        reminderSnoozedToast: '已推迟到 {due}（已同步更新待办期限）。',
+        reminderCompletedToast: '已标为完成并归档。',
       },
     };
 

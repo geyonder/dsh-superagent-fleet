@@ -148,6 +148,15 @@ test('v0.10.0 FleetHome ensureAssistantScaffold：初始化薄记忆、不覆盖
       nudgeEnabled: true,
       cadence: 'off',
     },
+    notifications: {
+      browserEnabled: true,
+      dueReminders: true,
+      delegationAlerts: true,
+      sessionWaitingAlerts: true,
+      sessionDoneAlerts: true,
+      webhookUrl: '',
+      webhookEvents: ['due', 'delegation', 'waiting'],
+    },
   });
   assert.equal(s0.assistantAgentsVersion, null);
 
@@ -196,8 +205,9 @@ test('v0.10.0 FleetHome ensureAssistantScaffold：初始化薄记忆、不覆盖
 
   // normalizeAssistantSettings 兜底校验
   const defaultPro = { enabled: false, quietHours: '23:00-08:00', idleMinutes: 25, cooldownMinutes: 180, nudgeEnabled: true, cadence: 'off' };
-  assert.deepEqual(normalizeAssistantSettings({ model: { mode: 'profile', profileId: 'missing' } }, []), { model: { mode: 'auto' }, recall: { includeSandbox: true }, proactivity: defaultPro });
-  assert.deepEqual(normalizeAssistantSettings({ model: { mode: 'dsh' } }, []), { model: { mode: 'dsh' }, recall: { includeSandbox: true }, proactivity: defaultPro });
+  const defaultNotif = { browserEnabled: true, dueReminders: true, delegationAlerts: true, sessionWaitingAlerts: true, sessionDoneAlerts: true, webhookUrl: '', webhookEvents: ['due', 'delegation', 'waiting'] };
+  assert.deepEqual(normalizeAssistantSettings({ model: { mode: 'profile', profileId: 'missing' } }, []), { model: { mode: 'auto' }, recall: { includeSandbox: true }, proactivity: defaultPro, notifications: defaultNotif });
+  assert.deepEqual(normalizeAssistantSettings({ model: { mode: 'dsh' } }, []), { model: { mode: 'dsh' }, recall: { includeSandbox: true }, proactivity: defaultPro, notifications: defaultNotif });
 });
 
 test('v0.10.0 resolveEffectiveSessionModel：个人助理 4 种模式与发射台显式覆盖', () => {

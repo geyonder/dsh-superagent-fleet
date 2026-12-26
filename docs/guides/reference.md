@@ -42,7 +42,7 @@
 
 ---
 
-## 3. HTTP 接口总览（`/api/superagent-fleet/*`，共 57 条）
+## 3. HTTP 接口总览（`/api/superagent-fleet/*`，共 61 条）
 
 | 分组 | 方法与路径 | 用途 |
 | --- | --- | --- |
@@ -50,8 +50,8 @@
 | **智能路由与模型档案** | `POST /route-preview`、`GET /model-routing/status`、`POST /model-routing/test` | `minChars` 达标后 750ms 防抖预热路由（支持 `lockedWorkspaceId`/`lockedAssistant`，旧 `lockedSandbox` 自动转发个人助理）、获取宿主 `modelCatalog()` 与路由可用性、测试路由模型连通性与延迟 |
 | **初始化与工作区** | `GET /bootstrap/preview`、`POST /bootstrap/confirm`、`POST /bootstrap`、`GET /discovered`、`POST /workspaces/adopt-preview`、`POST /workspaces/adopt`、`POST /workspaces/unadopt`、`POST /workspaces/routing` | 首次路径确认与初始化、工作区发现、接管/取消接管与工作区路由配置更新 |
 | **项目记忆与名片** | `POST /workspaces/memory-preview`、`POST /workspaces/memory-init`、`POST /workspaces/profile-refresh`、`POST /workspace/dream` | `.memory/` 预览与开启、从 README 刷新名片、工作区受控 `chore(memory)` 整理 |
-| **设置** | `GET /settings`、`POST /settings` | 读写 `defaultHomeScreen`、`routingRules`、`modelRouting`、`assistant`（思考模型 `model`、`recall` 与 `proactivity` 静默整理/免打扰/节拍器/到期提醒开关）、`ignoredWorkspacePaths`、`sensitivePaths` |
-| **个人助理 4 层活记忆、整理与委托** | `GET /assistant/status`、`GET /assistant/memory`、`POST /assistant/memory/write`、`POST /assistant/memory/forget`、`POST /assistant/recall`、`POST /assistant/dream`、`POST /assistant/prep`、`GET /assistant/delegations`、`POST /assistant/delegate` | 读取助理状态与 `recentDreams`（含活跃事项/知识卡片/进展更新明细）；读写、保存成品与全链路遗忘 4 层活记忆；调用统一召回引擎；手动触发目标驱动静默整理；查询或触发只读跨项目委托 |
+| **设置** | `GET /settings`、`POST /settings` | 读写 `defaultHomeScreen`、`routingRules`、`modelRouting`、`assistant`（思考模型 `model`、`recall`、`proactivity` 静默整理/免打扰/节拍器与 `notifications` 桌面通知/三类提醒/可选 Webhook）、`ignoredWorkspacePaths`、`sensitivePaths` |
+| **个人助理 4 层活记忆、整理、委托与提醒** | `GET /assistant/status`、`GET /assistant/memory`、`POST /assistant/memory/write`、`POST /assistant/memory/forget`、`POST /assistant/recall`、`POST /assistant/dream`、`POST /assistant/prep`、`GET /assistant/delegations`、`POST /assistant/delegate`、`GET /assistant/notifications`、`POST /assistant/notifications/{scan,action,test}` | 读取助理状态与 `recentDreams`；读写、保存成品与全链路遗忘 4 层活记忆；统一召回；目标驱动静默整理；查询/触发只读跨项目委托；查询、0-Token 巡检、处理（推迟/完成/忽略）与测试 Web 桌面通知/Webhook 提醒 |
 | **目录型 Bot 与记忆** | `GET /fleet-bots`、`GET /fleet-bot/read`、`POST /fleet-bots/create`、`POST /fleet-bot/update`、`GET /fleet-bot/memory`、`GET /fleet-bot/context`、`POST /fleet-bot/memory/{add,revoke,unrevoke,update,delete}` | Bot CRUD、L0/单文档按需只读、名片更新、记忆只读预览、条目增删改与撤回/恢复 |
 | **提案、整理与文档收编** | `GET /fleet-bot/memory-patches`、`POST /fleet-bot/memory-patch/{apply,reject}`、`POST /fleet-bot/dream`、`POST /fleet-bot/ingest` | 记忆提案审批、专家目录记忆整理、零散 Markdown 文档收编 |
 | **Bot 直聊与建 Bot 提案** | `GET /fleet-bot/chat`、`POST /fleet-bot/chat/ensure`、`GET /fleet-bot/create-proposals`、`POST /fleet-bot/create/{confirm,reject}` | 打开专家或项目直聊会话、建 Bot 提案确认与拒绝 |
@@ -64,23 +64,24 @@
 | 路径 | 职责 |
 | --- | --- |
 | `~/superagent-fleet/` | Fleet 主工作区与控制目录（`settings.json`、`AGENTS.md`、`bots/`、`routing/`、`backups/`、`pulse/`、`.fleet/`） |
-| `~/superagent-fleet/.fleet/assistant-state.json` | 个人助理双水位状态（`lastProcessedSessionAt`、`lastProcessedMemoryMtimeMs`、`lastPulseFingerprint`、`lastDreamAt/Status/Summary`、`recentDreams` 最近 5 条整理明细、`recentDelegations` 最近 8 条跨项目委托记录、`latestStaleNotes` 最新待对账快照、`lastNudgeAt`、`nudgedSignalFingerprints` 7 天指纹去重、`lastCadenceAt`、`blindspotCandidates`） |
+| `~/superagent-fleet/.fleet/assistant-state.json` | 个人助理双水位与提醒状态（`lastProcessedSessionAt`、`lastProcessedMemoryMtimeMs`、`lastPulseFingerprint`、`lastDreamAt/Status/Summary`、`recentDreams` 最近 5 条整理明细、`recentDelegations` 最近 8 条跨项目委托记录、`notifications` 最近 24 条统一提醒、`notifiedFingerprints` 去重指纹表、`latestStaleNotes` 最新待对账快照、`lastNudgeAt`、`nudgedSignalFingerprints`、`lastCadenceAt`、`blindspotCandidates`） |
 | `~/superagent-fleet/.fleet/recall-index.sqlite` | 零外部依赖 `node:sqlite` FTS5 派生全文检索缓存（可随时删重建） |
 | `~/superagent-fleet/.fleet/session-bot-grants.json` | 会话级 `@Bot` 授权表（用于跨会话保守提案写回鉴权） |
 | `~/superagent-fleet/routing/route-log.jsonl` | 智能路由决策与用户改选纠偏日志（自动保留最新 500–1000 条） |
-| `~/superagent-fleet/global-memory/assistant/` | 个人助理独立主场工作区（`AGENTS.md` v5 + 4 层活记忆 `.memory/{core.md,active.md,people/,topics/,artifacts/,evidence/YYYY-MM.md}` + 正式成品目录 `artifacts/` + 隔离临时区 `scratch/`，旧 4 文件自动无损迁移） |
+| `~/superagent-fleet/global-memory/assistant/` | 个人助理独立主场工作区（`AGENTS.md` v6 + 4 层活记忆 `.memory/{core.md,active.md,people/,topics/,artifacts/,evidence/YYYY-MM.md}` + 正式成品目录 `artifacts/` + 隔离临时区 `scratch/`，旧 4 文件自动无损迁移） |
 | `~/superagent-fleet/global-memory/experts/` | 跨项目专家 Bot 知识目录（`AGENTS.md` 索引 + 专题 `.md` + `archive/`） |
 | `<项目>/.memory/` | 按需启用的项目记忆目录（`PROTOCOL.md`、`NOW.md`、`architecture.md`、`decisions.md`、`pitfalls.md`、`timeline.md`、`episodes/`、`local/`） |
 
 ---
 
-## 5. 插件包核心架构（`v0.14.0`，源码维护者视角）
+## 5. 插件包核心架构（`v0.15.0`，源码维护者视角）
 
 | 文件 | 职责 |
 | --- | --- |
-| `index.js` | 宿主入口：装配服务（含惰性 `getLlm`、`getSubagents`）、`ctx.tools.guard` 单调只读委托守卫、`agent/pre-step` `@Bot` 与用户活跃度/助理简报刷新拦截、`agent/created` 空白会话预设模型与委托无值守策略、后台静默整理定时器（`.unref()` 卸载清理）、HTTP 路由、命令、25 工具与 `fleet-router-directory` / `fleet-assistant-briefing` 注入 |
+| `index.js` | 宿主入口：装配服务（含惰性 `getLlm`、`getSubagents`）、`ctx.tools.guard` 单调只读委托守卫、`agent/pre-step` `@Bot` 与用户活跃度/助理简报刷新拦截、`agent/created` 空白会话预设模型与委托无值守策略、后台静默整理与独立 0-Token 到期巡检定时器（`.unref()` 卸载清理）、HTTP 路由、命令、25 工具与 `fleet-router-directory` / `fleet-assistant-briefing` 注入 |
 | `host/assistant-memory.js` | 个人助理 4 层活记忆引擎：`core.md` / `active.md` / `{people,topics,artifacts}/` / `evidence/YYYY-MM.md` 读写、`saveArtifact` 成品落盘与目录登记、旧 4 文件无损迁移与回退读、核心原则保护、新旧取代、到期字段、`AssistantForgottenStore` 遗忘墓碑拦截（含后台防复活与成品联动清理）与 `<= 2400` 字符瘦身首轮底牌 |
-| `host/assistant-delegation.js` | 跨项目只读委托与结果回收引擎：`AssistantDelegationManager`（已接管项目校验、纯文件/搜索只读白名单与敏感路径守卫、并发与超时硬限、DSH `0.3.0` `ctx.subagents` 同步/异步执行、脱敏成品落盘与 `active.md` 状态回收） |
+| `host/assistant-delegation.js` | 跨项目只读委托与结果回收引擎：`AssistantDelegationManager`（已接管项目校验、纯文件/搜索只读白名单与敏感路径守卫、并发与超时硬限、DSH `0.3.0` `ctx.subagents` 同步/异步执行、脱敏成品落盘、`active.md` 状态回收与异步完成通知触发） |
+| `host/assistant-notifier.js` | 统一 0-Token Web 提醒与可选 Webhook 推送引擎：`AssistantNotifier`（独立 `active.md` 到期巡检解耦 `no_delta`、异步只读委托完成提醒、跨项目会话 `waiting`/`done` 状态跳变观测、去重指纹、一键推迟改写 `active.md`/标为完成归档/忽略，以及自动识别 Bark/ntfy/飞书/企微/钉钉/通用 JSON 的零依赖 `fetch` Webhook 脱敏推送） |
 | `host/assistant-dreamer.js` | 目标驱动后台静默整理引擎：`isWithinQuietHours`、`sliceEpisodeForDream`（双段式 `≤ 2KB` 抽金切片）、`computePulseFingerprint`、`parseDreamJsonOutput`、`detectHardNudgeSignals`（仅盯 `active.md` 真实期限）、`isCadenceDue`、`parsePendingPrepItems`、`AssistantDreamer`（0-Token 双水位闸门 + `prepareCall` 目标驱动提纯 + 经 `AssistantMemoryStore(callerRole:'background')` 受控更新活跃事项/知识地图/证据） |
 | `host/recall-index.js` | 统一跨源情景回忆引擎：`FleetRecallIndex`（`ctx.sessionQuery` 冷读 + 懒加载 `node:sqlite` FTS5 CJK Bigram/`LIKE` 兜底、索引 `.memory/` 与 `artifacts/` 成品、去重已迁移旧文件与遗忘清理、`search` / `buildBootstrapDigest` / `buildUserSignalsSinceCursor` / `collectMemoryDeltasSinceCursor`） |
 | `host/bot-mentions.js` | `@Bot` 召唤协议：`formatBotMention`、`parseBotMentions`、`SessionBotGrantStore` 与 `createBotPreStepHandler` |
@@ -91,9 +92,9 @@
 | `host/service-pulse.js` | `panelHome` 全景聚合、`generateSmartBriefing` AI 简报（含降级）与 `pulseRefresh` Git 状态采集 |
 | `host/service-shared.js` | 错误类型、原子写、运行时阻塞提问提取、全局辅助函数 |
 | `host/workspace-memory.js` | `.memory/PROTOCOL.md`、引导指针、`renderBotL0Pointer`、`readBotDirectoryDoc`、`.memory/NOW.md` 摘要解析与 `chore(memory)` 整理 |
-| `host/home.js` / `templates.js` | `FleetHome`（`settings.json`、`assistant-state.json`、`AGENTS.md` v16、助理规则 v5）、默认模板骨架 |
-| `host/routes.js` / `commands.js` / `tools.js` | `/api/superagent-fleet/*` 57 条路由、2 条斜杠命令、25 个模型工具 |
-| `client.js` + `locale/{zh,en}.json` | 单文件无构建前端面板（二元 `OmniLauncher`、模型档案画廊、个人助理思考模型与后台静默整理设置、最近 5 条整理明细回看、`@` 置顶级联菜单、`conversation.hero.options` 空白页徽标与三处严格对齐词典） |
+| `host/home.js` / `templates.js` | `FleetHome`（`settings.json`、`assistant-state.json`、`AGENTS.md` v16、助理规则 v6）、默认模板骨架 |
+| `host/routes.js` / `commands.js` / `tools.js` | `/api/superagent-fleet/*` 61 条路由、2 条斜杠命令、25 个模型工具 |
+| `client.js` + `locale/{zh,en}.json` | 单文件无构建前端面板（二元 `OmniLauncher`、单行轻提醒条、浏览器原生 `Notification` API 与标签页未读标题、模型档案画廊、个人助理思考模型/后台静默整理/桌面通知与可选 Webhook 设置、`@` 置顶级联菜单、`conversation.hero.options` 空白页徽标与三处严格对齐词典） |
 
 ### 架构约束
 - 零第三方运行时依赖；`engines.dsh >= 0.2.2-rc.5`（兼容 `0.2.2-rc.5` 与 `0.3.0-rc.x`）。

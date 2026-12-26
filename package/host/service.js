@@ -31,6 +31,7 @@ import { FleetRecallIndex } from './recall-index.js';
 import { AssistantDreamer, countAssistantPendingPrepItems } from './assistant-dreamer.js';
 import { AssistantMemoryStore } from './assistant-memory.js';
 import { AssistantDelegationManager } from './assistant-delegation.js';
+import { AssistantNotifier } from './assistant-notifier.js';
 import {
   FleetServiceError,
   atomicWriteAbs,
@@ -483,7 +484,7 @@ function extractAssistantText(data) {
 }
 
 export class SuperagentFleetService {
-  constructor({ controlRoot, sessions, now, workspaceRegistry, getSchedule, getLlm, getSubagents, pulseGitRunner } = {}) {
+  constructor({ controlRoot, sessions, now, workspaceRegistry, getSchedule, getLlm, getSubagents, pulseGitRunner, fetchImpl } = {}) {
     if (controlRoot !== undefined && (typeof controlRoot !== 'string' || !path.isAbsolute(controlRoot))) {
       throw new FleetServiceError('INVALID_INPUT', 'controlRoot must be an absolute path when provided');
     }
@@ -503,6 +504,7 @@ export class SuperagentFleetService {
     this.#assistantMemory = new AssistantMemoryStore(this);
     this.#assistantDreamer = new AssistantDreamer(this);
     this.#assistantDelegation = new AssistantDelegationManager(this);
+    this.#assistantNotifier = new AssistantNotifier(this, { fetchImpl });
     this.#lastUserActivityAtMs = this.now().getTime();
     this.#assistantBgTimer = null;
     this.#routeCache = new RouteCache({ now: () => this.now().getTime() });
@@ -539,11 +541,16 @@ export class SuperagentFleetService {
   #assistantMemory;
   #assistantDreamer;
   #assistantDelegation;
+  #assistantNotifier;
   #lastUserActivityAtMs;
   #assistantBgTimer;
 
   get assistantMemory() {
     return this.#assistantMemory;
+  }
+
+  get assistantNotifier() {
+    return this.#assistantNotifier;
   }
 
   touchUserActivity() {
@@ -1227,6 +1234,7 @@ export class SuperagentFleetService {
         ...assistant,
         ...(assistant.recall !== undefined ? { recall: { ...(current.assistant?.recall ?? {}), ...(assistant.recall ?? {}) } } : {}),
         ...(assistant.proactivity !== undefined ? { proactivity: { ...(current.assistant?.proactivity ?? {}), ...(assistant.proactivity ?? {}) } } : {}),
+        ...(assistant.notifications !== undefined ? { notifications: { ...(current.assistant?.notifications ?? {}), ...(assistant.notifications ?? {}) } } : {}),
       };
       next.assistant = normalizeAssistantSettings(mergedAssistant, next.modelRouting.profiles);
       routingChanged = true;
@@ -3291,10 +3299,29 @@ export class SuperagentFleetService {
     return this.#assistantDreamer.runInboxPrepTick(opts);
   }
 
+  async listAssistantNotifications(opts = {}) {
+    return this.#assistantNotifier.listNotifications(opts);
+  }
+
+  async scanAssistantDueReminders(opts = {}) {
+    return this.#assistantNotifier.scanDueItems(opts);
+  }
+
+  async actOnAssistantNotification(opts = {}) {
+    return this.#assistantNotifier.actOnNotification(opts);
+  }
+
+  async sendAssistantTestNotification(opts = {}) {
+    return this.#assistantNotifier.sendTestNotification(opts);
+  }
+
   startAssistantBackgroundLoop({ intervalMs = 10 * 60 * 1000 } = {}) {
     this.stopAssistantBackgroundLoop();
     const ms = Math.max(10_000, Number(intervalMs) || 10 * 60 * 1000);
+    // 独立 0-Token 到期巡检：不受 dream 的 no_delta 与冷却限制，确保有期限事项必触达
+    this.#assistantNotifier.scanDueItems({ trigger: 'auto' }).catch(() => {});
     const timer = setInterval(() => {
+      this.#assistantNotifier.scanDueItems({ trigger: 'auto' }).catch(() => {});
       this.runAssistantDream({ force: false, trigger: 'auto' }).catch(() => {});
     }, ms);
     if (typeof timer.unref === 'function') timer.unref();

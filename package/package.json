@@ -1,6 +1,6 @@
 {
   "name": "dsh-superagent-fleet",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "Manage dozens of projects with plain-Markdown .memory/ — zero DB, no cloud lock-in, works across Claude Code, Codex, Cursor, Antigravity & DeepSeek Harness (DSH 0.3.0 ready).",
   "keywords": [
     "dsh-plugin",
