@@ -4661,6 +4661,18 @@ window.__ModuleLoader__.load({
           ]),
         ]),
 
+        settings?.pluginVersion ? h('div', {
+          key: 'version-footer',
+          'data-testid': 'fleet-setting-version',
+          className: 'fleet-muted fleet-mono',
+          style: {
+            textAlign: 'center',
+            fontSize: 11.5,
+            padding: '10px 0 4px',
+            opacity: 0.78,
+          },
+        }, `${t('settingsVersionLabel')} v${settings.pluginVersion}`) : null,
+
         editPathsOpen ? h(EditPathsModal, {
           key: 'ep-modal', t, home, onClose: () => setEditPathsOpen(false),
           onSaved: async () => { setEditPathsOpen(false); await load(); onChanged?.(); },
@@ -7101,6 +7113,7 @@ window.__ModuleLoader__.load({
         reminderDismissBtn: 'Dismiss',
         reminderSnoozedToast: 'Snoozed to {due} (updated active.md).',
         reminderCompletedToast: 'Marked item as completed and archived.',
+        settingsVersionLabel: 'Superagent Fleet',
       },
       zh: {
         meta: { title: 'DSH轻舰队（Superagent Fleet）', description: '多项目 AI 主控台、克制个人助理与跨工具纯文本项目记忆（.memory/）' },
@@ -7658,6 +7671,7 @@ window.__ModuleLoader__.load({
         reminderDismissBtn: '忽略',
         reminderSnoozedToast: '已推迟到 {due}（已同步更新待办期限）。',
         reminderCompletedToast: '已标为完成并归档。',
+        settingsVersionLabel: 'DSH轻舰队（Superagent Fleet）',
       },
     };
 

@@ -556,5 +556,6 @@
   "reminderCompleteBtn": "完成",
   "reminderDismissBtn": "忽略",
   "reminderSnoozedToast": "已推迟到 {due}（已同步更新待办期限）。",
-  "reminderCompletedToast": "已标为完成并归档。"
+  "reminderCompletedToast": "已标为完成并归档。",
+  "settingsVersionLabel": "DSH轻舰队（Superagent Fleet）"
 }

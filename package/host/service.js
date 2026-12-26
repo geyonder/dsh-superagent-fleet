@@ -2,9 +2,18 @@
 // 彻底退役旧 Task 状态机、plan.md 门禁、5 阶段 Handoff 与二手回报轮询，让 DSH 原生会话直面用户。
 
 import { mkdir, readdir, readFile, stat } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+
+export const PLUGIN_VERSION = (() => {
+  try {
+    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+    return typeof pkg?.version === 'string' && pkg.version.trim() ? pkg.version.trim() : 'unknown';
+  } catch {
+    return 'unknown';
+  }
+})();
 
 import {
   FleetHome,
@@ -724,6 +733,7 @@ export class SuperagentFleetService {
     const bots = initialized ? await this.home.listBots().catch(() => []) : [];
     return {
       ok: true,
+      pluginVersion: PLUGIN_VERSION,
       initialized,
       initializedConfirmed: settings.initializedConfirmed === true,
       defaultHomeScreen: settings.defaultHomeScreen !== false,
@@ -1182,7 +1192,12 @@ export class SuperagentFleetService {
   }
 
   async getSettings() {
-    return { ok: true, settings: await this.home.readSettings(), controlRoot: this.controlRoot };
+    return {
+      ok: true,
+      pluginVersion: PLUGIN_VERSION,
+      settings: await this.home.readSettings(),
+      controlRoot: this.controlRoot,
+    };
   }
 
   async updateSettings({ defaultHomeScreen, adoptedWorkspaces, ignoredWorkspacePaths, sensitivePaths, routingRules, modelRouting, assistant } = {}) {

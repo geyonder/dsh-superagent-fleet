@@ -556,5 +556,6 @@
   "reminderCompleteBtn": "Done",
   "reminderDismissBtn": "Dismiss",
   "reminderSnoozedToast": "Snoozed to {due} (updated active.md).",
-  "reminderCompletedToast": "Marked item as completed and archived."
+  "reminderCompletedToast": "Marked item as completed and archived.",
+  "settingsVersionLabel": "Superagent Fleet"
 }
