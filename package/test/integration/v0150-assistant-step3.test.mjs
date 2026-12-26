@@ -92,7 +92,7 @@ test('v0.15.0 独立 0-Token 到期巡检（不受 no_delta/整理开关阻塞�
   const root = await mkdtemp(path.join(tmpdir(), 'fleet-v0150-due-'));
   t.after(() => rm(root, { recursive: true, force: true }));
 
-  const env = createStep3Env(root, { startIso: '2026-12-26T02:00:00.000Z' }); // 10:00 CST (non-quiet)
+  const env = createStep3Env(root, { startIso: new Date(2026, 11, 26, 10, 0, 0, 0).toISOString() }); // 10:00 local (non-quiet in any TZ)
   const { service } = env;
   await service.bootstrap();
 
