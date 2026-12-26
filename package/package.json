@@ -5,13 +5,17 @@
   "keywords": [
     "dsh-plugin",
     "deepseek-harness",
+    "deepseek-harness-plugin",
+    "dsh",
     "superagent",
     "ai-agent",
     "agent-memory",
+    "ai-memory",
     "markdown",
     "claude-code",
     "codex",
-    "workspace-manager"
+    "workspace-manager",
+    "multi-workspace"
   ],
   "author": {
     "name": "geyonder",
@@ -51,6 +55,13 @@
   "dsh": {
     "bundle": {
       "patch": "cordis.patch.yml"
+    },
+    "catalog": {
+      "category": "session",
+      "summary": {
+        "en": "Zero-dependency multi-workspace console, 4-layer plain-Markdown live memory with real forgetting, and readonly cross-project subagent delegation for DSH.",
+        "zh": "零依赖多项目总控台：手机单手控场、纯 Markdown 四层活记忆与全链路遗忘、带 .env/bash 硬隔离的只读跨项目子代理委托。"
+      }
     },
     "client": {
       "platform": "web",
