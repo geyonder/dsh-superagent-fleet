@@ -16,22 +16,12 @@ import { promisify } from 'node:util';
 import { SuperagentFleetService } from '../../host/service.js';
 import { buildRouteTable } from '../../host/routes.js';
 import { registerTools } from '../../host/tools.js';
+import { createFakeWorkspaceRegistry } from '../helpers/dsh040-fakes.mjs';
 
 const execFileAsync = promisify(execFile);
 
 function makeFakeWorkspaceRegistry(initial = []) {
-  const list = [...initial];
-  return {
-    list: () => list,
-    get: (id) => list.find((w) => w.id === id) ?? null,
-    create: async (p, title) => {
-      const hit = list.find((w) => path.resolve(w.path) === path.resolve(p));
-      if (hit) return hit;
-      const ws = { id: `ws-${list.length + 1}`, path: p, title: title || path.basename(p), sessionIds: [] };
-      list.push(ws);
-      return ws;
-    },
-  };
+  return createFakeWorkspaceRegistry(initial);
 }
 
 function makeFakeSessions(controlRoot, workspaceRegistry) {
@@ -43,7 +33,8 @@ function makeFakeSessions(controlRoot, workspaceRegistry) {
     create: async ({ workspaceId, cwd }) => {
       const id = `sess-${seq++}`;
       const ws = workspaceId ? workspaceRegistry.get(workspaceId) : null;
-      const session = { sessionId: id, workspaceId: workspaceId ?? null, cwd: cwd ?? ws?.path ?? controlRoot, title: 'session' };
+      const wsPath = ws ? workspaceRegistry.environments.mainDirectory(ws.defaultEnvironmentId) : null;
+      const session = { sessionId: id, workspaceId: workspaceId ?? null, cwd: cwd ?? wsPath ?? controlRoot, title: 'session' };
       sessions.set(id, session);
       return session;
     },

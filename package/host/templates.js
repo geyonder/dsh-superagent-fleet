@@ -64,7 +64,7 @@ export function initConfirmationText({ controlDir }) {
   ].join('\n');
 }
 
-export const ASSISTANT_AGENTS_DOC_VERSION = 6;
+export const ASSISTANT_AGENTS_DOC_VERSION = 7;
 export const ASSISTANT_SEED_MARKER = '<!-- fleet-seed:unfilled -->';
 export const LEGACY_PREF_SEED_LINES = Object.freeze(new Set([
   '直接给结论、优先顺序与可执行下一步，少说空话套话；',
@@ -118,13 +118,16 @@ export function extractMeaningfulAssistantBody(rawText) {
   return stripped || cleanedLines.join('\n');
 }
 
-// Fleet 个人助理主场工作区规则（global-memory/assistant/AGENTS.md，v5：二元模型 + 4 层个人记忆 + 成品沉淀 + 只读跨项目委托）。
-export function assistantAgentsDoc({ assistantDir, controlDir } = {}) {
+// Fleet 个人助理主场工作区规则（global-memory/assistant/AGENTS.md，v7：DSH 0.4 多目录个人知识库 + 4 层个人记忆 + 统一未提交盘点 + 只读跨项目委托）。
+export function assistantAgentsDoc({ assistantDir, globalMemoryRoot, controlDir } = {}) {
   const dirs = [];
+  if (globalMemoryRoot) {
+    dirs.push(`- 完整个人知识库根目录（已随 DSH 0.4 多目录环境挂载，可直接浏览与 Git 版本管理）：\`${globalMemoryRoot}\`（含个人助理记忆 \`assistant/.memory/\`、正式成品 \`assistant/artifacts/\` 与专家知识库 \`experts/\`）`);
+  }
   if (assistantDir) {
     dirs.push(`- 个人助理记忆目录：\`${assistantDir}/.memory/\`（核心画像与原则 \`core.md\` / 此刻挂着的事 \`active.md\` / 按需知识地图 \`people/\` \`topics/\` \`artifacts/\` / 证据记录 \`evidence/YYYY-MM.md\`）`);
     dirs.push(`- 正式交付成品目录：\`${assistantDir}/artifacts/\`（调研报告、方案、对比表等可复用成果统一经 \`save_artifact\` 落盘并登记目录）`);
-    dirs.push(`- 临时实验隔离目录：\`${assistantDir}/scratch/\`（一次性脚本、临时下载和测试产物统一放这里，不进记忆索引、不参与整理）`);
+    dirs.push(`- 临时实验隔离目录：\`${assistantDir}/scratch/\`（一次性脚本、临时下载和测试产物统一放这里，已被 \`.gitignore\` 忽略、不进记忆索引、不参与整理）`);
   }
   if (controlDir) dirs.push(`- Fleet 控制目录（只读参考，勿手改 \`.fleet/\`）：\`${controlDir}\``);
   const pathNote = dirs.length > 0 ? `\n## 目录边界\n\n${dirs.join('\n')}\n` : '';
@@ -144,7 +147,7 @@ export function assistantAgentsDoc({ assistantDir, controlDir } = {}) {
 
 1. **按需读背景与项目状态**：
    - 查个人背景、人物、专题、历史成品或证据：\`fleet_assistant_memory_read\`；
-   - 跨项目查进展或提交近况：\`fleet_panorama({ include_git_recent: true })\`；
+   - 跨项目查进展或提交近况：\`fleet_panorama({ include_git_recent: true })\`；**盘点全局未提交改动时，除了各业务项目，务必一并检查返回值里的 \`personalMemoryRepo\`（个人知识库，含助理记忆、成品与专家记忆）**；若存在未提交改动，可直接用原生 \`git status\` / \`git diff\` 在个人知识库目录查看差异并向用户汇报，经用户确认后再协助整理提交；
    - 翻具体项目的记忆与文档：\`fleet_workspace_memory_read\`；
    - 跨项目检索历史对话与讨论原片：\`fleet_recall({ query })\` 或 \`fleet_recall({ sessionId })\`；
    - 有实据再作答，绝不靠猜。

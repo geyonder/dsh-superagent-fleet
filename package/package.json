@@ -1,7 +1,7 @@
 {
   "name": "dsh-superagent-fleet",
-  "version": "0.15.1",
-  "description": "Add a personal assistant, smart workspace routing, and portable plain-Markdown .memory/ to DeepSeek Harness — zero dependencies, desktop alerts, readonly delegation & one-entry AI control (DSH 0.3.0 ready).",
+  "version": "0.16.0",
+  "description": "Add a personal assistant, smart workspace routing, and portable plain-Markdown .memory/ to DeepSeek Harness — zero dependencies, DSH 0.4 native (auxiliary-model, sessionSearch & multi-dir workspaces).",
   "keywords": [
     "dsh-plugin",
     "deepseek-harness",
@@ -63,8 +63,8 @@
     "catalog": {
       "category": "session",
       "summary": {
-        "en": "Add a personal assistant, smart workspace routing, and cross-tool plain-Markdown .memory/ to DeepSeek Harness (zero deps, DSH 0.3.0 ready): 4-layer forgettable personal memory, 0-token desktop/Webhook alerts, readonly cross-project delegation, per-task model profiles, and mobile one-hand triage.",
-        "zh": "给 DeepSeek Harness 装上个人助理、智能调度和跨工具记忆——一个入口管完你所有的 AI 工作（零依赖纯本地 · 支持 DSH 0.3.0）：4 层可遗忘纯 Markdown 个人记忆、0-Token 桌面提醒与可选 Webhook、只读跨项目委托、一句话路由选模型与手机单手控场。"
+        "en": "Add a personal assistant, smart workspace routing, and cross-tool plain-Markdown .memory/ to DeepSeek Harness (zero deps, DSH 0.4 native): 4-layer forgettable personal memory, 0-token desktop/Webhook alerts, readonly cross-project delegation, auxiliary-model routing, and native multi-dir knowledge vault.",
+        "zh": "给 DeepSeek Harness 装上个人助理、智能调度和跨工具记忆——一个入口管完你所有的 AI 工作（零依赖纯本地 · 原生适配 DSH 0.4）：借力官方辅助模型零配置路由、原生会话搜索瘦身、多目录个人知识库、4 层可遗忘记忆、0-Token 桌面提醒与只读跨项目委托。"
       }
     },
     "client": {
@@ -76,12 +76,12 @@
         "@deepseek-ai/dsh-client-ui-layout",
         "@deepseek-ai/dsh-client-ui-sidebar",
         "@deepseek-ai/dsh-client-ui-workspace",
-        "@deepseek-ai/dsh-client-ui-input-trigger"
+        "@deepseek-ai/dsh-client-input-trigger"
       ]
     }
   },
   "engines": {
-    "dsh": ">=0.2.2-rc.5 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0"
+    "dsh": ">=0.4.0-rc.1 <0.5.0-0"
   },
   "scripts": {
     "test": "node -e \"import('node:fs').then(async({globSync})=>{const{spawnSync}=await import('node:child_process');const files=[...globSync('test/unit/*.test.mjs'),...globSync('test/integration/*.test.mjs')].sort();const r=spawnSync(process.execPath,['--test',...files],{stdio:'inherit'});process.exit(r.status??1);})\""

@@ -140,20 +140,10 @@ test('§4 补丁中断后重放从断点续跑，不重复 add', async (t) => {
 // 规则：登记会话（老规则）或 cwd 在主目录下的会话都可派发；其它仍拒绝。
 
 import { buildToolDefinitions } from '../../host/tools.js';
+import { createFakeWorkspaceRegistry } from '../helpers/dsh040-fakes.mjs';
 
 function guardFakeRegistry(entries) {
-  return {
-    async create(p, title) {
-      const found = entries.find((e) => e.path === p);
-      if (found) return found;
-      const ws = { id: 'ws-generated', path: p, title: title ?? '', sessionIds: [] };
-      entries.push(ws);
-      return ws;
-    },
-    get(id) { return entries.find((e) => e.id === id); },
-    list() { return entries.slice(); },
-    async resolveByPath(p) { return entries.find((e) => e.path === p) ?? undefined; },
-  };
+  return createFakeWorkspaceRegistry(entries);
 }
 
 function guardFakeSessions(pathFor) {

@@ -201,6 +201,7 @@ export class AssistantDelegationManager {
       id: match.id,
       title: match.title || path.basename(targetCanon),
       path: targetCanon,
+      extraDirs: Array.isArray(match.extraDirs) ? match.extraDirs.map((d) => path.resolve(d)) : [],
     };
   }
 
@@ -228,9 +229,13 @@ export class AssistantDelegationManager {
     let status = 'completed';
     let rawReport = '';
     let errorMsg = null;
+    let errorCode = null;
     if (outcome?.error) {
       status = run.timedOut ? 'timeout' : 'failed';
       errorMsg = String(outcome.error?.message ?? outcome.error).slice(0, 240);
+      if (typeof outcome.error?.code === 'string' && outcome.error.code) {
+        errorCode = outcome.error.code;
+      }
     } else {
       const res = outcome?.result ?? {};
       rawReport = extractTextFromBlocks(res.output);
@@ -334,6 +339,7 @@ export class AssistantDelegationManager {
       report: redactedReport,
       summary,
       artifact: artifact ? { doc: artifact.doc, artifactPath: artifact.artifactPath, slug: artifact.slug } : null,
+      ...(errorCode ? { code: errorCode } : {}),
       ...(errorMsg ? { error: errorMsg } : {}),
     };
   }
@@ -375,7 +381,7 @@ export class AssistantDelegationManager {
       return {
         ok: false,
         code: 'DELEGATION_UNSUPPORTED',
-        message: '当前 DSH 宿主版本未提供可用的只读子代理能力（需要 DSH 0.3.0+ 且启用 spawn）；可改用 fleet_workspace_memory_read 或 fleet_recall 读取该项目记忆与文档。',
+        message: '当前 DSH 宿主未提供可用的只读子代理能力（需启用 spawn 提供方）；可改用 fleet_workspace_memory_read 或 fleet_recall 读取该项目记忆与文档。',
       };
     }
 
@@ -488,6 +494,12 @@ export class AssistantDelegationManager {
       run.activation = activation;
     } catch (err) {
       if (callerSignal && normMode === 'sync') callerSignal.removeEventListener('abort', onCallerAbort);
+      const errCode = String(err?.code ?? '');
+      if (errCode === 'EXEC_HOST_CWD_UNSUPPORTED' || errCode === 'EXEC_HOSTS_UNAVAILABLE') {
+        const friendly = new Error('当前会话运行在远程执行主机环境，不支持跨目录只读子代理委托；请改用 fleet_workspace_memory_read 或 fleet_recall 读取该项目记忆与文档。');
+        friendly.code = errCode;
+        return this.#finalizeRun(run, { error: friendly });
+      }
       return this.#finalizeRun(run, { error: err });
     }
 

@@ -10,6 +10,7 @@ import { SuperagentFleetService } from '../../host/service.js';
 import { SessionAdapter } from '../../host/sessions.js';
 import { buildRouteTable } from '../../host/routes.js';
 import { apply } from '../../index.js';
+import { createFakeWorkspaceRegistry } from '../helpers/dsh040-fakes.mjs';
 
 function createFakeAgent({
   id = 'sess-1',
@@ -53,6 +54,28 @@ function createFakeRuntime({ workspaces = [], defaultModel = { provider: 'deepse
   const promptCalls = [];
   let createdSeq = 0;
 
+  const catalogObj = {
+    default: defaultModel,
+    groups: [
+      {
+        id: 'deepseek',
+        name: 'DeepSeek',
+        models: [
+          { id: 'deepseek-chat', name: 'DeepSeek Chat' },
+          { id: 'deepseek-reasoner', name: 'DeepSeek Reasoner' },
+        ],
+      },
+      {
+        id: 'anthropic',
+        name: 'Anthropic',
+        models: [
+          { id: 'claude-sonnet-4-5', name: 'Claude Sonnet 4.5', reasoning: { efforts: [{ id: 'medium', name: 'Medium' }] } },
+          { id: 'claude-opus-4', name: 'Claude Opus 4', reasoning: { efforts: [{ id: 'high', name: 'High' }] } },
+        ],
+      },
+    ],
+  };
+
   const ctx = {
     reflect: {
       get(name) {
@@ -75,34 +98,14 @@ function createFakeRuntime({ workspaces = [], defaultModel = { provider: 'deepse
             },
           };
         }
+        if (name === 'modelController') {
+          return { async catalog() { return catalogObj; } };
+        }
         return null;
       },
     },
     sessionController: {
       async list() { return []; },
-      async modelCatalog() {
-        return {
-          default: defaultModel,
-          groups: [
-            {
-              id: 'deepseek',
-              name: 'DeepSeek',
-              models: [
-                { id: 'deepseek-chat', name: 'DeepSeek Chat' },
-                { id: 'deepseek-reasoner', name: 'DeepSeek Reasoner' },
-              ],
-            },
-            {
-              id: 'anthropic',
-              name: 'Anthropic',
-              models: [
-                { id: 'claude-sonnet-4-5', name: 'Claude Sonnet 4.5', reasoning: { efforts: [{ id: 'medium', name: 'Medium' }] } },
-                { id: 'claude-opus-4', name: 'Claude Opus 4', reasoning: { efforts: [{ id: 'high', name: 'High' }] } },
-              ],
-            },
-          ],
-        };
-      },
       async create({ workspaceId }) {
         createdSeq += 1;
         const sessionId = `created-sess-${createdSeq}`;
@@ -127,17 +130,7 @@ function createFakeRuntime({ workspaces = [], defaultModel = { provider: 'deepse
     return origSelectModel(req);
   };
 
-  const workspaceRegistry = {
-    list: () => workspaces,
-    get: (id) => workspaces.find((w) => w.id === id),
-    async create(dir, title) {
-      const existing = workspaces.find((w) => w.path === dir);
-      if (existing) return existing;
-      const ws = { id: `ws-${workspaces.length + 1}`, path: dir, title, sessionIds: [] };
-      workspaces.push(ws);
-      return ws;
-    },
-  };
+  const workspaceRegistry = createFakeWorkspaceRegistry(workspaces);
 
   return { ctx, sessions, workspaceRegistry, liveAgents, selectModelCalls, resolveConfigCalls, promptCalls };
 }

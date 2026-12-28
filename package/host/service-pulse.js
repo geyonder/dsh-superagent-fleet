@@ -5,6 +5,7 @@ import { mkdir, readdir, readFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import { AGENTS_DOC_VERSION } from './home.js';
+import { resolveWorkspaceEnvironment } from './dsh-adapter.js';
 import { runPulseCollection } from './pulse.js';
 import {
   atomicWriteAbs,
@@ -18,11 +19,12 @@ import {
 } from './service-shared.js';
 import { readWorkspaceNowDigest } from './workspace-memory.js';
 
-function isSystemWorkspacePath(wsPath, { controlCanon, sandboxCanon, assistantCanon, expertsBase }) {
+function isSystemWorkspacePath(wsPath, { controlCanon, sandboxCanon, assistantCanon, globalMemoryCanon, expertsBase }) {
   if (!wsPath) return true;
   const p = path.resolve(wsPath);
   if (p === controlCanon) return true;
   if (sandboxCanon && p === sandboxCanon) return true;
+  if (globalMemoryCanon && p === globalMemoryCanon) return true;
   if (assistantCanon && (p === assistantCanon || p.startsWith(assistantCanon + path.sep))) return true;
   if (expertsBase && (p === expertsBase || p.startsWith(expertsBase + path.sep))) return true;
   return false;
@@ -71,9 +73,11 @@ export async function panelHome(svc) {
   const pendingConfirmations = await countPendingConfirmations(svc);
   const controlCanon = path.resolve(svc.controlRoot);
   const sandboxCanon = path.resolve(svc.home.effectiveSandboxPath(settings));
+  const globalMemoryRoot = svc.home.effectiveGlobalMemoryRoot(settings);
+  const globalMemoryCanon = path.resolve(globalMemoryRoot);
   const assistantPath = svc.home.effectiveAssistantPath(settings);
   const assistantCanon = path.resolve(assistantPath);
-  const expertsBase = path.resolve(svc.home.effectiveGlobalMemoryRoot(settings), 'experts');
+  const expertsBase = path.resolve(globalMemoryRoot, 'experts');
   const ignoredSet = new Set((settings.ignoredWorkspacePaths ?? []).map((p) => path.resolve(String(p))));
 
   const discovered = await svc.listDiscoveredWorkspaces();
@@ -81,11 +85,18 @@ export async function panelHome(svc) {
     ? svc.workspaceRegistry.list()
     : [];
   const dshById = new Map(dshList.map((w) => [w.id, w]));
-  const assistantWs = dshList.find((w) => w?.path && path.resolve(w.path) === assistantCanon) ?? null;
+  const assistantWs = dshList.find((w) => {
+    const mainDir = resolveWorkspaceEnvironment(svc.workspaceRegistry, w).mainDir;
+    return Boolean(mainDir && path.resolve(mainDir) === assistantCanon);
+  }) ?? null;
   const sessionToWs = new Map();
   const pathToWs = new Map();
   for (const ws of discovered) {
     if (ws.path) pathToWs.set(path.resolve(ws.path), ws);
+    for (const extra of ws.extraDirs ?? []) {
+      const resolvedExtra = path.resolve(extra);
+      if (!pathToWs.has(resolvedExtra)) pathToWs.set(resolvedExtra, ws);
+    }
     const dshWs = dshById.get(ws.id);
     for (const sid of dshWs?.sessionIds ?? []) {
       sessionToWs.set(sid, ws);
@@ -96,7 +107,7 @@ export async function panelHome(svc) {
     if (!w.path) return false;
     const p = path.resolve(w.path);
     if (ignoredSet.has(p)) return false;
-    return !isSystemWorkspacePath(p, { controlCanon, sandboxCanon, assistantCanon, expertsBase });
+    return !isSystemWorkspacePath(p, { controlCanon, sandboxCanon, assistantCanon, globalMemoryCanon, expertsBase });
   });
 
   const pulseSnap = (await pulseSnapshot(svc.controlRoot))?.snapshot ?? null;
@@ -230,6 +241,7 @@ export async function panelHome(svc) {
       id: ws.id,
       title: ws.title || path.basename(ws.path),
       path: ws.path,
+      extraDirs: Array.isArray(ws.extraDirs) ? ws.extraDirs : [],
       adopted: ws.adopted,
       memoryEnabled: ws.memoryEnabled,
       memoryDocCount: ws.memoryDocCount,
@@ -334,6 +346,7 @@ export async function panelHome(svc) {
     bannerNotifications: notifState?.bannerItems ?? [],
     unreadNotificationCount: notifState?.unreadCount ?? 0,
     projects,
+    personalMemoryRepo: pulseSnap?.personalMemoryRepo ?? null,
     suggestions: suggestions.slice(0, 12),
     advisor,
     pulseCapturedAt: pulseSnap?.capturedAt ?? null,
@@ -602,6 +615,42 @@ export async function pulseSnapshot(controlRoot) {
   }
 }
 
+export async function collectPersonalMemoryRepoPulse(svc, gitRunner = realPulseGit) {
+  const settings = await svc.home.readSettings();
+  const rootPath = path.resolve(svc.home.effectiveGlobalMemoryRoot(settings));
+  const collectedAt = svc.now().toISOString();
+  try {
+    await stat(rootPath);
+  } catch (error) {
+    return {
+      path: rootPath,
+      collectedAt,
+      status: error.code === 'ENOENT' ? 'missing' : error.code === 'EACCES' ? 'permission_denied' : 'degraded',
+      dirtyCount: null,
+      lastCommitAt: null,
+    };
+  }
+  const collected = await runPulseCollection({
+    targets: [{
+      workspaceId: 'personal-memory-repo',
+      path: rootPath,
+      controlRoot: svc.controlRoot,
+      sessionIds: [],
+    }],
+    git: gitRunner,
+    buildSessionsInfo: async () => ({ activeSessions: 0, lastSessionActivityAt: null }),
+    now: svc.now,
+  });
+  const fact = collected.workspaces?.[0] ?? null;
+  return {
+    path: rootPath,
+    collectedAt: fact?.collectedAt ?? collectedAt,
+    status: fact?.status ?? 'degraded',
+    dirtyCount: fact?.dirtyCount ?? null,
+    lastCommitAt: fact?.lastCommitAt ?? null,
+  };
+}
+
 export async function pulseRefresh(svc, state) {
   if (state.refreshing) {
     throw new FleetServiceError('PULSE_REFRESH_IN_PROGRESS', 'a pulse refresh is already running; try again shortly');
@@ -676,11 +725,13 @@ export async function pulseRefresh(svc, state) {
       now: svc.now,
     });
     for (let j = 0; j < runnable.length; j += 1) facts[runnable[j].index] = collected.workspaces[j];
+    const personalMemoryRepo = await collectPersonalMemoryRepoPulse(svc, state.git).catch(() => null);
     const snapshot = {
       capturedAt: svc.now().toISOString(),
       startedAt: collected.startedAt,
       finishedAt: collected.finishedAt,
       workspaces: facts,
+      personalMemoryRepo,
     };
     await writePulseSnapshot(svc.controlRoot, snapshot);
     await svc.refreshAssistantBriefingCache?.().catch(() => {});

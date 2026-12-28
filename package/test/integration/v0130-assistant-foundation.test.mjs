@@ -15,6 +15,7 @@ import { buildRouteTable } from '../../host/routes.js';
 import { ASSISTANT_AGENTS_DOC_VERSION, AGENTS_DOC_VERSION } from '../../host/home.js';
 import { ASSISTANT_SEED_MARKER } from '../../host/templates.js';
 import { ASSISTANT_BRIEFING_MAX_CHARS, migrateLegacyAssistantMemoryIfNeeded } from '../../host/assistant-memory.js';
+import { createFakeSessionSearch, createFakeWorkspaceRegistry } from '../helpers/dsh040-fakes.mjs';
 
 function createFakeLlm(responder) {
   const calls = [];
@@ -36,22 +37,27 @@ function createFakeLlm(responder) {
 }
 
 function createRuntime({ workspaces = [], sessions = [], surfaceById = {} } = {}) {
-  const registryList = workspaces.map((w) => ({ ...w, sessionIds: [...(w.sessionIds ?? [])] }));
   const selectModelCalls = [];
   const promptCalls = [];
   let seq = 0;
 
-  const workspaceRegistry = {
-    list: () => registryList.map((w) => ({ ...w })),
-    get: (id) => registryList.find((w) => w.id === id) ?? null,
-    async create(dir, title) {
-      const existing = registryList.find((w) => path.resolve(w.path) === path.resolve(dir));
-      if (existing) return existing;
-      const ws = { id: `ws-${registryList.length + 1}`, path: dir, title: title || path.basename(dir), sessionIds: [] };
-      registryList.push(ws);
-      return ws;
-    },
-  };
+  const workspaceRegistry = createFakeWorkspaceRegistry(workspaces);
+  const extractText = (evs = []) => evs.flatMap((ev) => {
+    if (ev?.type === 'user/message') return (ev.data?.content ?? []).filter((b) => b?.type === 'text').map((b) => b.text);
+    if (ev?.type === 'assistant/message') return (ev.data?.message?.content ?? []).filter((b) => b?.type === 'text').map((b) => b.text);
+    return [];
+  }).join('\n');
+  const sessionSearch = createFakeSessionSearch({
+    sessions: sessions.map((s) => ({
+      sessionId: s.sessionId,
+      cwd: s.cwd,
+      title: s.title,
+      origin: s.origin ?? null,
+      createdAt: s.updatedAtMs ?? 0,
+      updatedAtMs: s.updatedAtMs ?? 0,
+      text: extractText(surfaceById[s.sessionId] ?? []),
+    })),
+  });
 
   const sessionQueryService = {
     async listSessions() {
@@ -88,6 +94,17 @@ function createRuntime({ workspaces = [], sessions = [], surfaceById = {} } = {}
     reflect: {
       get(name) {
         if (name === 'sessionQuery') return sessionQueryService;
+        if (name === 'sessionSearch') return sessionSearch;
+        if (name === 'modelController') {
+          return {
+            async catalog() {
+              return {
+                default: { provider: 'mock', model: 'mock-default' },
+                groups: [{ id: 'mock', name: 'Mock', models: [{ id: 'mock-quick', name: 'Quick' }, { id: 'mock-deep', name: 'Deep' }] }],
+              };
+            },
+          };
+        }
         return null;
       },
     },
@@ -106,9 +123,10 @@ function createRuntime({ workspaces = [], sessions = [], surfaceById = {} } = {}
       async create({ workspaceId }) {
         seq += 1;
         const sessionId = `sess-new-${seq}`;
-        const ws = registryList.find((w) => w.id === workspaceId);
+        const ws = workspaceRegistry.get(workspaceId);
         if (ws) ws.sessionIds.push(sessionId);
-        sessions.push({ sessionId, cwd: ws?.path ?? null, title: ws?.title ?? 'Session', updatedAtMs: Date.now() });
+        const wsPath = ws ? workspaceRegistry.environments.mainDirectory(ws.defaultEnvironmentId) : null;
+        sessions.push({ sessionId, cwd: wsPath, title: ws?.title ?? 'Session', updatedAtMs: Date.now() });
         return { sessionId, workspaceId };
       },
       async rename() { return { ok: true }; },
@@ -130,7 +148,7 @@ function createRuntime({ workspaces = [], sessions = [], surfaceById = {} } = {}
     },
   };
 
-  return { ctx, workspaceRegistry, selectModelCalls, promptCalls, sessions, surfaceById };
+  return { ctx, workspaceRegistry, sessionSearch, selectModelCalls, promptCalls, sessions, surfaceById };
 }
 
 test('v0.13.0 二元模型转发、scratch/ 隔离与放开个人助理模型档案自动选型', async (t) => {
@@ -153,6 +171,7 @@ test('v0.13.0 二元模型转发、scratch/ 隔离与放开个人助理模型档
     controlRoot,
     workspaceRegistry: rt.workspaceRegistry,
     sessions: new SessionAdapter(rt.ctx),
+    getSessionSearch: () => rt.sessionSearch,
     getLlm: () => llm,
     now: () => new Date('2026-12-24T06:00:00Z'),
   });
@@ -277,6 +296,7 @@ test('v0.13.0 旧版记忆无损迁移 + 4 层个人记忆原子读写/取代/�
     controlRoot,
     workspaceRegistry: rt.workspaceRegistry,
     sessions: new SessionAdapter(rt.ctx),
+    getSessionSearch: () => rt.sessionSearch,
     now: () => new Date('2026-12-24T10:00:00Z'),
   });
   t.after(async () => {
@@ -528,6 +548,7 @@ test('v0.13.0 升级兼容性：未改旧种子、段落/编号列表迁移、�
     controlRoot: paraCtrl,
     workspaceRegistry: rt.workspaceRegistry,
     sessions: new SessionAdapter(rt.ctx),
+    getSessionSearch: () => rt.sessionSearch,
     getLlm: () => llm,
     now: () => new Date('2026-12-24T12:00:00Z'),
   });

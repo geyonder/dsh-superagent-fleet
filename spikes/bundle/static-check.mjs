@@ -22,9 +22,9 @@ assert.deepEqual(manifest.dsh.client.inject, [
   '@deepseek-ai/dsh-client-ui-sidebar',
   // 第二阶段（P2-6/P2-7）：uiWorkspace 打开主对话；input-trigger 注册 @ Bot 源。
   '@deepseek-ai/dsh-client-ui-workspace',
-  '@deepseek-ai/dsh-client-ui-input-trigger',
+  '@deepseek-ai/dsh-client-input-trigger',
 ]);
-assert.equal(manifest.engines.dsh, '>=0.2.2-rc.5 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0');
+assert.equal(manifest.engines.dsh, '>=0.4.0-rc.1 <0.5.0-0');
 assert.equal(manifest.dependencies, undefined, 'bundle stays dependency-free');
 assert.equal(manifest.exports['.'], './index.js');
 assert.equal(manifest.exports['./client'], './client.js');
@@ -51,6 +51,7 @@ for (const hostFile of [
   'host/service-pulse.js',
   'host/service-shared.js',
   'host/bot-mentions.js',
+  'host/dsh-adapter.js',
 ]) {
   await readFile(new URL(`package/${hostFile}`, root), 'utf8');
 }

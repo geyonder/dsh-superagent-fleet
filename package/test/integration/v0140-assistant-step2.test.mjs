@@ -20,6 +20,7 @@ import { buildToolDefinitions } from '../../host/tools.js';
 import { buildRouteTable } from '../../host/routes.js';
 import { parseDreamJsonOutput } from '../../host/assistant-dreamer.js';
 import { READONLY_DELEGATION_ALLOWLIST } from '../../host/assistant-delegation.js';
+import { createFakeWorkspaceRegistry } from '../helpers/dsh040-fakes.mjs';
 
 function createFakeLlm(respondFn) {
   let callCount = 0;
@@ -42,18 +43,7 @@ function createFakeLlm(respondFn) {
   };
 }
 
-function createFakeWorkspaceRegistry(workspaces) {
-  const list = workspaces.slice();
-  return {
-    list: () => list.slice(),
-    get: (id) => list.find((w) => w.id === id) ?? null,
-    create: (dir, title) => {
-      const ws = { id: `ws-${list.length + 1}`, path: dir, title: title || path.basename(dir) };
-      list.push(ws);
-      return ws;
-    },
-  };
-}
+// createFakeWorkspaceRegistry imported from ../helpers/dsh040-fakes.mjs
 
 function createFakeSessions(catalog) {
   const policies = new Map();

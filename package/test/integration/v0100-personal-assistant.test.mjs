@@ -15,6 +15,7 @@ import { SessionAdapter } from '../../host/sessions.js';
 import { buildToolDefinitions } from '../../host/tools.js';
 import { buildRouteTable } from '../../host/routes.js';
 import { apply } from '../../index.js';
+import { createFakeWorkspaceRegistry } from '../helpers/dsh040-fakes.mjs';
 
 function makeFakeLlm(responseFactory) {
   const calls = [];
@@ -43,17 +44,27 @@ function createFakeRuntime({ workspaces = [], defaultModel = { provider: 'deepse
   const sessionList = [];
   let createdSeq = 0;
 
-  const registryList = workspaces.map((w) => ({ ...w, sessionIds: [...(w.sessionIds ?? [])] }));
-  const workspaceRegistry = {
-    list: () => registryList.map((w) => ({ ...w })),
-    get: (id) => registryList.find((w) => w.id === id) ?? null,
-    async create(dir, title) {
-      const existing = registryList.find((w) => path.resolve(w.path) === path.resolve(dir));
-      if (existing) return existing;
-      const ws = { id: `ws-${registryList.length + 1}`, path: dir, title: title || path.basename(dir), sessionIds: [] };
-      registryList.push(ws);
-      return ws;
-    },
+  const workspaceRegistry = createFakeWorkspaceRegistry(workspaces);
+
+  const catalogObj = {
+    default: defaultModel,
+    groups: [
+      {
+        id: 'deepseek',
+        name: 'DeepSeek',
+        models: [
+          { id: 'deepseek-chat', name: 'DeepSeek Chat' },
+          { id: 'deepseek-reasoner', name: 'DeepSeek Reasoner' },
+        ],
+      },
+      {
+        id: 'anthropic',
+        name: 'Anthropic',
+        models: [
+          { id: 'claude-opus-4', name: 'Claude Opus 4', reasoning: { efforts: [{ id: 'high', name: 'High' }] } },
+        ],
+      },
+    ],
   };
 
   const ctx = {
@@ -65,41 +76,23 @@ function createFakeRuntime({ workspaces = [], defaultModel = { provider: 'deepse
         if (name === 'llm') {
           return { async resolveCallConfig(sel) { return sel; } };
         }
+        if (name === 'modelController') {
+          return { async catalog() { return catalogObj; } };
+        }
         return null;
       },
     },
     sessionController: {
       async list() { return sessionList.map((s) => ({ ...s })); },
-      async modelCatalog() {
-        return {
-          default: defaultModel,
-          groups: [
-            {
-              id: 'deepseek',
-              name: 'DeepSeek',
-              models: [
-                { id: 'deepseek-chat', name: 'DeepSeek Chat' },
-                { id: 'deepseek-reasoner', name: 'DeepSeek Reasoner' },
-              ],
-            },
-            {
-              id: 'anthropic',
-              name: 'Anthropic',
-              models: [
-                { id: 'claude-opus-4', name: 'Claude Opus 4', reasoning: { efforts: [{ id: 'high', name: 'High' }] } },
-              ],
-            },
-          ],
-        };
-      },
       async create({ workspaceId }) {
         createdSeq += 1;
         const sessionId = `sess-${createdSeq}`;
-        const ws = registryList.find((w) => w.id === workspaceId);
+        const ws = workspaceRegistry.get(workspaceId);
         if (ws) ws.sessionIds.push(sessionId);
+        const wsPath = ws ? workspaceRegistry.environments.mainDirectory(ws.defaultEnvironmentId) : null;
         sessionList.push({
           sessionId,
-          cwd: ws?.path ?? null,
+          cwd: wsPath,
           title: ws?.title ?? 'Session',
           blank: false,
           running: false,
@@ -127,7 +120,7 @@ function createFakeRuntime({ workspaces = [], defaultModel = { provider: 'deepse
     workspaceRegistry,
   };
 
-  return { ctx, liveAgents, selectModelCalls, promptCalls, sessionList, registryList, workspaceRegistry };
+  return { ctx, liveAgents, selectModelCalls, promptCalls, sessionList, workspaceRegistry };
 }
 
 test('v0.10.0 FleetHome ensureAssistantScaffold：初始化薄记忆、不覆盖用户修改、升级自动备份', async (t) => {

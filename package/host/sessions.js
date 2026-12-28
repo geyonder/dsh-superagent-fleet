@@ -45,30 +45,6 @@ export class SessionAdapter {
     }
   }
 
-  async tryNativeSessionSearch({ query, allowedCwds = null, limit = 10 } = {}) {
-    const sq = this.getSessionQuery();
-    if (!sq || typeof sq.searchSessions !== 'function' || typeof query !== 'string' || !query.trim()) {
-      return { supported: false, reason: 'NO_SERVICE', items: [] };
-    }
-    try {
-      const sessionFilters = Array.isArray(allowedCwds) && allowedCwds.length > 0
-        ? [{ kind: 'cwd', values: allowedCwds.map((p) => path.resolve(p)) }]
-        : undefined;
-      const page = await sq.searchSessions({
-        query: query.trim(),
-        ...(sessionFilters ? { sessionFilters } : {}),
-        limit: Math.min(Math.max(Number(limit) || 10, 1), 30),
-      });
-      return { supported: true, items: Array.isArray(page?.items) ? page.items : [] };
-    } catch (err) {
-      return {
-        supported: false,
-        reason: err?.code ?? (String(err?.message ?? '').includes('SESSION_QUERY_SEARCH_DISABLED') ? 'SESSION_QUERY_SEARCH_DISABLED' : 'SEARCH_ERROR'),
-        items: [],
-      };
-    }
-  }
-
   async listSessionsForRecall({ allowedCwds = null } = {}) {
     const allowedSet = Array.isArray(allowedCwds)
       ? new Set(allowedCwds.filter(Boolean).map((p) => path.resolve(p)))
@@ -452,10 +428,6 @@ export class SessionAdapter {
     }
     if (modelController && typeof modelController.catalog === 'function') {
       const raw = await modelController.catalog();
-      return normalizeModelCatalog(raw);
-    }
-    if (typeof this.controller.modelCatalog === 'function') {
-      const raw = await this.controller.modelCatalog();
       return normalizeModelCatalog(raw);
     }
     return null;

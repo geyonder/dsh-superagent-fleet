@@ -8,6 +8,7 @@ import { registerCommands } from './host/commands.js';
 import { registerTools } from './host/tools.js';
 import { resolveLlm } from './host/llm-router.js';
 import { createBotPreStepHandler } from './host/bot-mentions.js';
+import { resolveAuxiliaryModelService, resolveSessionSearchService } from './host/dsh-adapter.js';
 
 export const name = 'dsh-superagent-fleet';
 export const inject = ['commands', 'connection', 'tools', 'sessionController', 'workspaceRegistry', 'systemPrompt'];
@@ -41,6 +42,8 @@ export function apply(ctx, config = {}) {
     getSchedule: () => resolveScheduleService(ctx),
     getLlm: () => resolveLlm(ctx),
     getSubagents: () => resolveSubagentsService(ctx),
+    getAuxiliaryModel: () => resolveAuxiliaryModelService(ctx),
+    getSessionSearch: () => resolveSessionSearchService(ctx),
   });
 
   registerRoutes(ctx, service);
@@ -49,15 +52,9 @@ export function apply(ctx, config = {}) {
     registerTools(ctx, service);
   }
 
-  // 只读跨项目委托硬边界：优先挂载单调 ctx.tools.guard（不可被审批或插件绕过），旧版回退 tools/pre-execute。
+  // 只读跨项目委托硬边界：DSH 0.4.0+ 单调 ctx.tools.guard（不可被审批或插件绕过）。
   if (ctx.tools && typeof ctx.tools.guard === 'function') {
     ctx.effect(() => ctx.tools.guard((exec) => service.checkReadonlyDelegationToolCall(exec)));
-  } else if (typeof ctx.on === 'function') {
-    ctx.effect(() => ctx.on('tools/pre-execute', async (exec, next) => {
-      const denied = service.checkReadonlyDelegationToolCall(exec);
-      if (denied) return { kind: 'deny', reason: denied };
-      return next();
-    }, { prepend: true }));
   }
 
   // @Bot 按需召唤拦截器与空白会话默认模型预设（agent/created 为 serial 事件，内部已兜底不得抛错）。

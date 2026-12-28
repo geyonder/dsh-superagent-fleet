@@ -80,7 +80,7 @@ export function buildToolDefinitions(service) {
     },
     {
       name: 'fleet_panorama',
-      description: '读取全局工作全貌（只读）：正在进行/等待确认的原生会话、各已接管工作区 .memory/NOW.md 摘要与待办、项目脉搏及行动建议；可按需附带最近 Git 提交与 NOW.md 滞后信号。',
+      description: '读取全局工作全貌（只读）：正在进行/等待确认的原生会话、各已接管工作区 .memory/NOW.md 摘要与待办、个人知识库（personalMemoryRepo，含助理记忆/成品/专家记忆）Git 未提交状态、项目脉搏及行动建议；可按需附带最近 Git 提交与 NOW.md 滞后信号。',
       parameters: {
         type: 'object',
         properties: {
@@ -356,6 +356,7 @@ export function buildToolDefinitions(service) {
             id: w.id,
             title: w.title,
             path: w.path,
+            extraDirs: Array.isArray(w.extraDirs) ? w.extraDirs : [],
             adopted: w.adopted,
             memoryEnabled: Boolean(w.memoryEnabled),
             memoryDocCount: w.memoryDocCount ?? 0,

@@ -360,6 +360,10 @@ export function normalizeModelRouting(raw) {
   const routerModel = obj.routerModel !== undefined
     ? normalizeModelSlot(obj.routerModel)
     : (obj.tieringEnabled === undefined && fast ? fast : null);
+  const rawRouterMode = typeof obj.routerModelMode === 'string' ? obj.routerModelMode.trim() : '';
+  const routerModelMode = (rawRouterMode === 'auxiliary' || rawRouterMode === 'custom')
+    ? rawRouterMode
+    : (routerModel ? 'custom' : 'auxiliary');
   const tieringEnabled = typeof obj.tieringEnabled === 'boolean'
     ? obj.tieringEnabled
     : hasAnyActiveProfile;
@@ -385,6 +389,7 @@ export function normalizeModelRouting(raw) {
   const workspaceRouting = normalizeWorkspaceRouting(obj.workspaceRouting);
   return {
     routerEnabled: obj.routerEnabled !== false,
+    routerModelMode,
     routerModel,
     minChars,
     tieringEnabled,
@@ -672,8 +677,23 @@ export class FleetHome {
     await this.ensureSkeleton();
     const curSettings = settings ?? await this.readSettings();
     const dir = this.effectiveAssistantPath(curSettings);
+    const globalMemoryRoot = this.effectiveGlobalMemoryRoot(curSettings);
     const memDir = path.join(dir, '.memory');
     const migration = await migrateLegacyAssistantMemoryIfNeeded(dir, { now: this.now() });
+
+    // 幂等维护 <globalMemoryRoot>/.gitignore，防止 scratch/ 临时实验文件与升级备份污染个人知识库 Git 盘点。
+    try {
+      const gitignorePath = path.join(globalMemoryRoot, '.gitignore');
+      const requiredPatterns = ['assistant/scratch/', '*.bak-upgrade-*'];
+      const existingIgnore = existsSync(gitignorePath) ? await readFile(gitignorePath, 'utf8') : '';
+      const existingLines = new Set(existingIgnore.split(/\r?\n/).map((l) => l.trim()));
+      const missing = requiredPatterns.filter((p) => !existingLines.has(p));
+      if (missing.length > 0) {
+        const prefix = existingIgnore.length > 0 && !existingIgnore.endsWith('\n') ? '\n' : '';
+        const block = `${prefix}${existingIgnore.length > 0 ? '\n' : ''}# Superagent Fleet: ignore temporary scratch files and upgrade backups\n${missing.join('\n')}\n`;
+        await writeFile(gitignorePath, existingIgnore + block, 'utf8');
+      }
+    } catch { /* .gitignore 写入失败不阻断助理初始化 */ }
 
     const agentsFile = path.join(dir, 'AGENTS.md');
     let agentsWritten = false;

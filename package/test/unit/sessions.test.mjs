@@ -39,7 +39,7 @@ test('SessionAdapter.modelCatalog: DSH 0.3.0 优先读取 ctx.modelController.ca
   assert.equal(res?.groups?.[0]?.models?.[0]?.model, 'deepseek-chat-v3');
 });
 
-test('SessionAdapter.modelCatalog: DSH 0.2.2 无 modelController 时回退 sessionController.modelCatalog()', async () => {
+test('SessionAdapter.modelCatalog: 无 modelController 时返回 null（DSH 0.4 不再回退已删除的 0.2.2 接口）', async () => {
   const ctx = {
     sessionController: {
       async modelCatalog() {
@@ -54,7 +54,7 @@ test('SessionAdapter.modelCatalog: DSH 0.2.2 无 modelController 时回退 sessi
   };
   const adapter = new SessionAdapter(ctx);
   const res = await adapter.modelCatalog();
-  assert.equal(res?.default?.model, 'deepseek-reasoner');
+  assert.equal(res, null);
 });
 
 test('SessionAdapter.modelCatalog: 两者均存在时优先 modelController.catalog()', async () => {

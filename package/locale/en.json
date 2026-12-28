@@ -557,5 +557,22 @@
   "reminderDismissBtn": "Dismiss",
   "reminderSnoozedToast": "Snoozed to {due} (updated active.md).",
   "reminderCompletedToast": "Marked item as completed and archived.",
-  "settingsVersionLabel": "Superagent Fleet"
+  "settingsVersionLabel": "Superagent Fleet",
+  "wsExtraDirsChip": "+{count} dirs",
+  "routingRouterModeAux": "Follow DSH auxiliary (recommended)",
+  "routingRouterModeCustom": "Manual",
+  "routingRouterAuxHint": "Automatically follows DSH Settings → Models → Auxiliary Model (zero setup).",
+  "routingRouterAuxBadge": "DSH auxiliary",
+  "assistantHardForgetBtn": "Hard forget & blocklist",
+  "assistantHardForgetTitle": "Hard Forget & Recall Blocklist",
+  "assistantHardForgetHint": "Deterministically purge matching assistant memory files, deliverables, SQLite index, and block past chats from resurfacing. For everyday edits, just ask your assistant directly.",
+  "assistantHardForgetPlaceholder": "Enter keyword or phrase to completely forget (≥ 2 chars)…",
+  "assistantHardForgetRunBtn": "Forget permanently",
+  "assistantHardForgetEmptyWarn": "Please enter at least 2 characters.",
+  "assistantHardForgetDoneToast": "Forgotten \"{query}\" (removed {count} entries, deleted {files} files).",
+  "assistantHardForgetListTitle": "Active recall blocklist (tombstones)",
+  "assistantHardForgetListEmpty": "No active blocklist entries.",
+  "assistantHardForgetUnforgetBtn": "Unblock",
+  "assistantHardForgetUnforgotToast": "Blocklist entry removed.",
+  "assistantHardForgetSessionTag": "Session"
 }

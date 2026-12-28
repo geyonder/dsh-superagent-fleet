@@ -4,6 +4,7 @@ import { mkdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import { detectSecret, isProposalExpired, memorySimilarity } from './home.js';
+import { resolveWorkspaceMainDir } from './dsh-adapter.js';
 import { atomicWriteAbs, canonicalize, FleetServiceError, readdirOrEmptyLocal } from './service-shared.js';
 import {
   readWorkspaceMemory,
@@ -429,7 +430,10 @@ export async function getBotChatStatus(svc, { botId } = {}) {
     if (!ws && bot.workspacePath && existsSync(bot.workspacePath) && svc.workspaceRegistry?.create) {
       try {
         const createdWs = await svc.workspaceRegistry.create(bot.workspacePath, bot.name);
-        if (createdWs) ws = { id: createdWs.id, path: createdWs.path ?? bot.workspacePath, title: createdWs.title ?? bot.name, sessionIds: [] };
+        if (createdWs) {
+          const createdMain = resolveWorkspaceMainDir(svc.workspaceRegistry, createdWs) ?? bot.workspacePath;
+          ws = { id: createdWs.id, path: createdMain, title: createdWs.title ?? bot.name, sessionIds: [] };
+        }
       } catch { /* 忽略登记失败 */ }
     }
     if (ws) {

@@ -2,6 +2,18 @@
 
 All notable releases of **Superagent Fleet** (`dsh-superagent-fleet`) are documented in this file.
 
+## [0.16.0] - 2026-12-28
+
+### Changed
+- **Native DSH `0.4.0` Architecture & Single Anti-Corruption Layer (`host/dsh-adapter.js`)**: Migrated natively to `@deepseek-ai/dsh >=0.4.0-rc.1 <0.5.0-0` (DSH `0.3.0` users continue to be served by `dsh-superagent-fleet@0.15.1`). Centralized `WorkspaceRegistry.environments` (multi-directory `defaultEnvironmentId`), `ctx.auxiliaryModel`, and `ctx.sessionSearch` in `host/dsh-adapter.js`; updated `dsh.client.inject` to `@deepseek-ai/dsh-client-input-trigger`; removed legacy `0.2`/`0.3` compatibility branches (`sessionController.modelCatalog()`, `tools/pre-execute` fallback, `ctx.sessionQuery.searchSessions`).
+- **Native `ctx.sessionSearch` Delegation (`host/recall-index.js` Slimming)**: Removed the 120-session copying loop from Fleet's SQLite FTS5 cache (auto-purging any legacy `sess:*` rows). `fleet_recall` now passes cross-session full-text search directly to DSH `0.4` `ctx.sessionSearch` (with workspace allowlist including multi-dir `extraDirs`, `origins: [null]` subagent filtering, internal/forgotten session exclusion, redaction, and tombstone filtering) while Fleet's own zero-dep SQLite index focuses purely on portable Markdown assets.
+- **Zero-Config Smart Routing via DSH `ctx.auxiliaryModel`**: Added `modelRouting.routerModelMode: 'auxiliary' | 'custom'` (fresh installs default to `'auxiliary'`, automatically following DSH Settings → Models → Auxiliary Model; existing users with a manually picked `routerModel` migrate smoothly to `'custom'`). Added live two-mode toggle and resolved-model badge in Settings.
+- **Multi-Directory Personal Knowledge Vault (`global-memory`) & Unified Git Audit**: Personal Assistant workspace now idempotently mounts `[assistantDir, globalMemoryRoot]` via DSH `0.4` multi-dir `Environment` (preserving any user-added dirs), giving the assistant native read/write/Git access to assistant memory, deliverables (`artifacts/`), and expert knowledge bases (`experts/`), and exposing all files in DSH's native right-hand file tree with zero custom CMS code. Hidden `global-memory` itself from business workspace lists and `bootstrap` project-bot creation; idempotently maintains `<globalMemoryRoot>/.gitignore` (`assistant/scratch/`, `*.bak-upgrade-*`); added first-class `personalMemoryRepo` Git facts to `pulseRefresh` and `fleet_panorama` plus Personal Assistant `AGENTS.md` v7.
+
+### Added
+- **Hard-Forget & Recall Blocklist Safety Valve**: Added `GET /api/superagent-fleet/assistant/memory/forgotten` and `POST /api/superagent-fleet/assistant/memory/unforget` (63 routes total) plus a restrained **Hard forget & blocklist** modal next to Settings → Personal Assistant organize history (deterministic keyword purge + view/unblock active tombstones).
+- **DSH `0.4` Hardening & Regression Suite**: Added multi-dir `+N dirs` badge in Workspaces tab, graceful `EXEC_HOST_CWD_UNSUPPORTED` / `EXEC_HOSTS_UNAVAILABLE` fallback hints in `fleet_delegate_readonly`, `spikes/assistant-bg/dsh040-capabilities.test.mjs` (34 spikes total), and `package/test/integration/v0160-dsh040-native.test.mjs` (163 tests total).
+
 ## [0.15.1] - 2026-12-26
 
 ### Changed

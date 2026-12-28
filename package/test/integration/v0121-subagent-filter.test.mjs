@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 
 import { SessionAdapter } from '../../host/sessions.js';
 import { SuperagentFleetService } from '../../host/service.js';
+import { createFakeWorkspaceRegistry } from '../helpers/dsh040-fakes.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..', '..', '..');
@@ -50,19 +51,9 @@ test('panelHome、Bot 直聊与 routerStatus 均过滤 origin === subagent 且�
   const projPath = path.join(tmp, 'proj-alpha');
   await mkdir(projPath, { recursive: true });
 
-  const entries = [{ id: 'ws-alpha', path: projPath, title: 'proj-alpha', sessionIds: ['s-main', 's-sub'] }];
-  const registry = {
-    async create(p, title) {
-      const found = entries.find((e) => path.resolve(e.path) === path.resolve(p));
-      if (found) return found;
-      const ws = { id: `ws-gen-${entries.length + 1}`, path: p, title: title ?? path.basename(p), sessionIds: [] };
-      entries.push(ws);
-      return ws;
-    },
-    get(id) { return entries.find((e) => e.id === id); },
-    list() { return entries.slice(); },
-    async resolveByPath(p) { return entries.find((e) => path.resolve(e.path) === path.resolve(p)) ?? undefined; },
-  };
+  const registry = createFakeWorkspaceRegistry([
+    { id: 'ws-alpha', path: projPath, title: 'proj-alpha', sessionIds: ['s-main', 's-sub'] },
+  ]);
 
   const assistantPath = path.join(controlRoot, 'global-memory', 'assistant');
   const rawSessions = [

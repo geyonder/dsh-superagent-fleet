@@ -5,9 +5,9 @@
 [English README](README_EN.md) ｜ [中文文档](docs/README.md)
 
 [![CI](https://github.com/geyonder/dsh-superagent-fleet/actions/workflows/ci.yml/badge.svg)](https://github.com/geyonder/dsh-superagent-fleet/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-v0.15.1-blue)](#快速开始)
+[![Version](https://img.shields.io/badge/version-v0.16.0-blue)](#快速开始)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![DSH](https://img.shields.io/badge/DSH-0.3.0%20%7C%200.2.2--rc.5%2B-success)](#快速开始)
+[![DSH](https://img.shields.io/badge/DSH-0.4.0%2B-success)](#快速开始)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-brightgreen)](#快速开始)
 [![Cross-Agent Memory](https://img.shields.io/badge/.memory%2F-DSH%20%7C%20Claude%20Code%20%7C%20Codex%20%7C%20Cursor%20%7C%20Antigravity-purple)](docs/guides/workspace-memory.md)
 [![Blog](https://img.shields.io/badge/blog-%E8%88%B8%E6%89%AC%E5%8F%B7-orange)](https://www.geyonder.com)
@@ -17,7 +17,7 @@
 完整版作为 DSH 插件运行在本地电脑或常开服务器上；如果你暂时不用 DSH，也可以单独只装其中的跨工具 `.memory/` 记忆 Skill：
 
 ### 方式一：安装完整版 DSH 插件（DSH轻舰队）
-适合 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）用户，支持本地电脑或自己的常开服务器，需要 Node.js `24.x`（DSH `0.3.0` 需 `>= 24.22.3`；[详细上手指南](docs/guides/getting-started.md)）：
+适合 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH `0.4.0+`）用户，支持本地电脑或自己的常开服务器，需要 Node.js `^24.22.3` 或 `>= 26.13.1`（若仍在使用 DSH `0.3.0`，请安装 `dsh-superagent-fleet@0.15.1`；[详细上手指南](docs/guides/getting-started.md)）：
 
 ```bash
 dsh plugin --profile web add dsh-superagent-fleet
@@ -53,9 +53,9 @@ node dsh-superagent-fleet/skills/superagent-fleet-memory/install.mjs            
 
 ### 1. 安静克制的个人助理：4 层记忆、静默整理与只读跨项目调研
 个人助理住在一个独立的目录里，平时不刷屏、不讨好，主要帮你做四件事：
-- **4 层个人记忆 + 成品目录 + 真正可遗忘**：个人助理把你的长期原则（`core.md`）、当前重点与到期事项（`active.md`）、按需专题与成品目录（`people/topics/artifacts` + `artifacts/` 正式交付物）和月度证据（`evidence/`）分层存放；每次开启干净新窗口也能靠本地记忆文件无缝续接，你明确说「忘掉某件事」时会从正文、成品文件与检索索引全链路清理并拦截复活。
+- **4 层个人记忆 + 多目录个人知识库 + 真正可遗忘**：个人助理把你的长期原则（`core.md`）、当前重点与到期事项（`active.md`）、按需专题与成品目录（`people/topics/artifacts` + `artifacts/` 正式交付物）和月度证据（`evidence/`）分层存放，并借助 DSH `0.4` 多目录工作区环境自动挂载完整 `global-memory/`（助理记忆、成品与专家库均可在 DSH 原生侧边栏直接预览，也支持统一 Git 未提交盘点与提交）；明确说「忘掉某件事」或用设置页「硬遗忘与屏蔽词」安全阀时全链路清理并拦截复活。
 - **目标驱动的后台静默整理与克制 Web 提醒，绝不发早报垃圾**：你空闲时先免费检查有没有新对话或 `.memory/` 变动（没变化直接跳过、0 消耗），有变化时围绕活跃事项安静更新进度并刷新人物/专题笔记；同时提供独立 0 消耗的到期巡检、异步调研交付与跨项目「等你拍板/刚跑完」浏览器桌面通知（切到其他窗口也能弹窗，首页单行轻提醒条支持一键推迟/完成，另可选 1 行 Bark/飞书 Webhook 兜底手机锁屏推送）。
-- **只读跨项目调研委托（DSH `0.3.0+`）**：想深入某个已接管项目查代码实现或排查风险、但暂不切过去改代码时，个人助理可派一次性只读委托任务（底层强制禁用写工具与终端命令），同步当场给结论或后台跑完自动把报告落盘到成品目录并更新事项。
+- **只读跨项目调研委托**：想深入某个已接管项目查代码实现或排查风险、但暂不切过去改代码时，个人助理可派一次性只读委托任务（底层强制禁用写工具与终端命令），同步当场给结论或后台跑完自动把报告落盘到成品目录并更新事项。
 - **随时 `@` 自己的专家或其他项目帮忙**：把常用经验整理成独立文件夹，在任意对话里打个 `@` 就能请进来，默认只带一段简短目录，不撑爆上下文。
 
 **记忆实战**：只说 6 个字「帮我把投影关掉」（不提型号与控制脚本），助理自动关联专题记忆直接办妥：
@@ -70,7 +70,7 @@ node dsh-superagent-fleet/skills/superagent-fleet-memory/install.mjs            
 
 ### 2. 一句话智能路由与自动选模型，一屏管完十几个项目
 不改 DSH 原来的聊天框，只在外面套一层清爽的总入口，手机单手也能用：
-- **一句话直达 + 按任务自动选模型**：在首页直接说想干嘛，自动送到对应项目，或直接交给 **🧭 个人助理**（随手杂事也归助理，临时文件自动隔离在独立 `scratch/`）；还能按任务自动切模型档案（个人助理自动模式同样生效），只对这一次新开的对话生效，不改乱全局默认。
+- **一句话直达 + 借力官方辅助模型零配置自动选模型**：在首页直接说想干嘛，路由小模型默认跟随 DSH `0.4` 官方辅助模型（开箱即用，也可手动指定），自动送到对应项目或交给 **🧭 个人助理**（随手杂事也归助理，临时文件自动隔离在独立 `scratch/`）；还能按任务自动切模型档案（个人助理自动模式同样生效），只对这一次新开的对话生效，不改乱全局默认。
 - **所有活跃会话一目了然**：哪个项目卡在等你确认、哪个刚跑完还没看、哪个正在跑，全部置顶；点进去还是原生对话，点顶栏 **`[🏠 Fleet]`** 一键退回。
 
 <p align="center">

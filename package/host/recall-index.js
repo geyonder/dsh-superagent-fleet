@@ -1,19 +1,19 @@
-// 统一跨库与跨会话情景回忆引擎（v0.11.0）：
+// 统一跨库与跨会话情景回忆引擎（v0.16.0，DSH 0.4 原生瘦身版）：
 // - 严格遵守已接管工作区 + 个人助理 + 沙箱 + 专家 Bot 白名单隔离与 redactText 脱敏；
-// - 懒加载 Node 24 内置 node:sqlite FTS5（CJK Bigram + 标识符分词，LIKE 兜底），零运行时外部依赖；
-// - 优先融合 DSH 0.3.0 ctx.sessionQuery 冷读（openAt: never 时自动以增量 FTS5 兜底，启用 searchSessions 时融合）。
+// - 自有零依赖 node:sqlite FTS5 仅索引 DSH 不索引的纯 Markdown 知识资产（个人助理 4 层记忆、成品、项目 .memory/、episodes/、docs 与专家 Bot）；
+// - 历史会话全文检索直接透传 DSH 0.4 原生 ctx.sessionSearch（不再将 120 场历史会话抄写进自有 SQLite）。
 
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import { isOwnedAssistantLayerFile } from './assistant-memory.js';
+import { searchHostSessions } from './dsh-adapter.js';
 import { extractMeaningfulAssistantBody } from './templates.js';
 import { readWorkspaceNowDigest } from './workspace-memory.js';
 
 const MAX_FILE_BYTES = 256 * 1024;
 const MAX_DOCS_PER_REPO = 30;
-const MAX_SESSIONS_SYNC = 120;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function isCJK(ch) {
@@ -345,13 +345,22 @@ export class FleetRecallIndex {
       const resolved = path.resolve(ws.path);
       if (resolved === controlCanon || resolved === assistantCanon || resolved === sandboxCanon || isSensitiveOrIgnored(resolved, blockedSet)) continue;
       adoptedWorkspaces.push(ws);
-      cwdInfoMap.set(resolved, {
+      const wsInfo = {
         workspaceId: ws.id,
         workspaceName: ws.title || path.basename(resolved),
         isAssistant: false,
         isSandbox: false,
         isExpert: false,
-      });
+      };
+      cwdInfoMap.set(resolved, wsInfo);
+      for (const extra of ws.extraDirs ?? []) {
+        if (!extra || !existsSync(extra)) continue;
+        const extraResolved = path.resolve(extra);
+        if (extraResolved === controlCanon || isSensitiveOrIgnored(extraResolved, blockedSet)) continue;
+        if (!cwdInfoMap.has(extraResolved)) {
+          cwdInfoMap.set(extraResolved, wsInfo);
+        }
+      }
     }
 
     const bots = await svc.home.listBots().catch(() => []);
@@ -594,62 +603,14 @@ export class FleetRecallIndex {
       }
     }
 
-    // 4. 授权历史会话（已接管项目 + 个人助理 + 沙箱 + 专家 Bot）
-    const sessions = this.#service.sessions;
-    let listedSessions = [];
-    if (sessions && typeof sessions.listSessionsForRecall === 'function' && wl.allowedCwds.length > 0) {
-      listedSessions = await sessions.listSessionsForRecall({ allowedCwds: wl.allowedCwds }).catch(() => []);
-      const recentSessions = listedSessions
-        .filter((s) => !this.#service.isInternalSession(s.sessionId) && !(typeof s.title === 'string' && s.title.startsWith('[fleet-internal]')))
-        .slice(0, MAX_SESSIONS_SYNC);
-
-      for (const s of recentSessions) {
-        const cwdResolved = path.resolve(s.cwd);
-        const info = wl.cwdInfoMap.get(cwdResolved);
-        if (!info) continue;
-        const docKey = `sess:${s.sessionId}`;
-        seenKeys.add(docKey);
-        totalDocs += 1;
-
-        const updatedAtMs = Number(s.updatedAtMs || s.createdAtMs || 0);
-        const prev = existing.get(docKey);
-        if (prev && prev.updatedAtMs === updatedAtMs && updatedAtMs > 0) continue;
-
-        const turnRes = await sessions.readSessionTurns(s.sessionId, { maxTurns: 24, maxChars: 12000 }).catch(() => null);
-        if (!turnRes || turnRes.turns.length === 0) {
-          seenKeys.delete(docKey);
-          this.#deleteDoc(db, docKey);
-          continue;
-        }
-        const title = turnRes.title || s.title || `${info.workspaceName} 会话`;
-        const plain = [
-          `标题：${title}`,
-          ...turnRes.turns.map((t) => `${t.role === 'user' ? '用户' : '助手'}：${t.text}`),
-        ].join('\n');
-        const redacted = await this.#service.redactText(plain, { maxChars: 16000 });
-        this.#upsertDoc(db, {
-          docKey,
-          sourceType: 'sessions',
-          workspaceId: info.workspaceId,
-          workspaceName: info.workspaceName,
-          relPath: null,
-          title: `${info.workspaceName} · ${title}`,
-          sessionId: s.sessionId,
-          updatedAtMs,
-          mtimeMs: updatedAtMs,
-          contentPlain: redacted,
-        });
-      }
-    }
-
-    // 5. 清除失效或取消接管的旧索引项
+    // 4. 清除失效、取消接管或旧版残留的 sess:* 索引项（历史会话全文检索交还 DSH 0.4 ctx.sessionSearch）
     for (const oldKey of existing.keys()) {
       if (!seenKeys.has(oldKey)) {
         this.#deleteDoc(db, oldKey);
       }
     }
 
-    return { wl, totalDocs, listedSessions };
+    return { wl, totalDocs };
   }
 
   async purgeAndResyncAssistant() {
@@ -785,34 +746,54 @@ export class FleetRecallIndex {
       }
     }
 
-    // 若宿主启用了 searchSessions（未设 openAt: never），补充融合原生结果
-    if ((!scopeSet || scopeSet.has('sessions')) && this.#service.sessions?.tryNativeSessionSearch && wl.allowedCwds.length > 0) {
-      const nativeRes = await this.#service.sessions.tryNativeSessionSearch({
-        query: cleanQuery,
-        allowedCwds: wl.allowedCwds,
-        limit: maxHits,
-      }).catch(() => ({ supported: false, items: [] }));
-      if (nativeRes?.supported && Array.isArray(nativeRes.items)) {
-        for (const item of nativeRes.items) {
-          const sid = item?.header?.id;
-          if (!sid) continue;
-          const docKey = `sess:${sid}`;
-          if (hitsMap.has(docKey)) continue;
-          const cwd = item.header?.cwd ? path.resolve(item.header.cwd) : null;
-          const info = cwd ? wl.cwdInfoMap.get(cwd) : null;
-          if (!info) continue;
-          const snippet = await this.#service.redactText(item.bestMatch?.snippet ?? '', { maxChars: 300 });
-          pushHit({
-            doc_key: docKey,
-            source_type: 'sessions',
-            workspace_id: info.workspaceId,
-            workspace_name: info.workspaceName,
-            rel_path: null,
-            session_id: sid,
-            title: `${info.workspaceName} · ${item.header?.title || sid}`,
-            updated_at_ms: Number(item.header?.createdAt ?? 0),
-            content_plain: snippet,
-          }, 1.2);
+    // 历史会话全文检索直接透传 DSH 0.4 原生 ctx.sessionSearch（白名单 + 排除内部/已遗忘会话 + 脱敏 + 墓碑过滤）
+    if ((!scopeSet || scopeSet.has('sessions')) && wl.allowedCwds.length > 0) {
+      const sessionSearch = this.#service.getSessionSearch?.() ?? null;
+      if (sessionSearch) {
+        const realCwdInfoMap = new Map();
+        for (const [k, info] of wl.cwdInfoMap.entries()) {
+          realCwdInfoMap.set(k, info);
+          const real = await realpath(k).catch(() => null);
+          if (real && !realCwdInfoMap.has(real)) realCwdInfoMap.set(real, info);
+        }
+        const excludeSessionIds = [
+          ...(this.#service.listInternalSessionIds?.() ?? []),
+          ...((forgottenSnap?.sessionIds ?? []).map((s) => s.sessionId)),
+        ];
+        const nativeRes = await searchHostSessions(sessionSearch, {
+          query: cleanQuery,
+          allowedPaths: wl.allowedCwds,
+          excludeSessionIds,
+          sinceMs: cutoffMs > 0 ? cutoffMs : null,
+          limit: maxHits,
+        });
+        if (nativeRes.supported && Array.isArray(nativeRes.items)) {
+          for (const item of nativeRes.items) {
+            const sid = item?.sessionId;
+            if (!sid) continue;
+            if (this.#service.isInternalSession?.(sid)) continue;
+            if (typeof item.title === 'string' && item.title.startsWith('[fleet-internal]')) continue;
+            const docKey = `sess:${sid}`;
+            if (hitsMap.has(docKey)) continue;
+            const cwd = item.cwd ? path.resolve(item.cwd) : null;
+            const info = cwd ? (realCwdInfoMap.get(cwd) ?? null) : null;
+            if (!info) continue;
+            const rawSnippet = item.match?.snippet ?? '';
+            const rawTitle = item.title || sid;
+            const snippet = await this.#service.redactText(rawSnippet, { maxChars: 360 });
+            const safeTitle = await this.#service.redactText(rawTitle, { maxChars: 140 });
+            pushHit({
+              doc_key: docKey,
+              source_type: 'sessions',
+              workspace_id: info.workspaceId,
+              workspace_name: info.workspaceName,
+              rel_path: null,
+              session_id: sid,
+              title: `${info.workspaceName} · ${safeTitle}`,
+              updated_at_ms: Number(item.match?.time || item.createdAt || 0),
+              content_plain: snippet || safeTitle,
+            }, 1.2);
+          }
         }
       }
     }
@@ -832,8 +813,11 @@ export class FleetRecallIndex {
   async buildBootstrapDigest({ days = 30 } = {}) {
     const windowDays = Math.min(Math.max(Number(days) || 30, 1), 90);
     const cutoffMs = this.#service.now().getTime() - windowDays * DAY_MS;
-    const { wl, listedSessions } = await this.syncSources();
-    const db = await this.#ensureDb();
+    const { wl } = await this.syncSources();
+    const sessions = this.#service.sessions;
+    const listedSessions = (sessions && typeof sessions.listSessionsForRecall === 'function' && wl.allowedCwds.length > 0)
+      ? await sessions.listSessionsForRecall({ allowedCwds: wl.allowedCwds }).catch(() => [])
+      : [];
 
     const home = await this.#service.panelHome().catch(() => null);
     const pulseByWs = new Map((home?.projects ?? []).map((p) => [p.id, p]));
@@ -881,19 +865,20 @@ export class FleetRecallIndex {
       activityCounts[info.workspaceName] = (activityCounts[info.workspaceName] ?? 0) + 1;
       if (recentSessions.length >= 25) continue;
 
-      let plain = '';
-      if (db) {
-        const row = db.prepare('SELECT content_plain FROM docs_meta WHERE doc_key = ?').get(`sess:${s.sessionId}`);
-        plain = row?.content_plain ?? '';
-      } else {
-        plain = this.#memoryDocs.get(`sess:${s.sessionId}`)?.contentPlain ?? '';
+      let userPrompts = [];
+      if (sessions && typeof sessions.readSessionTurns === 'function') {
+        const turnRes = await sessions.readSessionTurns(s.sessionId, { maxTurns: 10, maxChars: 4000 }).catch(() => null);
+        const rawUserLines = (turnRes?.turns ?? []).filter((t) => t.role === 'user').map((t) => `用户：${t.text}`);
+        if (rawUserLines.length > 0) {
+          let joined = await this.#service.redactText(rawUserLines.join('\n'), { maxChars: 2000 });
+          if (forgottenSnap) joined = forgottenStore.filterLinesSync(joined, forgottenSnap);
+          userPrompts = joined
+            .split('\n')
+            .filter((l) => l.startsWith('用户：'))
+            .slice(0, 2)
+            .map((l) => (l.length > 160 ? `${l.slice(0, 159)}…` : l));
+        }
       }
-      if (forgottenSnap) plain = forgottenStore.filterLinesSync(plain, forgottenSnap);
-      const userPrompts = plain
-        .split('\n')
-        .filter((l) => l.startsWith('用户：'))
-        .slice(0, 2)
-        .map((l) => (l.length > 160 ? `${l.slice(0, 159)}…` : l));
 
       recentSessions.push({
         sessionId: s.sessionId,
@@ -939,8 +924,11 @@ export class FleetRecallIndex {
 
   async buildUserSignalsSinceCursor({ cursorMs = 0, limit = 25, excludeSessionId = null } = {}) {
     const cap = Math.min(Math.max(Number(limit) || 25, 1), 60);
-    const { wl, listedSessions } = await this.syncSources();
-    const db = await this.#ensureDb();
+    const { wl } = await this.syncSources();
+    const sessions = this.#service.sessions;
+    const listedSessions = (sessions && typeof sessions.listSessionsForRecall === 'function' && wl.allowedCwds.length > 0)
+      ? await sessions.listSessionsForRecall({ allowedCwds: wl.allowedCwds }).catch(() => [])
+      : [];
 
     const newer = listedSessions.filter((s) => {
       if (excludeSessionId && s.sessionId === excludeSessionId) return false;
@@ -964,21 +952,25 @@ export class FleetRecallIndex {
       workspaceDistribution[info.workspaceName] = (workspaceDistribution[info.workspaceName] ?? 0) + 1;
       if (signals.length >= cap) continue;
 
-      let plain = '';
-      if (db) {
-        const row = db.prepare('SELECT content_plain FROM docs_meta WHERE doc_key = ?').get(`sess:${s.sessionId}`);
-        plain = row?.content_plain ?? '';
-      } else {
-        plain = this.#memoryDocs.get(`sess:${s.sessionId}`)?.contentPlain ?? '';
+      let userPrompts = [];
+      let lastAssistant = null;
+      if (sessions && typeof sessions.readSessionTurns === 'function') {
+        const turnRes = await sessions.readSessionTurns(s.sessionId, { maxTurns: 12, maxChars: 6000 }).catch(() => null);
+        if (turnRes && Array.isArray(turnRes.turns) && turnRes.turns.length > 0) {
+          const rawPlain = turnRes.turns
+            .map((t) => `${t.role === 'user' ? '用户' : '助手'}：${t.text}`)
+            .join('\n');
+          let plain = await this.#service.redactText(rawPlain, { maxChars: 6000 });
+          if (forgottenSnap) plain = forgottenStore.filterLinesSync(plain, forgottenSnap);
+          const lines = plain.split('\n');
+          userPrompts = lines
+            .filter((l) => l.startsWith('用户：'))
+            .slice(0, 3)
+            .map((l) => (l.length > 180 ? `${l.slice(0, 179)}…` : l));
+          const assistantLines = lines.filter((l) => l.startsWith('助手：'));
+          lastAssistant = assistantLines.length > 0 ? assistantLines[assistantLines.length - 1] : null;
+        }
       }
-      if (forgottenSnap) plain = forgottenStore.filterLinesSync(plain, forgottenSnap);
-      const lines = plain.split('\n');
-      const userPrompts = lines
-        .filter((l) => l.startsWith('用户：'))
-        .slice(0, 3)
-        .map((l) => (l.length > 180 ? `${l.slice(0, 179)}…` : l));
-      const assistantLines = lines.filter((l) => l.startsWith('助手：'));
-      const lastAssistant = assistantLines.length > 0 ? assistantLines[assistantLines.length - 1] : null;
 
       signals.push({
         sessionId: s.sessionId,

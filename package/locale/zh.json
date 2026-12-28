@@ -557,5 +557,22 @@
   "reminderDismissBtn": "忽略",
   "reminderSnoozedToast": "已推迟到 {due}（已同步更新待办期限）。",
   "reminderCompletedToast": "已标为完成并归档。",
-  "settingsVersionLabel": "DSH轻舰队（Superagent Fleet）"
+  "settingsVersionLabel": "DSH轻舰队（Superagent Fleet）",
+  "wsExtraDirsChip": "+{count} 目录",
+  "routingRouterModeAux": "跟随 DSH 辅助模型（推荐）",
+  "routingRouterModeCustom": "手动指定",
+  "routingRouterAuxHint": "自动跟随 DSH「设置 → 模型 → 辅助模型」，开箱即用无需单独配置。",
+  "routingRouterAuxBadge": "DSH 辅助模型",
+  "assistantHardForgetBtn": "硬遗忘与屏蔽词",
+  "assistantHardForgetTitle": "硬遗忘与屏蔽词安全阀",
+  "assistantHardForgetHint": "确定性物理清理匹配的助理记忆、成品与检索索引，并写入防复活屏蔽词。日常增改直接跟助理说话即可，此处仅作彻底遗忘与解除误忘兜底。",
+  "assistantHardForgetPlaceholder": "输入要彻底遗忘的关键词或短语（至少 2 字）…",
+  "assistantHardForgetRunBtn": "彻底遗忘",
+  "assistantHardForgetEmptyWarn": "请输入至少 2 个字的关键词。",
+  "assistantHardForgetDoneToast": "已彻底遗忘「{query}」（清理 {count} 条记录，删除 {files} 个文件）。",
+  "assistantHardForgetListTitle": "当前生效的遗忘屏蔽词与屏蔽会话",
+  "assistantHardForgetListEmpty": "当前没有生效的遗忘屏蔽项。",
+  "assistantHardForgetUnforgetBtn": "解除",
+  "assistantHardForgetUnforgotToast": "已解除该遗忘屏蔽项。",
+  "assistantHardForgetSessionTag": "屏蔽会话"
 }

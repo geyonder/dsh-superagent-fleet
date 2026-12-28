@@ -2422,7 +2422,12 @@ window.__ModuleLoader__.load({
 
       React.useEffect(() => { load(); }, [load]);
 
-      const systemPaths = new Set([home?.controlRoot, home?.sandboxWorkspacePath, home?.assistantWorkspacePath].map(normalizePath).filter(Boolean));
+      const systemPaths = new Set([
+        home?.controlRoot,
+        home?.sandboxWorkspacePath,
+        home?.assistantWorkspacePath,
+        home?.globalMemoryRoot,
+      ].map(normalizePath).filter(Boolean));
       const assistantPrefix = home?.assistantWorkspacePath ? `${normalizePath(home.assistantWorkspacePath)}/` : null;
       const expertsPrefix = home?.globalMemoryRoot ? `${normalizePath(home.globalMemoryRoot)}/experts/` : null;
       const allItems = discovered ?? [];
@@ -2606,8 +2611,21 @@ window.__ModuleLoader__.load({
                         ? h(Chip, { key: 'mem', tone: ws.memoryEnabled ? 'info' : 'neutral' }, memChipText)
                         : null,
                       ws.projectBotId ? h(Chip, { key: 'pb', tone: 'info' }, `@${ws.projectBotId}`) : null,
+                      Array.isArray(ws.extraDirs) && ws.extraDirs.length > 0
+                        ? h(Chip, {
+                          key: 'edirs',
+                          tone: 'neutral',
+                          testid: 'fleet-ws-extra-dirs-chip',
+                        }, t('wsExtraDirsChip').replace('{count}', String(ws.extraDirs.length)))
+                        : null,
                     ]),
-                    h('div', { key: 'p', className: 'fleet-ws-path', title: ws.path }, `${ws.path} · ${ws.sessionCount} ${t('wsSessions')}`),
+                    h('div', {
+                      key: 'p',
+                      className: 'fleet-ws-path',
+                      title: Array.isArray(ws.extraDirs) && ws.extraDirs.length > 0
+                        ? [ws.path, ...ws.extraDirs].filter(Boolean).join('\n')
+                        : ws.path,
+                    }, `${ws.path} · ${ws.sessionCount} ${t('wsSessions')}`),
                     ws.routingProfile ? h('div', { key: 'rp', className: 'fleet-muted', style: { marginTop: 2 } }, `${t('wsProfilePrefix')}: ${ws.routingProfile}`) : null,
                     (ws.routingAliases?.length > 0 || ws.routingTopics?.length > 0 || ws.routingModel || ws.routingTier)
                       ? h('div', { key: 'rt-meta', className: 'fleet-muted', style: { marginTop: 2 } }, (() => {
@@ -3312,6 +3330,10 @@ window.__ModuleLoader__.load({
       const [proHelpOpen, setProHelpOpen] = React.useState(false);
       const [dreamHistoryOpen, setDreamHistoryOpen] = React.useState(false);
       const [dreamHistoryIdx, setDreamHistoryIdx] = React.useState(0);
+      const [hardForgetOpen, setHardForgetOpen] = React.useState(false);
+      const [forgottenData, setForgottenData] = React.useState(null);
+      const [forgetQuery, setForgetQuery] = React.useState('');
+      const [forgetBusy, setForgetBusy] = React.useState(false);
       const [browserNotifPerm, setBrowserNotifPerm] = React.useState(() => getBrowserNotificationPermission());
       const [webhookOpen, setWebhookOpen] = React.useState(false);
       const [testingWebNotif, setTestingWebNotif] = React.useState(false);
@@ -3332,6 +3354,7 @@ window.__ModuleLoader__.load({
       });
       const [mrDraft, setMrDraft] = React.useState({
         routerEnabled: true,
+        routerModelMode: 'auxiliary',
         routerModel: null,
         minChars: 6,
         tieringEnabled: false,
@@ -3367,6 +3390,7 @@ window.__ModuleLoader__.load({
       const savedRules = (settings?.settings?.routingRules ?? []).join('\n');
       const savedMr = settings?.settings?.modelRouting ?? {
         routerEnabled: true,
+        routerModelMode: 'auxiliary',
         routerModel: null,
         minChars: 6,
         tieringEnabled: false,
@@ -3629,29 +3653,57 @@ window.__ModuleLoader__.load({
 
             // 2. 顶部双列核心配置：路由判断模型 + Fleet 兜底默认模型
             h('div', { key: 'top-grid', className: 'fleet-routing-top-grid' }, [
-              // 左盒：路由判断模型
-              h('div', { key: 'rt-box', className: 'fleet-routing-box' }, [
-                h('div', { key: 'l', style: { fontSize: 13, fontWeight: 600, marginBottom: 2 } }, t('routingRouterModelLabel')),
-                h('div', { key: 'h', className: 'fleet-muted', style: { marginBottom: 8, fontSize: 11.5 } }, t('routingRouterModelHint')),
-                h(ModelPickerTrigger, {
-                  key: 'mp',
-                  t,
-                  catalog,
-                  value: routerSlot,
-                  disabled: pending,
-                  testid: 'fleet-setting-router-model',
-                  pickerTitle: t('routingRouterModelLabel'),
-                  placeholder: catalog?.default
-                    ? `${t('routingTierUseDefault')} (${catalog.default.model})`
-                    : t('routingTierUseDefault'),
-                  clearLabel: t('routingTierUseDefault'),
-                  onChange: (slot) => setMrDraft((prev) => ({ ...prev, routerModel: slot })),
-                }),
-                effectiveRouter ? h('div', { key: 'eff', className: 'fleet-muted', style: { marginTop: 6, fontSize: 11.5 } },
-                  `${t('routingEffectiveModel')}: ${effectiveRouter.provider}/${effectiveRouter.model}`) : null,
-                lastDiag && lastDiag.ok === false ? h('div', { key: 'diag', className: 'fleet-muted', style: { marginTop: 3, fontSize: 11.5, color: T.warnLabel } },
-                  t('routingLastErrorNote').replace('{err}', String(lastDiag.code || lastDiag.error || 'error'))) : null,
-              ]),
+              // 左盒：路由判断模型（DSH 0.4 默认跟随官方辅助模型）
+              h('div', { key: 'rt-box', className: 'fleet-routing-box' }, (() => {
+                const routerMode = mrDraft.routerModelMode === 'custom' ? 'custom' : 'auxiliary';
+                const resolvedAux = routingStatus?.resolvedRouterModel ?? effectiveRouter ?? null;
+                const resolvedSource = routingStatus?.routerModelSource ?? null;
+                return [
+                  h('div', { key: 'hd', className: 'fleet-between', style: { marginBottom: 2, gap: 6 } }, [
+                    h('span', { key: 'l', style: { fontSize: 13, fontWeight: 600 } }, t('routingRouterModelLabel')),
+                    routerMode === 'auxiliary' && resolvedSource === 'dsh-auxiliary'
+                      ? h(Chip, { key: 'aux-bg', tone: 'active' }, t('routingRouterAuxBadge'))
+                      : null,
+                  ]),
+                  h('div', { key: 'h', className: 'fleet-muted', style: { marginBottom: 8, fontSize: 11.5 } },
+                    routerMode === 'auxiliary' ? t('routingRouterAuxHint') : t('routingRouterModelHint')),
+                  h('div', { key: 'seg', className: 'fleet-pill-group', style: { marginBottom: 8 } }, [
+                    ['auxiliary', t('routingRouterModeAux')],
+                    ['custom', t('routingRouterModeCustom')],
+                  ].map(([mKey, label]) => h('button', {
+                    key: mKey,
+                    type: 'button',
+                    className: 'fleet-pill',
+                    'data-testid': `fleet-setting-router-mode-${mKey}`,
+                    style: { fontSize: 11.5, padding: '3px 8px' },
+                    'data-active': routerMode === mKey ? 'true' : 'false',
+                    disabled: pending,
+                    onClick: () => setMrDraft((prev) => ({ ...prev, routerModelMode: mKey })),
+                  }, label))),
+                  routerMode === 'custom' ? h(ModelPickerTrigger, {
+                    key: 'mp',
+                    t,
+                    catalog,
+                    value: routerSlot,
+                    disabled: pending,
+                    testid: 'fleet-setting-router-model',
+                    pickerTitle: t('routingRouterModelLabel'),
+                    placeholder: catalog?.default
+                      ? `${t('routingTierUseDefault')} (${catalog.default.model})`
+                      : t('routingTierUseDefault'),
+                    clearLabel: t('routingTierUseDefault'),
+                    onChange: (slot) => setMrDraft((prev) => ({
+                      ...prev,
+                      routerModelMode: slot ? 'custom' : 'auxiliary',
+                      routerModel: slot,
+                    })),
+                  }) : null,
+                  resolvedAux ? h('div', { key: 'eff', className: 'fleet-muted', style: { marginTop: 6, fontSize: 11.5 } },
+                    `${t('routingEffectiveModel')}: ${resolvedAux.provider}/${resolvedAux.model}`) : null,
+                  lastDiag && lastDiag.ok === false ? h('div', { key: 'diag', className: 'fleet-muted', style: { marginTop: 3, fontSize: 11.5, color: T.warnLabel } },
+                    t('routingLastErrorNote').replace('{err}', String(lastDiag.code || lastDiag.error || 'error'))) : null,
+                ];
+              })()),
 
               // 右盒：Fleet 兜底默认模型（彻底消灭 DSH 上一个模型盲盒）
               h('div', { key: 'def-box', className: 'fleet-routing-box', 'data-testid': 'fleet-setting-default-model' }, [
@@ -4045,6 +4097,23 @@ window.__ModuleLoader__.load({
                 h('div', { key: 'ft', className: 'fleet-between', style: { gap: 8, paddingTop: 4, flexWrap: 'wrap' } }, [
                   h('span', { key: 'st', className: 'fleet-muted', style: { fontSize: 11.5 } }, statusLine),
                   h('div', { key: 'acts', className: 'fleet-row', style: { gap: 6 } }, [
+                    h(Button, {
+                      key: 'forget-btn',
+                      small: true,
+                      ghost: true,
+                      disabled: pending,
+                      testid: 'fleet-assistant-hard-forget-btn',
+                      onClick: async () => {
+                        setHardForgetOpen(true);
+                        try {
+                          const data = await api('assistant/memory/forgotten');
+                          setForgottenData(data ?? { terms: [], sessionIds: [] });
+                        } catch (e) {
+                          setForgottenData({ terms: [], sessionIds: [] });
+                          showMessage(`${e.code ?? 'LOAD_FAILED'}: ${e.message}`, 'error');
+                        }
+                      },
+                    }, t('assistantHardForgetBtn')),
                     recentDreams.length > 0 ? h(Button, {
                       key: 'hist-btn',
                       small: true,
@@ -4710,6 +4779,147 @@ window.__ModuleLoader__.load({
           onClose: () => setQuickPickProfile(null),
           onSelect: (slot) => handleQuickModelSwap(quickPickProfile, slot),
         }) : null,
+
+        hardForgetOpen ? h(ModalDialog, {
+          key: 'hard-forget-modal',
+          title: t('assistantHardForgetTitle'),
+          testid: 'fleet-hard-forget-modal',
+          pending: forgetBusy,
+          onClose: () => { if (!forgetBusy) setHardForgetOpen(false); },
+          footer: h(Button, {
+            key: 'close',
+            ghost: true,
+            disabled: forgetBusy,
+            onClick: () => setHardForgetOpen(false),
+          }, t('dismiss')),
+        }, (() => {
+          const terms = Array.isArray(forgottenData?.terms) ? forgottenData.terms : [];
+          const sessions = Array.isArray(forgottenData?.sessionIds) ? forgottenData.sessionIds : [];
+          const runHardForget = async () => {
+            const q = forgetQuery.trim();
+            if (q.length < 2) {
+              showMessage(t('assistantHardForgetEmptyWarn'), 'info');
+              return;
+            }
+            setForgetBusy(true);
+            try {
+              const res = await api('assistant/memory/forget', {
+                method: 'POST',
+                body: { query: q, blockRecall: true, userConfirmed: true },
+              });
+              setForgetQuery('');
+              showMessage(
+                t('assistantHardForgetDoneToast')
+                  .replace('{query}', q)
+                  .replace('{count}', String(res?.removedLines ?? 0))
+                  .replace('{files}', String(res?.deletedFiles?.length ?? 0)),
+                'ok',
+              );
+              const refreshed = await api('assistant/memory/forgotten').catch(() => null);
+              if (refreshed) setForgottenData(refreshed);
+            } catch (e) {
+              showMessage(`${e.code ?? 'FORGET_FAILED'}: ${e.message}`, 'error');
+            } finally {
+              setForgetBusy(false);
+            }
+          };
+          const handleUnforget = async (id, kind) => {
+            setForgetBusy(true);
+            try {
+              const res = await api('assistant/memory/unforget', {
+                method: 'POST',
+                body: { id, kind, userConfirmed: true },
+              });
+              setForgottenData({
+                terms: Array.isArray(res?.terms) ? res.terms : [],
+                sessionIds: Array.isArray(res?.sessionIds) ? res.sessionIds : [],
+              });
+              showMessage(t('assistantHardForgetUnforgotToast'), 'ok');
+            } catch (e) {
+              showMessage(`${e.code ?? 'UNFORGET_FAILED'}: ${e.message}`, 'error');
+            } finally {
+              setForgetBusy(false);
+            }
+          };
+          return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12 } }, [
+            h('div', { key: 'hint', className: 'fleet-muted', style: { fontSize: 12, lineHeight: 1.55 } }, t('assistantHardForgetHint')),
+            h('div', { key: 'inp-row', className: 'fleet-row', style: { gap: 8 } }, [
+              h('input', {
+                key: 'q',
+                className: 'fleet-input',
+                'data-testid': 'fleet-hard-forget-input',
+                style: { flex: 1, minHeight: 34 },
+                placeholder: t('assistantHardForgetPlaceholder'),
+                value: forgetQuery,
+                disabled: forgetBusy,
+                onChange: (e) => setForgetQuery(e.target.value),
+                onKeyDown: (e) => { if (e.key === 'Enter' && !forgetBusy) runHardForget(); },
+              }),
+              h(Button, {
+                key: 'go',
+                danger: true,
+                small: true,
+                pending: forgetBusy,
+                disabled: forgetBusy,
+                testid: 'fleet-hard-forget-submit',
+                onClick: runHardForget,
+              }, t('assistantHardForgetRunBtn')),
+            ]),
+            h('div', { key: 'list-hd', style: { fontSize: 12.5, fontWeight: 600, marginTop: 4 } },
+              `${t('assistantHardForgetListTitle')} (${terms.length + sessions.length})`),
+            terms.length === 0 && sessions.length === 0
+              ? h('div', { key: 'empty', className: 'fleet-muted', style: { fontSize: 12 } }, t('assistantHardForgetListEmpty'))
+              : h('div', { key: 'items', style: { display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 240, overflowY: 'auto' } }, [
+                ...terms.map((item) => h('div', {
+                  key: item.id,
+                  className: 'fleet-between',
+                  'data-testid': 'fleet-forgotten-term-row',
+                  style: {
+                    padding: '6px 10px',
+                    borderRadius: 8,
+                    background: T.bgLayer1,
+                    border: `1px solid ${T.border1}`,
+                    gap: 8,
+                  },
+                }, [
+                  h('span', { key: 'tx', style: { fontSize: 12.5, wordBreak: 'break-all' } }, item.term),
+                  h(Button, {
+                    key: 'rm',
+                    small: true,
+                    ghost: true,
+                    disabled: forgetBusy,
+                    testid: `fleet-unforget-term-${item.id}`,
+                    onClick: () => handleUnforget(item.id, 'term'),
+                  }, t('assistantHardForgetUnforgetBtn')),
+                ])),
+                ...sessions.map((item) => h('div', {
+                  key: item.id,
+                  className: 'fleet-between',
+                  'data-testid': 'fleet-forgotten-session-row',
+                  style: {
+                    padding: '6px 10px',
+                    borderRadius: 8,
+                    background: T.bgLayer1,
+                    border: `1px solid ${T.border1}`,
+                    gap: 8,
+                  },
+                }, [
+                  h('div', { key: 'tx', className: 'fleet-row', style: { gap: 6 } }, [
+                    h(Chip, { key: 'tag', tone: 'neutral' }, t('assistantHardForgetSessionTag')),
+                    h('span', { key: 'sid', className: 'fleet-mono', style: { fontSize: 12 } }, item.sessionId),
+                  ]),
+                  h(Button, {
+                    key: 'rm',
+                    small: true,
+                    ghost: true,
+                    disabled: forgetBusy,
+                    testid: `fleet-unforget-session-${item.id}`,
+                    onClick: () => handleUnforget(item.id, 'session'),
+                  }, t('assistantHardForgetUnforgetBtn')),
+                ])),
+              ]),
+          ]);
+        })()) : null,
       ]);
     }
 
@@ -7113,6 +7323,23 @@ window.__ModuleLoader__.load({
         reminderSnoozedToast: 'Snoozed to {due} (updated active.md).',
         reminderCompletedToast: 'Marked item as completed and archived.',
         settingsVersionLabel: 'Superagent Fleet',
+        wsExtraDirsChip: '+{count} dirs',
+        routingRouterModeAux: 'Follow DSH auxiliary (recommended)',
+        routingRouterModeCustom: 'Manual',
+        routingRouterAuxHint: 'Automatically follows DSH Settings → Models → Auxiliary Model (zero setup).',
+        routingRouterAuxBadge: 'DSH auxiliary',
+        assistantHardForgetBtn: 'Hard forget & blocklist',
+        assistantHardForgetTitle: 'Hard Forget & Recall Blocklist',
+        assistantHardForgetHint: 'Deterministically purge matching assistant memory files, deliverables, SQLite index, and block past chats from resurfacing. For everyday edits, just ask your assistant directly.',
+        assistantHardForgetPlaceholder: 'Enter keyword or phrase to completely forget (≥ 2 chars)…',
+        assistantHardForgetRunBtn: 'Forget permanently',
+        assistantHardForgetEmptyWarn: 'Please enter at least 2 characters.',
+        assistantHardForgetDoneToast: 'Forgotten "{query}" (removed {count} entries, deleted {files} files).',
+        assistantHardForgetListTitle: 'Active recall blocklist (tombstones)',
+        assistantHardForgetListEmpty: 'No active blocklist entries.',
+        assistantHardForgetUnforgetBtn: 'Unblock',
+        assistantHardForgetUnforgotToast: 'Blocklist entry removed.',
+        assistantHardForgetSessionTag: 'Session',
       },
       zh: {
         meta: { title: 'DSH轻舰队（Superagent Fleet）', description: '给 DeepSeek Harness 装上个人助理、智能调度和跨工具记忆——一个入口管完你所有的 AI 工作。' },
@@ -7671,6 +7898,23 @@ window.__ModuleLoader__.load({
         reminderSnoozedToast: '已推迟到 {due}（已同步更新待办期限）。',
         reminderCompletedToast: '已标为完成并归档。',
         settingsVersionLabel: 'DSH轻舰队（Superagent Fleet）',
+        wsExtraDirsChip: '+{count} 目录',
+        routingRouterModeAux: '跟随 DSH 辅助模型（推荐）',
+        routingRouterModeCustom: '手动指定',
+        routingRouterAuxHint: '自动跟随 DSH「设置 → 模型 → 辅助模型」，开箱即用无需单独配置。',
+        routingRouterAuxBadge: 'DSH 辅助模型',
+        assistantHardForgetBtn: '硬遗忘与屏蔽词',
+        assistantHardForgetTitle: '硬遗忘与屏蔽词安全阀',
+        assistantHardForgetHint: '确定性物理清理匹配的助理记忆、成品与检索索引，并写入防复活屏蔽词。日常增改直接跟助理说话即可，此处仅作彻底遗忘与解除误忘兜底。',
+        assistantHardForgetPlaceholder: '输入要彻底遗忘的关键词或短语（至少 2 字）…',
+        assistantHardForgetRunBtn: '彻底遗忘',
+        assistantHardForgetEmptyWarn: '请输入至少 2 个字的关键词。',
+        assistantHardForgetDoneToast: '已彻底遗忘「{query}」（清理 {count} 条记录，删除 {files} 个文件）。',
+        assistantHardForgetListTitle: '当前生效的遗忘屏蔽词与屏蔽会话',
+        assistantHardForgetListEmpty: '当前没有生效的遗忘屏蔽项。',
+        assistantHardForgetUnforgetBtn: '解除',
+        assistantHardForgetUnforgotToast: '已解除该遗忘屏蔽项。',
+        assistantHardForgetSessionTag: '屏蔽会话',
       },
     };
 

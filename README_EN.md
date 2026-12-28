@@ -5,9 +5,9 @@
 [中文文档](README.md)
 
 [![CI](https://github.com/geyonder/dsh-superagent-fleet/actions/workflows/ci.yml/badge.svg)](https://github.com/geyonder/dsh-superagent-fleet/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-v0.15.1-blue)](#quick-start)
+[![Version](https://img.shields.io/badge/version-v0.16.0-blue)](#quick-start)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](https://github.com/geyonder/dsh-superagent-fleet/blob/main/LICENSE)
-[![DSH](https://img.shields.io/badge/DSH-0.3.0%20%7C%200.2.2--rc.5%2B-success)](#quick-start)
+[![DSH](https://img.shields.io/badge/DSH-0.4.0%2B-success)](#quick-start)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-brightgreen)](#quick-start)
 [![Cross-Agent Memory](https://img.shields.io/badge/.memory%2F-DSH%20%7C%20Claude%20Code%20%7C%20Codex%20%7C%20Cursor%20%7C%20Antigravity-purple)](docs/guides/workspace-memory.md)
 
@@ -16,7 +16,7 @@
 Install the full DSH plugin on your laptop or always-on server, or pick only the standalone Markdown `.memory/` Skill if you don't use DSH:
 
 ### Option 1: Full DSH plugin
-For [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) on your laptop or always-on server — requires Node.js `24.x` (`>=24.22.3` for DSH `0.3.0`; [Getting Started (中文)](docs/guides/getting-started.md)):
+For [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH `0.4.0+`) on your laptop or always-on server — requires Node.js `^24.22.3` or `>=26.13.1` (for DSH `0.3.0`, install `dsh-superagent-fleet@0.15.1`; [Getting Started (中文)](docs/guides/getting-started.md)):
 
 ```bash
 dsh plugin --profile web add dsh-superagent-fleet
@@ -48,8 +48,8 @@ Superagent Fleet is built for **individuals (or tiny teams) juggling many parall
 
 ## Highlights
 
-1. **Quiet Personal Assistant, Real Web Alerts, Readonly Delegation & `@Bot` helpers** — backed by a 4-layer live Markdown memory (`core.md`, `active.md`, on-demand `people/`/`topics/`/`artifacts/` deliverables, and append-only `evidence/`) with full-pipeline forget support; target-driven silent organize updates active progress and knowledge cards while you're idle (**zero unread spam**, 0-token skip when nothing changed, clickable 5-run history log, core principles strictly protected); independent 0-token due-date checks, async research completion alerts, and cross-project approval/completion alerts surface through **native browser desktop notifications**, a compact one-line Launchpad reminder bar (one-click snooze/complete), and an optional zero-dep 1-line Webhook (Bark/ntfy/Feishu/WeCom/DingTalk); delegates read-only code audits into adopted repos without leaving your assistant window (DSH `0.3.0+`), and lets you `@` reusable expert folders or other projects on demand.
-2. **Smart routing, auto model selection & one screen for all projects (desktop & mobile)** — type one sentence to jump to the right project or your **🧭 Personal Assistant** (including quick one-off tasks, with temporary files isolated in `scratch/`), with per-session Model Profiles that never overwrite DSH's global default; surfaces waiting approvals, unread completions, running sessions, and per-project todos in one view.
+1. **Quiet Personal Assistant, Native Multi-Dir Vault, Real Web Alerts & Readonly Delegation** — backed by a 4-layer live Markdown memory (`core.md`, `active.md`, on-demand `people/`/`topics/`/`artifacts/` deliverables, and append-only `evidence/`) with full-pipeline forget + Settings hard-forget safety valve; mounts `[assistantDir, globalMemoryRoot]` via DSH `0.4` multi-directory `Environment` so assistant memory, deliverables, and experts are browsable in DSH's native file tree and audited in `fleet_panorama.personalMemoryRepo`; delegates past chat search natively to DSH `ctx.sessionSearch`; target-driven silent organize updates active progress while idle (**zero unread spam**, 0-token skip when nothing changed); independent 0-token alerts surface through native browser notifications, a compact Launchpad reminder bar, and an optional 1-line Webhook; delegates read-only code audits into adopted repos without leaving your assistant window.
+2. **Zero-config smart routing (via DSH `auxiliary-model`), auto model selection & one screen for all projects** — routes out of the box using DSH's shared auxiliary model (or a custom picker), jumping to the right project or your **🧭 Personal Assistant** with per-session Model Profiles that never overwrite DSH's global default; surfaces waiting approvals, unread completions, running sessions, and per-project todos in one view.
 3. **Portable `.memory/` plain-Markdown project memory** — short, line-capped Markdown files (`NOW.md` under 60 lines, plus architecture, decisions, pitfalls, timeline, and discussion archives) shared across **DSH, Claude Code, Codex, Cursor, and Antigravity**. It creates a `.memory/` folder inside your repo by default (a small, deliberate footprint so memory travels with the project), or you can pick zero-touch adopt-only mode or stealth team mode (`.git/info/exclude`).
 
 ![One-line smart routing, auto model profile, and background run demo](https://raw.githubusercontent.com/geyonder/dsh-superagent-fleet/main/docs/assets/smart-routing-demo.gif)

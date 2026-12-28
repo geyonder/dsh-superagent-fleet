@@ -11,6 +11,7 @@ import { SuperagentFleetService } from '../../host/service.js';
 import { buildToolDefinitions } from '../../host/tools.js';
 import { FleetHome, memorySimilarity, MEMORY_VERSION } from '../../host/home.js';
 import { buildRouteTable } from '../../host/routes.js';
+import { createFakeWorkspaceRegistry } from '../helpers/dsh040-fakes.mjs';
 
 const FIXED = new Date('2026-11-19T10:00:00Z');
 
@@ -23,18 +24,7 @@ async function expectCode(fn, code) {
 }
 
 function fakeRegistry(entries) {
-  return {
-    async create(p, title) {
-      const found = entries.find((e) => e.path === p);
-      if (found) return found;
-      const ws = { id: 'ws-generated', path: p, title: title ?? '', sessionIds: [] };
-      entries.push(ws);
-      return ws;
-    },
-    get(id) { return entries.find((e) => e.id === id); },
-    list() { return entries.slice(); },
-    async resolveByPath(p) { return entries.find((e) => e.path === p) ?? undefined; },
-  };
+  return createFakeWorkspaceRegistry(entries);
 }
 
 function fakeSessions({ pathFor = () => '/tmp/x', failPrompt = false, autoIdleMs = 0 } = {}) {

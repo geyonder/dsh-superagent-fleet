@@ -11,23 +11,12 @@ import path from 'node:path';
 import { SuperagentFleetService } from '../../host/service.js';
 import { buildToolDefinitions } from '../../host/tools.js';
 import { buildRouteTable } from '../../host/routes.js';
+import { createFakeWorkspaceRegistry } from '../helpers/dsh040-fakes.mjs';
 
 const FIXED = new Date('2026-11-27T12:00:00Z');
 
 function fakeRegistry(entries) {
-  let seq = 0;
-  return {
-    async create(p, title) {
-      const found = entries.find((e) => path.resolve(e.path) === path.resolve(p));
-      if (found) return found;
-      const ws = { id: `ws-gen-${++seq}`, path: p, title: title ?? path.basename(p), sessionIds: [] };
-      entries.push(ws);
-      return ws;
-    },
-    get(id) { return entries.find((e) => e.id === id); },
-    list() { return entries.slice(); },
-    async resolveByPath(p) { return entries.find((e) => path.resolve(e.path) === path.resolve(p)) ?? undefined; },
-  };
+  return createFakeWorkspaceRegistry(entries);
 }
 
 function fakeSessions(registry) {
@@ -94,7 +83,8 @@ function fakeSessions(registry) {
     async create(request) {
       const sessionId = request.sessionId ?? `session-${String(++seq).padStart(3, '0')}`;
       const ws = request.workspaceId ? registry.get(request.workspaceId) : null;
-      const cwd = request.cwd ?? ws?.path ?? '/tmp/unknown';
+      const wsPath = ws ? registry.environments.mainDirectory(ws.defaultEnvironmentId) : null;
+      const cwd = request.cwd ?? wsPath ?? '/tmp/unknown';
       const entry = {
         sessionId,
         cwd,

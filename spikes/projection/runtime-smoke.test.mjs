@@ -85,23 +85,24 @@ function isPrereleaseAtLeast(pre, floor) {
   return true; // 与下限完全相等也算通过
 }
 
+// 版本验收区间：>= 0.2.2-rc.2 且 < 0.5.0（兼容 DSH 0.2.2-rc.2 至 0.4.x）。
 function isAcceptedDshVersion(version) {
   const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*))?$/.exec(version);
   if (!match) return false;
   const [, major, minor, patch, pre] = match;
   const [M, m, p] = [major, minor, patch].map(Number);
-  if (M >= 1 || m >= 4) return false; // 上限：必须小于 0.4.0
+  if (M >= 1 || m >= 5) return false; // 上限：必须小于 0.5.0
   if (M === 0 && m === 2 && p === 2) {
     return pre === undefined ? true : isPrereleaseAtLeast(pre, ['rc', '2']);
   }
-  return M === 0 && ((m === 2 && p > 2) || m === 3); // 0.2.3+ 及 0.3.x
+  return M === 0 && ((m === 2 && p > 2) || m === 3 || m === 4); // 0.2.3+、0.3.x 及 0.4.x
 }
 
 test('installed exports execute full and checkpoint-tail restore in an isolated Context', async (t) => {
   const runtime = await loadDshRuntime();
   assert.ok(
     isAcceptedDshVersion(runtime.packageJson.version),
-    `DSH runtime 版本不在验收区间（要求 >= 0.2.2-rc.2 且 < 0.4.0）：${runtime.packageJson.version}`,
+    `DSH runtime 版本不在验收区间（要求 >= 0.2.2-rc.2 且 < 0.5.0）：${runtime.packageJson.version}`,
   );
   assert.deepEqual(runtime.exports.sort(), ['SessionProjectionRegistry', 'default']);
   assert.strictEqual(runtime.defaultExport, runtime.SessionProjectionRegistry);

@@ -14,20 +14,37 @@ import { SuperagentFleetService } from '../../host/service.js';
 import { SessionAdapter } from '../../host/sessions.js';
 import { buildToolDefinitions } from '../../host/tools.js';
 import { buildRouteTable } from '../../host/routes.js';
+import { createFakeSessionSearch, createFakeWorkspaceRegistry } from '../helpers/dsh040-fakes.mjs';
+
+function extractSurfaceText(events = []) {
+  const parts = [];
+  for (const ev of events) {
+    if (ev?.type === 'user/message') {
+      for (const blk of ev.data?.content ?? []) {
+        if (blk?.type === 'text' && blk.text) parts.push(blk.text);
+      }
+    } else if (ev?.type === 'assistant/message') {
+      for (const blk of ev.data?.message?.content ?? []) {
+        if (blk?.type === 'text' && blk.text) parts.push(blk.text);
+      }
+    }
+  }
+  return parts.join('\n');
+}
 
 function createRecallTestRuntime({ workspaces = [], sessions = [], surfaceById = {}, eventsById = {}, disableNativeSearch = true } = {}) {
-  const registryList = workspaces.map((w) => ({ ...w, sessionIds: [...(w.sessionIds ?? [])] }));
-  const workspaceRegistry = {
-    list: () => registryList.map((w) => ({ ...w })),
-    get: (id) => registryList.find((w) => w.id === id) ?? null,
-    async create(dir, title) {
-      const existing = registryList.find((w) => path.resolve(w.path) === path.resolve(dir));
-      if (existing) return existing;
-      const ws = { id: `ws-${registryList.length + 1}`, path: dir, title: title || path.basename(dir), sessionIds: [] };
-      registryList.push(ws);
-      return ws;
-    },
-  };
+  const workspaceRegistry = createFakeWorkspaceRegistry(workspaces);
+  const sessionSearch = createFakeSessionSearch({
+    sessions: sessions.map((s) => ({
+      sessionId: s.sessionId,
+      cwd: s.cwd,
+      title: s.title,
+      origin: s.origin ?? null,
+      createdAt: s.createdAtMs ?? s.updatedAtMs ?? 0,
+      updatedAtMs: s.updatedAtMs ?? 0,
+      text: extractSurfaceText(surfaceById[s.sessionId] ?? eventsById[s.sessionId] ?? []),
+    })),
+  });
 
   const sessionQueryService = disableNativeSearch === null ? null : {
     async listSessions() {
@@ -73,6 +90,8 @@ function createRecallTestRuntime({ workspaces = [], sessions = [], surfaceById =
     reflect: {
       get(name) {
         if (name === 'sessionQuery') return sessionQueryService;
+        if (name === 'sessionSearch') return sessionSearch;
+        if (name === 'modelController') return { async catalog() { return { groups: [], default: null }; } };
         return null;
       },
     },
@@ -98,7 +117,7 @@ function createRecallTestRuntime({ workspaces = [], sessions = [], surfaceById =
     workspaceRegistry,
   };
 
-  return { ctx, workspaceRegistry };
+  return { ctx, workspaceRegistry, sessionSearch };
 }
 
 test('v0.11.0 上下文隔离与冷启动弹性检测（fleet-assistant-briefing vs router-directory）', async (t) => {
@@ -113,6 +132,7 @@ test('v0.11.0 上下文隔离与冷启动弹性检测（fleet-assistant-briefing
     controlRoot,
     workspaceRegistry: rt.workspaceRegistry,
     sessions: new SessionAdapter(rt.ctx),
+    getSessionSearch: () => rt.sessionSearch,
     now: () => new Date('2026-12-14T20:00:00Z'),
   });
   t.after(async () => {
@@ -215,6 +235,7 @@ test('v0.11.0 fleet_recall 跨库与跨会话全文检索（含 DSH 0.3.0 openAt
     controlRoot,
     workspaceRegistry: rt.workspaceRegistry,
     sessions: new SessionAdapter(rt.ctx),
+    getSessionSearch: () => rt.sessionSearch,
     now: () => new Date('2026-12-14T20:00:00Z'),
   });
   t.after(async () => {
@@ -302,6 +323,7 @@ test('v0.11.0 建档证据聚合、水位游标推进与 0.2.2 回退兼容', as
     controlRoot,
     workspaceRegistry: rt.workspaceRegistry,
     sessions: new SessionAdapter(rt.ctx),
+    getSessionSearch: () => rt.sessionSearch,
     now: () => new Date('2026-12-14T20:00:00Z'),
   });
   t.after(async () => {
@@ -361,6 +383,7 @@ test('v0.11.0 放宽版 fleet_workspace_memory_read：无 .memory/ 项目可读 
     controlRoot,
     workspaceRegistry: rt.workspaceRegistry,
     sessions: new SessionAdapter(rt.ctx),
+    getSessionSearch: () => rt.sessionSearch,
   });
   t.after(async () => {
     await service.closeRecallIndex();
@@ -427,6 +450,7 @@ test('v0.11.0 模板升级 v1→v2（含诤友协议）、panelHome 助理字段
     controlRoot,
     workspaceRegistry: rt.workspaceRegistry,
     sessions: new SessionAdapter(rt.ctx),
+    getSessionSearch: () => rt.sessionSearch,
   });
   t.after(async () => {
     await service.closeRecallIndex();
@@ -491,6 +515,7 @@ test('v0.11.1 bootstrap_digest 发生截断时显式返回 truncated 与 truncat
     controlRoot,
     workspaceRegistry: rt.workspaceRegistry,
     sessions: new SessionAdapter(rt.ctx),
+    getSessionSearch: () => rt.sessionSearch,
     now: () => new Date('2026-12-14T20:00:00Z'),
   });
   t.after(async () => {

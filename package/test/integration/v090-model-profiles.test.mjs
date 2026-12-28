@@ -17,22 +17,12 @@ import {
   SuperagentFleetService,
   resolveEffectiveSessionModel,
 } from '../../host/service.js';
+import { createFakeWorkspaceRegistry } from '../helpers/dsh040-fakes.mjs';
 
 const FIXED = new Date('2026-12-10T10:00:00Z');
 
 function makeFakeRegistry(entries) {
-  return {
-    async create(p, title) {
-      const found = entries.find((e) => e.path === p);
-      if (found) return found;
-      const ws = { id: `ws-gen-${entries.length + 1}`, path: p, title: title ?? '', sessionIds: [] };
-      entries.push(ws);
-      return ws;
-    },
-    get(id) { return entries.find((e) => e.id === id); },
-    list() { return entries.slice(); },
-    async resolveByPath(p) { return entries.find((e) => e.path === p) ?? undefined; },
-  };
+  return createFakeWorkspaceRegistry(entries);
 }
 
 function makeFakeSessions(pathFor) {

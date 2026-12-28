@@ -11,6 +11,7 @@ import { SuperagentFleetService } from '../../host/service.js';
 import { buildToolDefinitions } from '../../host/tools.js';
 import { buildRouteTable } from '../../host/routes.js';
 import { detectSecret } from '../../host/home.js';
+import { createFakeWorkspaceRegistry } from '../helpers/dsh040-fakes.mjs';
 
 const FIXED = new Date('2026-11-19T10:00:00Z');
 
@@ -22,19 +23,7 @@ async function expectCode(fn, code) {
 }
 
 function fakeRegistry(entries) {
-  let seq = 0;
-  return {
-    async create(p, title) {
-      const found = entries.find((e) => e.path === p);
-      if (found) return found;
-      const ws = { id: `ws-generated-${++seq}`, path: p, title: title ?? '', sessionIds: [] };
-      entries.push(ws);
-      return ws;
-    },
-    get(id) { return entries.find((e) => e.id === id); },
-    list() { return entries.slice(); },
-    async resolveByPath(p) { return entries.find((e) => e.path === p) ?? undefined; },
-  };
+  return createFakeWorkspaceRegistry(entries);
 }
 
 function fakeSessions({ pathFor = () => '/tmp/x' } = {}) {
@@ -79,7 +68,12 @@ async function setup(t) {
   const wsA = path.join(scratch, 'proj-a');
   await mkdir(wsA, { recursive: true });
   const registry = fakeRegistry([{ id: 'proj-a', path: wsA, title: 'proj-a', sessionIds: [] }]);
-  const sessions = fakeSessions({ pathFor: (id) => registry.get(id)?.path ?? wsA });
+  const sessions = fakeSessions({
+    pathFor: (id) => {
+      const w = registry.get(id);
+      return w ? registry.environments.mainDirectory(w.defaultEnvironmentId) : wsA;
+    },
+  });
   const service = new SuperagentFleetService({
     controlRoot: path.join(scratch, 'fleet-home'),
     workspaceRegistry: registry,

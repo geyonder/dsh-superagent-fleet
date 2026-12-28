@@ -15,14 +15,9 @@ import path from 'node:path';
 import { SuperagentFleetService } from '../../host/service.js';
 import { buildRouteTable } from '../../host/routes.js';
 import { buildWebhookRequest, detectWebhookProvider } from '../../host/assistant-notifier.js';
+import { createFakeWorkspaceRegistry } from '../helpers/dsh040-fakes.mjs';
 
-function createFakeWorkspaceRegistry(initial = []) {
-  const list = [...initial];
-  return {
-    list: () => list.map((w) => ({ ...w })),
-    add(ws) { list.push(ws); },
-  };
-}
+// createFakeWorkspaceRegistry imported from ../helpers/dsh040-fakes.mjs
 
 function createStep3Env(root, { initialSessions = [], fetchImpl = null, subagents = null, startIso = '2026-12-26T10:00:00.000Z' } = {}) {
   let nowMs = Date.parse(startIso);

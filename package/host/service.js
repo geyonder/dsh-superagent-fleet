@@ -42,6 +42,12 @@ import { AssistantMemoryStore } from './assistant-memory.js';
 import { AssistantDelegationManager } from './assistant-delegation.js';
 import { AssistantNotifier } from './assistant-notifier.js';
 import {
+  ensureWorkspaceExtraDirs,
+  resolveAuxiliaryModelSlot,
+  resolveWorkspaceEnvironment,
+  resolveWorkspaceMainDir,
+} from './dsh-adapter.js';
+import {
   FleetServiceError,
   atomicWriteAbs,
   canonicalize,
@@ -493,7 +499,19 @@ function extractAssistantText(data) {
 }
 
 export class SuperagentFleetService {
-  constructor({ controlRoot, sessions, now, workspaceRegistry, getSchedule, getLlm, getSubagents, pulseGitRunner, fetchImpl } = {}) {
+  constructor({
+    controlRoot,
+    sessions,
+    now,
+    workspaceRegistry,
+    getSchedule,
+    getLlm,
+    getSubagents,
+    getAuxiliaryModel,
+    getSessionSearch,
+    pulseGitRunner,
+    fetchImpl,
+  } = {}) {
     if (controlRoot !== undefined && (typeof controlRoot !== 'string' || !path.isAbsolute(controlRoot))) {
       throw new FleetServiceError('INVALID_INPUT', 'controlRoot must be an absolute path when provided');
     }
@@ -503,6 +521,8 @@ export class SuperagentFleetService {
     this.getSchedule = typeof getSchedule === 'function' ? getSchedule : null;
     this.getLlm = typeof getLlm === 'function' ? getLlm : null;
     this.getSubagents = typeof getSubagents === 'function' ? getSubagents : null;
+    this.getAuxiliaryModel = typeof getAuxiliaryModel === 'function' ? getAuxiliaryModel : null;
+    this.getSessionSearch = typeof getSessionSearch === 'function' ? getSessionSearch : null;
     this.sessions = sessions ?? null;
     this.now = now ?? (() => new Date());
     this.#routerDirectoryCache = { text: '', updatedAt: 0 };
@@ -592,6 +612,10 @@ export class SuperagentFleetService {
     return typeof sessionId === 'string' && this.#internalSessionIds.has(sessionId);
   }
 
+  listInternalSessionIds() {
+    return [...this.#internalSessionIds];
+  }
+
   async readSessionSummaryCached(sessionId) {
     if (!this.sessions || typeof this.sessions.events !== 'function' || !sessionId) return null;
     const nowMs = this.now().getTime();
@@ -636,11 +660,32 @@ export class SuperagentFleetService {
       fleetWorkspace = await this.workspaceRegistry.create(this.controlRoot, 'superagent-fleet');
     }
 
+    const settings = await this.home.readSettings();
+    const controlCanon = this.#canonicalControlRoot();
+    const globalMemoryCanon = path.resolve(this.home.effectiveGlobalMemoryRoot(settings));
+    const assistantCanon = path.resolve(this.home.effectiveAssistantPath(settings));
+    const sandboxCanon = path.resolve(this.home.effectiveSandboxPath(settings));
+    const expertsBase = path.resolve(globalMemoryCanon, 'experts');
+
     const discovered = await this.listDiscoveredWorkspaces();
     const projectBots = [];
     for (const ws of discovered) {
       if (ws.source !== 'dsh') continue;
       if (fleetWorkspace && ws.id === fleetWorkspace.id) continue;
+      if (ws.path) {
+        const wsCanon = path.resolve(ws.path);
+        if (
+          wsCanon === controlCanon
+          || wsCanon === globalMemoryCanon
+          || wsCanon === sandboxCanon
+          || wsCanon === assistantCanon
+          || wsCanon.startsWith(assistantCanon + path.sep)
+          || wsCanon === expertsBase
+          || wsCanon.startsWith(expertsBase + path.sep)
+        ) {
+          continue;
+        }
+      }
       let extractedDesc = '';
       if (ws.path && existsSync(ws.path)) {
         const prof = await extractWorkspaceRoutingProfile(ws.path).catch(() => ({ summary: null }));
@@ -693,18 +738,22 @@ export class SuperagentFleetService {
     const items = [];
     if (this.workspaceRegistry && typeof this.workspaceRegistry.list === 'function') {
       for (const ws of this.workspaceRegistry.list()) {
+        const env = resolveWorkspaceEnvironment(this.workspaceRegistry, ws);
+        const wsPath = env.mainDir;
         const adopted = settings.adoptedWorkspaces[ws.id] ?? null;
         const projBot = (adopted?.projectBotId ? botById.get(adopted.projectBotId) : null)
           ?? projectBotByWsId.get(ws.id)
           ?? null;
-        const memStatus = quickWorkspaceMemoryStatus(ws.path);
+        const memStatus = quickWorkspaceMemoryStatus(wsPath);
         const routingProfile = isDefaultProjectBotDescription(projBot?.description) ? '' : String(projBot.description).trim();
         const wsRouting = settings.modelRouting?.workspaceRouting?.[ws.id] ?? null;
         const wsTier = settings.modelRouting?.workspaceTiers?.[ws.id] ?? null;
         const wsModel = settings.modelRouting?.workspaceModels?.[ws.id] ?? null;
         items.push({
           id: ws.id,
-          path: ws.path,
+          path: wsPath,
+          extraDirs: env.extraDirs,
+          environmentId: env.environmentId,
           title: ws.title,
           sessionCount: Array.isArray(ws.sessionIds) ? ws.sessionIds.length : 0,
           source: 'dsh',
@@ -1267,8 +1316,10 @@ export class SuperagentFleetService {
   async #listUserWorkspaces(settings) {
     const controlCanon = this.#canonicalControlRoot();
     const sandboxCanon = path.resolve(this.home.effectiveSandboxPath(settings));
+    const globalMemoryRoot = this.home.effectiveGlobalMemoryRoot(settings);
+    const globalMemoryCanon = path.resolve(globalMemoryRoot);
     const assistantCanon = path.resolve(this.home.effectiveAssistantPath(settings));
-    const expertsBase = path.resolve(this.home.effectiveGlobalMemoryRoot(settings), 'experts');
+    const expertsBase = path.resolve(globalMemoryRoot, 'experts');
     const ignoredSet = new Set((settings.ignoredWorkspacePaths ?? []).map((p) => path.resolve(String(p))));
     const bots = await this.home.listBots().catch(() => []);
     const expertPaths = new Set();
@@ -1280,7 +1331,7 @@ export class SuperagentFleetService {
     return discovered.filter((w) => {
       if (w.source !== 'dsh' || !w.path) return false;
       const p = path.resolve(w.path);
-      if (p === controlCanon || p === sandboxCanon) return false;
+      if (p === controlCanon || p === sandboxCanon || p === globalMemoryCanon) return false;
       if (p === assistantCanon || p.startsWith(assistantCanon + path.sep)) return false;
       if (p === expertsBase || p.startsWith(expertsBase + path.sep)) return false;
       if (expertPaths.has(p)) return false;
@@ -1296,8 +1347,13 @@ export class SuperagentFleetService {
 
   async #ensureAssistantWorkspace(settings) {
     const assistantPath = this.home.effectiveAssistantPath(settings);
+    const globalMemoryRoot = this.home.effectiveGlobalMemoryRoot(settings);
     await this.home.ensureAssistantScaffold({
-      agentsText: assistantAgentsDoc({ assistantDir: assistantPath, controlDir: this.controlRoot }),
+      agentsText: assistantAgentsDoc({
+        assistantDir: assistantPath,
+        globalMemoryRoot,
+        controlDir: this.controlRoot,
+      }),
       seedDocs: assistantMemorySeedDocs(),
       version: ASSISTANT_AGENTS_DOC_VERSION,
       settings,
@@ -1305,9 +1361,14 @@ export class SuperagentFleetService {
     this.#assistantRootCache = path.resolve(assistantPath);
     if (this.workspaceRegistry && typeof this.workspaceRegistry.create === 'function') {
       const ws = await this.workspaceRegistry.create(assistantPath, 'fleet-assistant');
+      // DSH 0.4 多目录 Environment：幂等将完整个人知识库根目录（globalMemoryRoot）挂为助理附加目录，
+      // 保留用户自行添加的其他目录，让助理原生具备完整知识库读写/Git 能力并在侧边栏直接可见。
+      const envRes = await ensureWorkspaceExtraDirs(this.workspaceRegistry, ws, [globalMemoryRoot]).catch(() => null);
+      const mainDir = envRes?.mainDir ?? resolveWorkspaceMainDir(this.workspaceRegistry, ws) ?? assistantPath;
       return {
         id: ws.id,
-        path: ws.path ?? assistantPath,
+        path: mainDir,
+        extraDirs: envRes?.extraDirs ?? [],
         title: '个人助理',
         isSandbox: false,
         isAssistant: true,
@@ -1323,12 +1384,45 @@ export class SuperagentFleetService {
       const ws = await this.workspaceRegistry.create(sandboxPath, 'fleet-sandbox');
       return {
         id: ws.id,
-        path: ws.path ?? sandboxPath,
+        path: resolveWorkspaceMainDir(this.workspaceRegistry, ws) ?? sandboxPath,
         title: ws.title || 'fleet-sandbox',
         isSandbox: true,
       };
     }
     throw new FleetServiceError('SANDBOX_UNAVAILABLE', '当前环境不支持注册统一沙箱工作区');
+  }
+
+  async resolveEffectiveRouterModel(settings = null, { catalog = undefined } = {}) {
+    const cur = settings ?? await this.home.readSettings();
+    const mr = cur.modelRouting ?? {};
+    const mode = mr.routerModelMode === 'custom' ? 'custom' : 'auxiliary';
+    if (mode === 'custom' && mr.routerModel?.provider && mr.routerModel?.model) {
+      return {
+        slot: mr.routerModel,
+        source: 'custom',
+        mode: 'custom',
+      };
+    }
+    const cat = catalog !== undefined
+      ? catalog
+      : ((this.sessions && typeof this.sessions.modelCatalog === 'function')
+        ? await this.sessions.modelCatalog().catch(() => null)
+        : null);
+    const aux = this.getAuxiliaryModel ? this.getAuxiliaryModel() : null;
+    const fallbackSlot = (mr.routerModel?.provider && mr.routerModel?.model)
+      ? mr.routerModel
+      : (cat?.default?.provider && cat?.default?.model ? cat.default : null);
+    const resolved = resolveAuxiliaryModelSlot({
+      auxiliaryModel: aux,
+      catalog: cat,
+      fallbackSlot,
+    });
+    return {
+      slot: resolved.slot,
+      source: resolved.source,
+      mode: 'auxiliary',
+      auxiliaryMode: resolved.mode,
+    };
   }
 
   #toRouterDirectoryEntries(userWorkspaces) {
@@ -1532,12 +1626,8 @@ export class SuperagentFleetService {
       let routerProviderCode = null;
 
       if (llm && typeof llm.prepareCall === 'function') {
-        const routerSlot = mr.routerModel;
-        let routeModel = routerSlot?.provider && routerSlot?.model ? routerSlot : null;
-        if (!routeModel && this.sessions && typeof this.sessions.modelCatalog === 'function') {
-          const cat = await this.sessions.modelCatalog().catch(() => null);
-          if (cat?.default?.provider && cat?.default?.model) routeModel = cat.default;
-        }
+        const resolvedRouter = await this.resolveEffectiveRouterModel(settings);
+        const routeModel = resolvedRouter.slot;
         if (routeModel) {
           try {
             const profilesSnapshot = activeProfiles.slice();
@@ -1699,14 +1789,8 @@ export class SuperagentFleetService {
     let routerProviderCode = null;
 
     if (llm && typeof llm.prepareCall === 'function') {
-      const routerSlot = mr.routerModel;
-      let routeModel = routerSlot?.provider && routerSlot?.model ? routerSlot : null;
-      if (!routeModel && this.sessions && typeof this.sessions.modelCatalog === 'function') {
-        const cat = await this.sessions.modelCatalog().catch(() => null);
-        if (cat?.default?.provider && cat?.default?.model) {
-          routeModel = cat.default;
-        }
-      }
+      const resolvedRouter = await this.resolveEffectiveRouterModel(settings);
+      const routeModel = resolvedRouter.slot;
 
       if (routeModel) {
         try {
@@ -1878,17 +1962,20 @@ export class SuperagentFleetService {
       ? await this.sessions.modelCatalog().catch(() => null)
       : null;
     const settings = await this.home.readSettings();
-    const effectiveRouterModel = (settings.modelRouting?.routerModel?.provider && settings.modelRouting?.routerModel?.model)
-      ? settings.modelRouting.routerModel
-      : (catalog?.default ?? null);
+    const resolvedRouter = await this.resolveEffectiveRouterModel(settings, { catalog });
+    const auxiliaryAvailable = Boolean(this.getAuxiliaryModel && this.getAuxiliaryModel());
     return {
       ok: true,
       llmAvailable,
       selectModelAvailable,
+      auxiliaryAvailable,
       catalog,
       modelRouting: settings.modelRouting,
       assistant: settings.assistant,
-      effectiveRouterModel,
+      routerModelMode: resolvedRouter.mode,
+      resolvedRouterModel: resolvedRouter.slot,
+      routerModelSource: resolvedRouter.source,
+      effectiveRouterModel: resolvedRouter.slot,
       lastDiagnostic: this.#lastRouterDiagnostic,
       routingRules: settings.routingRules,
     };
@@ -2405,10 +2492,15 @@ export class SuperagentFleetService {
       }
     }
 
+    const personalMemoryRepo = home.personalMemoryRepo
+      ?? await pulseOps.collectPersonalMemoryRepoPulse(this, this.#pulseState.git).catch(() => null);
+
     return {
       ok: true,
       activeSessions: home.activeSessions,
       projects,
+      personalMemoryRepo,
+      globalMemoryRoot: home.globalMemoryRoot,
       suggestions: home.suggestions,
       assistant: home.assistant,
       assistantWorkspacePath: home.assistantWorkspacePath,
@@ -2460,7 +2552,11 @@ export class SuperagentFleetService {
 
     if (isAssistantTarget) {
       await this.home.ensureAssistantScaffold({
-        agentsText: assistantAgentsDoc({ assistantDir: assistantPath, controlDir: this.controlRoot }),
+        agentsText: assistantAgentsDoc({
+          assistantDir: assistantPath,
+          globalMemoryRoot: this.home.effectiveGlobalMemoryRoot(settings),
+          controlDir: this.controlRoot,
+        }),
         seedDocs: assistantMemorySeedDocs(),
         version: ASSISTANT_AGENTS_DOC_VERSION,
         settings,
@@ -2773,7 +2869,11 @@ export class SuperagentFleetService {
 
   #fleetWorkspaceId() {
     if (!this.workspaceRegistry || typeof this.workspaceRegistry.list !== 'function') return null;
-    const found = this.workspaceRegistry.list().find((w) => path.resolve(w.path) === this.#canonicalControlRoot());
+    const canon = this.#canonicalControlRoot();
+    const found = this.workspaceRegistry.list().find((w) => {
+      const mainDir = resolveWorkspaceMainDir(this.workspaceRegistry, w);
+      return Boolean(mainDir && path.resolve(mainDir) === canon);
+    });
     return found?.id ?? null;
   }
 
@@ -2805,7 +2905,8 @@ export class SuperagentFleetService {
     }
     if (this.workspaceRegistry && typeof this.workspaceRegistry.list === 'function') {
       for (const ws of this.workspaceRegistry.list()) {
-        if (ws?.path && path.resolve(ws.path) === normCwd) {
+        const env = resolveWorkspaceEnvironment(this.workspaceRegistry, ws);
+        if (env.allDirs.some((d) => path.resolve(d) === normCwd)) {
           return { workspaceId: ws.id, isSandbox: false, isAssistant: false };
         }
       }
@@ -2845,7 +2946,11 @@ export class SuperagentFleetService {
       const { workspaceId, isSandbox, isAssistant } = this.#resolveWorkspaceForCwd(info.cwd, settings);
       if (isAssistant) {
         await this.home.ensureAssistantScaffold({
-          agentsText: assistantAgentsDoc({ assistantDir: this.home.effectiveAssistantPath(settings), controlDir: this.controlRoot }),
+          agentsText: assistantAgentsDoc({
+            assistantDir: this.home.effectiveAssistantPath(settings),
+            globalMemoryRoot: this.home.effectiveGlobalMemoryRoot(settings),
+            controlDir: this.controlRoot,
+          }),
           seedDocs: assistantMemorySeedDocs(),
           version: ASSISTANT_AGENTS_DOC_VERSION,
           settings,
@@ -3105,6 +3210,35 @@ export class SuperagentFleetService {
     return this.#assistantMemory.forget(opts);
   }
 
+  async listForgottenAssistantMemory() {
+    const data = await this.#assistantMemory.forgottenStore.list();
+    return { ok: true, ...data };
+  }
+
+  async unforgetAssistantMemory({ id, kind = 'term', userConfirmed = false } = {}) {
+    if (userConfirmed !== true) {
+      throw new FleetServiceError('CONFIRMATION_REQUIRED', '解除遗忘屏蔽项需要 userConfirmed: true');
+    }
+    const cleanId = typeof id === 'string' ? id.trim() : '';
+    if (!cleanId) {
+      throw new FleetServiceError('INVALID_INPUT', 'id is required');
+    }
+    const store = this.#assistantMemory.forgottenStore;
+    let removed = false;
+    if (kind === 'session') {
+      removed = await store.removeSessionId(cleanId);
+    } else if (kind === 'term') {
+      removed = await store.removeTerm(cleanId);
+    } else {
+      throw new FleetServiceError('INVALID_INPUT', 'kind must be term or session');
+    }
+    if (removed) {
+      await this.#recallIndex.syncSources().catch(() => {});
+    }
+    const data = await store.list();
+    return { ok: true, removed, ...data };
+  }
+
   appendAssistantPausedIdeas(items, opts = {}) {
     return this.#assistantMemory.appendPausedIdeas(items, opts);
   }
@@ -3202,10 +3336,14 @@ export class SuperagentFleetService {
       }
       for (const ws of discovered) {
         if (ws.adopted && ws.path) {
-          allowedCwdMeta.set(path.resolve(ws.path), {
+          const info = {
             workspaceId: ws.id,
             workspaceName: ws.title || path.basename(ws.path),
-          });
+          };
+          allowedCwdMeta.set(path.resolve(ws.path), info);
+          for (const extra of ws.extraDirs ?? []) {
+            if (extra) allowedCwdMeta.set(path.resolve(extra), info);
+          }
         }
       }
       for (const bot of await this.home.listBots().catch(() => [])) {

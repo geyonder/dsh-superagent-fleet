@@ -9,6 +9,7 @@ import { SuperagentFleetService } from '../../host/service.js';
 import { SessionAdapter } from '../../host/sessions.js';
 import { buildRouteTable } from '../../host/routes.js';
 import { ASSISTANT_SEED_MARKER, assistantAgentsDoc, assistantMemorySeedDocs } from '../../host/templates.js';
+import { createFakeWorkspaceRegistry } from '../helpers/dsh040-fakes.mjs';
 
 function localIso(year, month, day, hour, minute = 0, second = 0) {
   return new Date(year, month - 1, day, hour, minute, second).toISOString();
@@ -24,19 +25,7 @@ function createDreamTestEnv({
   let currentNowMs = Date.parse(nowIso);
   const launchedPrompts = [];
   const createdSessions = [];
-  const registryList = workspaces.map((w) => ({ ...w, sessionIds: [...(w.sessionIds ?? [])] }));
-
-  const workspaceRegistry = {
-    list: () => registryList.map((w) => ({ ...w })),
-    get: (id) => registryList.find((w) => w.id === id) ?? null,
-    async create(dir, title) {
-      const existing = registryList.find((w) => path.resolve(w.path) === path.resolve(dir));
-      if (existing) return existing;
-      const ws = { id: `ws-${registryList.length + 1}`, path: dir, title: title || path.basename(dir), sessionIds: [] };
-      registryList.push(ws);
-      return ws;
-    },
-  };
+  const workspaceRegistry = createFakeWorkspaceRegistry(workspaces);
 
   const sessionQueryService = {
     async listSessions() {

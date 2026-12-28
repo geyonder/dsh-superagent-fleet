@@ -598,6 +598,42 @@ export class AssistantForgottenStore {
     return run;
   }
 
+  async list() {
+    const data = await this.load();
+    return {
+      terms: data.terms.map((t) => ({ ...t })),
+      sessionIds: data.sessionIds.map((s) => ({ ...s })),
+    };
+  }
+
+  async removeTerm(id) {
+    const targetId = String(id ?? '').trim();
+    if (!targetId) return false;
+    const run = this.#writeQueue.then(async () => {
+      const data = await this.load();
+      const nextTerms = data.terms.filter((t) => t.id !== targetId);
+      if (nextTerms.length === data.terms.length) return false;
+      await this.#save({ ...data, terms: nextTerms });
+      return true;
+    });
+    this.#writeQueue = run.catch(() => false);
+    return run;
+  }
+
+  async removeSessionId(id) {
+    const targetId = String(id ?? '').trim();
+    if (!targetId) return false;
+    const run = this.#writeQueue.then(async () => {
+      const data = await this.load();
+      const nextSessions = data.sessionIds.filter((s) => s.id !== targetId && s.sessionId !== targetId);
+      if (nextSessions.length === data.sessionIds.length) return false;
+      await this.#save({ ...data, sessionIds: nextSessions });
+      return true;
+    });
+    this.#writeQueue = run.catch(() => false);
+    return run;
+  }
+
   matchesTextSync(text, snapshot = null) {
     const data = snapshot ?? this.#cache;
     if (!data || !Array.isArray(data.terms) || data.terms.length === 0) return false;

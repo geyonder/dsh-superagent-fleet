@@ -10,22 +10,12 @@ import path from 'node:path';
 
 import { SuperagentFleetService } from '../../host/service.js';
 import { collectWorkspaceFacts, runPulseCollection, countPorcelainLines, selfObservationPrefix, classifyGitFailure } from '../../host/pulse.js';
+import { createFakeWorkspaceRegistry } from '../helpers/dsh040-fakes.mjs';
 
 const FIXED = new Date('2026-11-21T10:00:00Z');
 
 function fakeRegistry(entries) {
-  return {
-    async create(p, title) {
-      const found = entries.find((e) => e.path === p);
-      if (found) return found;
-      const ws = { id: 'ws-generated', path: p, title: title ?? '', sessionIds: [] };
-      entries.push(ws);
-      return ws;
-    },
-    get(id) { return entries.find((e) => e.id === id); },
-    list() { return entries.slice(); },
-    async resolveByPath(p) { return entries.find((e) => e.path === p) ?? undefined; },
-  };
+  return createFakeWorkspaceRegistry(entries);
 }
 
 function fakeSessions({ pathFor = () => '/tmp/x' } = {}) {
