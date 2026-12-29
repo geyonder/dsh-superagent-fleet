@@ -47,8 +47,10 @@ function createFakeLlm(respondFn) {
 
 function createFakeSessions(catalog) {
   const policies = new Map();
+  const sandboxModes = new Map();
   return {
     policies,
+    sandboxModes,
     list: async () => [],
     listSessionsForRecall: async () => [],
     modelCatalog: async () => catalog ?? {
@@ -57,6 +59,9 @@ function createFakeSessions(catalog) {
     },
     setApprovalPolicy: (sessionId, policy) => {
       policies.set(sessionId, policy);
+    },
+    setSandboxMode: (sessionId, mode) => {
+      sandboxModes.set(sessionId, mode);
     },
   };
 }
@@ -350,9 +355,10 @@ test('v0.14.0 只读跨项目委托：硬守卫拦截写与敏感路径、未接
     const activeChildId = startedSpecs[1].childId;
     assert.equal(service.isManagedReadonlyDelegationAgent(activeChildId), true);
 
-    // 模拟 agent/created 回调自动设 approval/policy = 'never'
+    // 模拟 agent/created 回调自动设 sandbox/mode = 'read-only' 与 approval/policy = 'never'
     const createdRes = await service.handleAgentCreated({ agent: { id: activeChildId }, source: 'startup' });
     assert.equal(createdRes.reason, 'readonly-delegation');
+    assert.equal(sessions.sandboxModes.get(activeChildId), 'read-only');
     assert.equal(sessions.policies.get(activeChildId), 'never');
 
     // 验证只读守卫放行允许的工具，拒绝 bash/write/str_replace_editor/fleet_jump 及 .env 敏感路径
@@ -407,8 +413,30 @@ test('v0.14.0 只读跨项目委托：硬守卫拦截写与敏感路径、未接
     assert.equal(unsupported.ok, false);
     assert.equal(unsupported.code, 'DELEGATION_UNSUPPORTED');
 
+    // 6. 缺少 ctx.tools.guard 时 fail-closed 拒绝启动委托，防止无守卫裸奔
+    const unguardedService = new SuperagentFleetService({
+      controlRoot: path.join(root, 'control-unguarded'),
+      workspaceRegistry: createFakeWorkspaceRegistry([{ id: 'ws-adopted', path: adoptedRepo, title: 'AdoptedApp' }]),
+      sessions: createFakeSessions(),
+      getSubagents: () => subagents,
+      readonlyGuardInstalled: false,
+    });
+    await unguardedService.home.ensureSkeleton();
+    await unguardedService.adoptWorkspace({ workspaceId: 'ws-adopted', userConfirmed: true });
+    const unguardedRes = await unguardedService.delegateReadonlyTask({ workspaceId: 'ws-adopted', task: '查源码', parentAgent });
+    assert.equal(unguardedRes.ok, false);
+    assert.equal(unguardedRes.code, 'DELEGATION_UNSUPPORTED');
+
+    // 7. 内部只读摘要会话（空工具白名单）拒绝所有工具调用并在解除注册后恢复
+    service.registerReadonlyBackgroundSession('internal-advisor-1', { kind: 'internal-advisor', allowlist: new Set(), maxToolCalls: 0 });
+    assert.match(service.checkReadonlyDelegationToolCall({ agent: { id: 'internal-advisor-1' }, name: 'read', args: { path: 'a.js' } }), /严禁调用/);
+    assert.match(service.checkReadonlyDelegationToolCall({ agent: { id: 'internal-advisor-1' }, name: 'bash', args: { command: 'ls' } }), /严禁调用/);
+    service.unregisterReadonlyBackgroundSession('internal-advisor-1');
+    assert.equal(service.checkReadonlyDelegationToolCall({ agent: { id: 'internal-advisor-1' }, name: 'read', args: { path: 'a.js' } }), undefined);
+
     await service.closeRecallIndex();
     await legacyService.closeRecallIndex();
+    await unguardedService.closeRecallIndex();
   } finally {
     await rm(root, { recursive: true, force: true });
   }

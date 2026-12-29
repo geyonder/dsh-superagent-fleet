@@ -1204,7 +1204,15 @@ export class AssistantDreamer {
       }).catch(() => {});
     }
 
-    if (typeof sessions.setApprovalPolicy === 'function') {
+    // 强制武装三层只读硬边界（先挂单调工具守卫 + 持久化只读沙箱，仅在守卫已挂载时才写入 approval/policy='never'）：
+    svc.registerReadonlyBackgroundSession?.(created.sessionId, { kind: 'inbox-prep' });
+    if (typeof sessions.setSandboxMode === 'function') {
+      sessions.setSandboxMode(created.sessionId, 'read-only');
+    }
+    const guardInstalled = typeof svc.isReadonlyGuardInstalled === 'function'
+      ? svc.isReadonlyGuardInstalled()
+      : false;
+    if (guardInstalled && typeof sessions.setApprovalPolicy === 'function') {
       sessions.setApprovalPolicy(created.sessionId, 'never');
     }
 
@@ -1212,8 +1220,8 @@ export class AssistantDreamer {
       `[后台提前调研] 请为以下个人待办/灵感完成只读调研与方案梳理：`,
       `> ${item.cleanTask}`,
       '',
-      '执行要求（无值守安全边界）：',
-      '1. 仅使用只读记忆与检索工具（如 `fleet_recall`、`fleet_workspace_memory_read`、`fleet_panorama` 及免审批只读工具），严禁修改任何业务仓库代码或执行高风险写操作；',
+      '硬性约束（已由系统 ctx.tools.guard 只读白名单守卫与 read-only 沙箱强制执行）：',
+      '1. 仅可使用纯只读文件/检索工具与 Fleet 只读记忆工具（`fleet_recall`、`fleet_workspace_memory_read`、`fleet_panorama` 等），禁止修改文件、执行命令或访问敏感凭据路径；',
       '2. 输出精炼调研摘要：背景与既有约束、2 个可选方案对比、主要风险与避坑点、以及我下次开工的 1-3 个具体执行步骤。',
     ].join('\n');
 

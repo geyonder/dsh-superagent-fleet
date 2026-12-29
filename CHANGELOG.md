@@ -12,7 +12,8 @@ All notable releases of **Superagent Fleet** (`dsh-superagent-fleet`) are docume
 
 ### Added
 - **Hard-Forget & Recall Blocklist Safety Valve**: Added `GET /api/superagent-fleet/assistant/memory/forgotten` and `POST /api/superagent-fleet/assistant/memory/unforget` (63 routes total) plus a restrained **Hard forget & blocklist** modal next to Settings → Personal Assistant organize history (deterministic keyword purge + view/unblock active tombstones).
-- **DSH `0.4` Hardening & Regression Suite**: Added multi-dir `+N dirs` badge in Workspaces tab, graceful `EXEC_HOST_CWD_UNSUPPORTED` / `EXEC_HOSTS_UNAVAILABLE` fallback hints in `fleet_delegate_readonly`, `spikes/assistant-bg/dsh040-capabilities.test.mjs` (34 spikes total), and `package/test/integration/v0160-dsh040-native.test.mjs` (163 tests total).
+- **DSH `0.4` Hardening & Regression Suite**: Added multi-dir `+N dirs` badge in Workspaces tab, graceful `EXEC_HOST_CWD_UNSUPPORTED` / `EXEC_HOSTS_UNAVAILABLE` fallback hints in `fleet_delegate_readonly`, `spikes/assistant-bg/dsh040-capabilities.test.mjs` (34 spikes total), and `package/test/integration/v0160-dsh040-native.test.mjs` (164 tests total).
+- **Unified Readonly Guard & Defense-in-Depth for Unattended Background Tasks**: Extended the monotonic `ctx.tools.guard` readonly allowlist & sensitive-path guard (`host/assistant-delegation.js`, `index.js`) to cover **all** unattended background sessions — including `AssistantDreamer.runInboxPrepTick` (background inbox prep) and `[fleet-internal] advisor` (zero-tool allowlist) — alongside `fleet_delegate_readonly`. Added durable `sandbox/mode: 'read-only'` (`SessionAdapter.setSandboxMode`) and fail-closed enforcement so `approval/policy: 'never'` is never applied (and readonly delegation refuses to start) when `ctx.tools.guard` is unavailable.
 
 ## [0.15.1] - 2026-12-26
 

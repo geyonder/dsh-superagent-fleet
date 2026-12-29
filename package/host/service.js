@@ -511,6 +511,7 @@ export class SuperagentFleetService {
     getSessionSearch,
     pulseGitRunner,
     fetchImpl,
+    readonlyGuardInstalled = true,
   } = {}) {
     if (controlRoot !== undefined && (typeof controlRoot !== 'string' || !path.isAbsolute(controlRoot))) {
       throw new FleetServiceError('INVALID_INPUT', 'controlRoot must be an absolute path when provided');
@@ -549,6 +550,7 @@ export class SuperagentFleetService {
     this.#botGrants = new SessionBotGrantStore({ controlRoot: this.controlRoot, now: this.now });
     this.#lastRouterDiagnostic = null;
     this.#assistantRootCache = path.resolve(this.home.effectiveAssistantPath(null));
+    this.#readonlyGuardInstalled = readonlyGuardInstalled !== false;
     this.redactionCache = null;
   }
 
@@ -567,6 +569,7 @@ export class SuperagentFleetService {
   #botGrants;
   #lastRouterDiagnostic;
   #assistantRootCache;
+  #readonlyGuardInstalled;
   #assistantMemory;
   #assistantDreamer;
   #assistantDelegation;
@@ -2919,10 +2922,17 @@ export class SuperagentFleetService {
     try {
       if (agent?.id && this.#assistantDelegation?.isManagedReadonlyAgent(agent.id)) {
         try {
-          if (typeof this.sessions?.setApprovalPolicy === 'function') {
-            this.sessions.setApprovalPolicy(agent.id, 'never');
+          if (typeof this.sessions?.setSandboxMode === 'function') {
+            this.sessions.setSandboxMode(agent.id, 'read-only');
           } else if (typeof agent.session?.append === 'function') {
-            agent.session.append('approval/policy', { policy: 'never' });
+            agent.session.append('sandbox/mode', { mode: 'read-only' });
+          }
+          if (this.isReadonlyGuardInstalled()) {
+            if (typeof this.sessions?.setApprovalPolicy === 'function') {
+              this.sessions.setApprovalPolicy(agent.id, 'never');
+            } else if (typeof agent.session?.append === 'function') {
+              agent.session.append('approval/policy', { policy: 'never' });
+            }
           }
         } catch { /* ignore */ }
         return { applied: false, reason: 'readonly-delegation' };
@@ -3241,6 +3251,18 @@ export class SuperagentFleetService {
 
   appendAssistantPausedIdeas(items, opts = {}) {
     return this.#assistantMemory.appendPausedIdeas(items, opts);
+  }
+
+  isReadonlyGuardInstalled() {
+    return this.#readonlyGuardInstalled === true;
+  }
+
+  registerReadonlyBackgroundSession(sessionId, opts = {}) {
+    return this.#assistantDelegation.registerReadonlySession(sessionId, opts);
+  }
+
+  unregisterReadonlyBackgroundSession(sessionId) {
+    return this.#assistantDelegation.unregisterReadonlySession(sessionId);
   }
 
   checkReadonlyDelegationToolCall(exec) {

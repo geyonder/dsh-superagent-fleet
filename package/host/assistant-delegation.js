@@ -32,6 +32,7 @@ const MAX_TIMEOUT_MS = 300_000;
 const DEFAULT_MAX_TOOL_CALLS = 28;
 const MAX_DENIED_TOOL_CALLS = 4;
 const MAX_REPORT_CHARS = 16_000;
+const MAX_GUARDED_SESSIONS = 64;
 
 const FORBIDDEN_PATH_PATTERNS = [
   /(?:^|[/\\])\.env(?:\.[^/\\]+)?$/i,
@@ -79,7 +80,7 @@ function summarizeReport(text, maxLen = 220) {
 
 function inspectForbiddenPaths(args) {
   if (!args || typeof args !== 'object') return null;
-  const candidateKeys = ['path', 'file_path', 'filePath', 'target', 'dir', 'directory', 'pattern', 'glob'];
+  const candidateKeys = ['path', 'file_path', 'filePath', 'target', 'dir', 'directory', 'pattern', 'glob', 'doc'];
   for (const key of candidateKeys) {
     const val = args[key];
     if (typeof val !== 'string' || !val.trim()) continue;
@@ -94,13 +95,44 @@ function inspectForbiddenPaths(args) {
 export class AssistantDelegationManager {
   #service;
   #activeRuns = new Map(); // childId -> run state
+  #guardedSessions = new Map(); // background readonly sessionId -> guard state
 
   constructor(service) {
     this.#service = service;
   }
 
   isManagedReadonlyAgent(agentId) {
-    return Boolean(agentId && this.#activeRuns.has(agentId));
+    return Boolean(agentId && (this.#activeRuns.has(agentId) || this.#guardedSessions.has(agentId)));
+  }
+
+  registerReadonlySession(sessionId, {
+    kind = 'background-readonly',
+    allowlist = READONLY_DELEGATION_ALLOWLIST,
+    maxToolCalls = DEFAULT_MAX_TOOL_CALLS,
+  } = {}) {
+    if (typeof sessionId !== 'string' || !sessionId.trim()) return false;
+    const id = sessionId.trim();
+    if (!this.#guardedSessions.has(id) && this.#guardedSessions.size >= MAX_GUARDED_SESSIONS) {
+      const oldestKey = this.#guardedSessions.keys().next().value;
+      if (oldestKey !== undefined) this.#guardedSessions.delete(oldestKey);
+    }
+    const normalizedAllowlist = allowlist instanceof Set ? allowlist : new Set(allowlist ?? []);
+    this.#guardedSessions.set(id, {
+      sessionId: id,
+      kind,
+      allowlist: normalizedAllowlist,
+      maxToolCalls: Math.max(0, Number(maxToolCalls) || 0),
+      toolCallCount: 0,
+      deniedCount: 0,
+      abortReason: null,
+      abortController: null,
+    });
+    return true;
+  }
+
+  unregisterReadonlySession(sessionId) {
+    if (typeof sessionId !== 'string' || !sessionId.trim()) return false;
+    return this.#guardedSessions.delete(sessionId.trim());
   }
 
   getActiveCount() {
@@ -124,36 +156,56 @@ export class AssistantDelegationManager {
   }
 
   /**
-   * 供 ctx.tools.guard 与 tools/pre-execute 共同调用的只读硬边界校验。
+   * 供 ctx.tools.guard 调用的只读硬边界校验（统一覆盖跨项目只读委托与无值守后台只读会话）。
    * 返回 undefined 表示放行；返回字符串表示明确拒绝原因。
    */
   checkReadonlyToolCall(exec) {
     const agentId = exec?.agent?.id ?? null;
     if (!agentId) return undefined;
-    const run = this.#activeRuns.get(agentId);
+    const run = this.#activeRuns.get(agentId) ?? this.#guardedSessions.get(agentId);
     if (!run) return undefined;
 
     const toolName = String(exec?.name ?? '');
-    run.toolCallCount += 1;
-    if (run.toolCallCount > run.maxToolCalls) {
-      run.abortReason = 'TOOL_CALL_LIMIT';
-      run.abortController.abort(new Error('readonly delegation tool call limit reached'));
-      return '只读跨项目委托已达到单次调用上限，请基于已有发现直接输出结论。';
-    }
-
-    if (!READONLY_DELEGATION_ALLOWLIST.has(toolName)) {
+    const allowlist = run.allowlist ?? READONLY_DELEGATION_ALLOWLIST;
+    if (!allowlist.has(toolName)) {
       run.deniedCount += 1;
       if (run.deniedCount >= MAX_DENIED_TOOL_CALLS) {
         run.abortReason = 'DENIED_TOOL_LIMIT';
-        run.abortController.abort(new Error('too many blocked tool attempts in readonly delegation'));
+        if (run.abortController) {
+          run.abortController.abort(new Error('too many blocked tool attempts in readonly delegation'));
+        } else {
+          try { this.#service.sessions?.stop?.(agentId); } catch { /* ignore */ }
+        }
       }
-      return `只读跨项目委托严禁调用 "${toolName}"（仅允许纯只读文件检索与 Fleet 记忆读取，禁止修改文件或执行终端命令）。`;
+      if (allowlist.size === 0) {
+        return `内部只读摘要会话严禁调用 "${toolName}"（仅允许直接输出文本结果）。`;
+      }
+      return `只读后台任务严禁调用 "${toolName}"（仅允许纯只读文件检索与 Fleet 记忆读取，禁止修改文件或执行终端命令）。`;
     }
 
     const forbiddenPath = inspectForbiddenPaths(exec?.args);
     if (forbiddenPath) {
       run.deniedCount += 1;
-      return `只读跨项目委托禁止访问敏感路径或控制目录：${forbiddenPath}`;
+      if (run.deniedCount >= MAX_DENIED_TOOL_CALLS) {
+        run.abortReason = 'DENIED_TOOL_LIMIT';
+        if (run.abortController) {
+          run.abortController.abort(new Error('too many forbidden path attempts in readonly delegation'));
+        } else {
+          try { this.#service.sessions?.stop?.(agentId); } catch { /* ignore */ }
+        }
+      }
+      return `只读后台任务禁止访问敏感路径或控制目录：${forbiddenPath}`;
+    }
+
+    run.toolCallCount += 1;
+    if (run.toolCallCount > run.maxToolCalls) {
+      run.abortReason = 'TOOL_CALL_LIMIT';
+      if (run.abortController) {
+        run.abortController.abort(new Error('readonly delegation tool call limit reached'));
+      } else {
+        try { this.#service.sessions?.stop?.(agentId); } catch { /* ignore */ }
+      }
+      return '只读后台任务已达到单次调用上限，请基于已有发现直接输出结论。';
     }
 
     return undefined;
@@ -372,6 +424,14 @@ export class AssistantDelegationManager {
       throw new FleetServiceError('DELEGATION_BUSY', `当前已有 ${this.#activeRuns.size} 个只读跨项目委托在运行，请稍候再发起新委托。`);
     }
 
+    if (typeof this.#service.isReadonlyGuardInstalled === 'function' && !this.#service.isReadonlyGuardInstalled()) {
+      return {
+        ok: false,
+        code: 'DELEGATION_UNSUPPORTED',
+        message: '当前 DSH 宿主未挂载 ctx.tools.guard 只读守卫，为确保安全已拒绝启动只读跨项目委托；可改用 fleet_workspace_memory_read 或 fleet_recall。',
+      };
+    }
+
     const subagents = typeof this.#service.getSubagents === 'function' ? this.#service.getSubagents() : null;
     const provider = subagents && typeof subagents.getProvider === 'function'
       ? (subagents.getProvider('spawn') ?? null)
@@ -556,5 +616,6 @@ export class AssistantDelegationManager {
       try { await run.activation?.dispose?.(); } catch { /* ignore */ }
       this.#activeRuns.delete(run.childId);
     }
+    this.#guardedSessions.clear();
   }
 }

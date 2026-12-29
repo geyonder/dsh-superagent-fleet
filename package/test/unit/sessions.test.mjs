@@ -117,3 +117,31 @@ test('SessionAdapter.list: 向 sessionController.list 传入双参 ({}, AbortSig
   assert.equal(typeof receivedArgs[1]?.aborted, 'boolean');
   assert.equal(receivedArgs[1]?.aborted, false);
 });
+
+test('SessionAdapter.setSandboxMode: 写入合法 sandbox/mode 并拒绝非法模式', () => {
+  const appended = [];
+  const ctx = {
+    sessionController: {},
+    reflect: {
+      get(name) {
+        if (name !== 'agents') return null;
+        return {
+          get(sessionId) {
+            return {
+              session: {
+                append(type, data) {
+                  appended.push({ sessionId, type, data });
+                },
+              },
+            };
+          },
+        };
+      },
+    },
+  };
+  const adapter = new SessionAdapter(ctx);
+  const ok = adapter.setSandboxMode('s-ro', 'read-only');
+  assert.deepEqual(ok, { applied: true, mode: 'read-only' });
+  assert.deepEqual(appended, [{ sessionId: 's-ro', type: 'sandbox/mode', data: { mode: 'read-only' } }]);
+  assert.throws(() => adapter.setSandboxMode('s-ro', 'invalid-mode'), /sandbox mode/);
+});

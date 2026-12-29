@@ -78,7 +78,7 @@
 
 | 文件 | 职责 |
 | --- | --- |
-| `index.js` | 宿主入口：装配服务（含惰性 `getLlm`、`getSubagents`、`getAuxiliaryModel`、`getSessionSearch`）、`ctx.tools.guard` 单调只读委托守卫、`agent/pre-step` `@Bot` 与用户活跃度/助理简报刷新拦截、`agent/created` 空白会话预设模型与委托无值守策略、后台静默整理与独立 0-Token 到期巡检定时器（`.unref()` 卸载清理）、HTTP 路由、命令、25 工具与 `fleet-router-directory` / `fleet-assistant-briefing` 注入 |
+| `index.js` | 宿主入口：装配服务（含惰性 `getLlm`、`getSubagents`、`getAuxiliaryModel`、`getSessionSearch` 与 `readonlyGuardInstalled` fail-closed 标记）、统一 `ctx.tools.guard` 单调只读后台守卫（覆盖跨项目委托、后台提前调研与内部摘要会话）、`agent/pre-step` `@Bot` 与用户活跃度/助理简报刷新拦截、`agent/created` 空白会话预设模型与受管只读会话 `sandbox/mode: 'read-only'` / `approval/policy: 'never'` 策略、后台静默整理与独立 0-Token 到期巡检定时器（`.unref()` 卸载清理）、HTTP 路由、命令、25 工具与 `fleet-router-directory` / `fleet-assistant-briefing` 注入 |
 | `host/dsh-adapter.js` | DSH `0.4.0+` 单一宿主防腐层：集中隔离 `WorkspaceRegistry.environments`（多目录解析与幂等挂载附加目录）、`ctx.auxiliaryModel`（`automatic` 候选探测与固定覆盖）与 `ctx.sessionSearch`（带白名单、排除列表与时间范围的原生跨会话全文搜索） |
 | `host/assistant-memory.js` | 个人助理 4 层记忆引擎：`core.md` / `active.md` / `{people,topics,artifacts}/` / `evidence/YYYY-MM.md` 读写、`saveArtifact` 成品落盘与目录登记、旧 4 文件无损迁移与回退读、核心原则保护、新旧取代、到期字段、`AssistantForgottenStore` 遗忘墓碑拦截（含后台防复活与成品联动清理）与 `<= 2400` 字符瘦身首轮底牌 |
 | `host/assistant-delegation.js` | 跨项目只读委托与结果回收引擎：`AssistantDelegationManager`（已接管项目校验、纯文件/搜索只读白名单与敏感路径守卫、并发与超时硬限、DSH `0.3.0` `ctx.subagents` 同步/异步执行、脱敏成品落盘、`active.md` 状态回收与异步完成通知触发） |
@@ -88,19 +88,19 @@
 | `host/bot-mentions.js` | `@Bot` 召唤协议：`formatBotMention`、`parseBotMentions`、`SessionBotGrantStore` 与 `createBotPreStepHandler` |
 | `host/llm-router.js` | 快速模型路由引擎：`resolveLlm`、`callRouterModel`、`buildRouterSystemPrompt`（二元路由：具体项目 vs 个人助理）、`parseRouterOutput`、`RouteCache`（LRU/TTL/single-flight）、`RouteLog`（纠偏日志） |
 | `host/service.js` | 核心服务：`bootstrap`、无改动 `adoptWorkspace`、`resolveSmartRoute`、`routeIntent`、`launchSession`（个人助理 `auto` 模型档案自动选型 + 干净新窗口）、`presetBlankSessionModel`、`getAssistantStatus`、`read/write/forgetAssistantMemory`、`recallAssistantMemory`、`runAssistantDream`、`runAssistantInboxPrep`、`settings` |
-| `host/sessions.js` | 会话适配器：兼容 DSH `0.3.0`（`ctx.modelController.catalog()`、`list({}, signal)`）与 `0.2.2`、`listSessionsForRecall`、`readSessionTurns`、会话局部 `selectModel()` 与无值守 `setApprovalPolicy(sessionId, 'never'\|'ask')` |
+| `host/sessions.js` | 会话适配器：原生对接 DSH `0.4.0+`（`ctx.modelController.catalog()`、`list({}, signal)`）、`listSessionsForRecall`、`readSessionTurns`、会话局部 `selectModel()`、持久化 `setSandboxMode(sessionId, 'read-only'\|...)` 与 `setApprovalPolicy(sessionId, 'never'\|'ask')` |
 | `host/service-memory.js` | 目录型 Bot CRUD、`readFleetBotDoc`、L0 轻指针组装、文档收编、记忆提案（含跨会话 `forceProposal` 保守模式）与整理 |
 | `host/service-pulse.js` | `panelHome` 全景聚合、`generateSmartBriefing` AI 简报（含降级）与 `pulseRefresh` Git 状态采集 |
 | `host/service-shared.js` | 错误类型、原子写、运行时阻塞提问提取、全局辅助函数 |
 | `host/workspace-memory.js` | `.memory/PROTOCOL.md`、引导指针、`renderBotL0Pointer`、`readBotDirectoryDoc`、`.memory/NOW.md` 摘要解析与 `chore(memory)` 整理 |
 | `host/home.js` / `templates.js` | `FleetHome`（`settings.json`、`assistant-state.json`、`AGENTS.md` v16、助理规则 v6）、默认模板骨架 |
-| `host/routes.js` / `commands.js` / `tools.js` | `/api/superagent-fleet/*` 61 条路由、2 条斜杠命令、25 个模型工具 |
+| `host/routes.js` / `commands.js` / `tools.js` | `/api/superagent-fleet/*` 63 条路由、2 条斜杠命令、25 个模型工具 |
 | `client.js` + `locale/{zh,en}.json` | 单文件无构建前端面板（二元 `OmniLauncher`、单行轻提醒条、浏览器原生 `Notification` API 与标签页未读标题、模型档案画廊、个人助理思考模型/后台静默整理/桌面通知与可选 Webhook 设置、`@` 置顶级联菜单、`conversation.hero.options` 空白页徽标与三处严格对齐词典） |
 
 ### 架构约束
-- 零第三方运行时依赖；`engines.dsh >= 0.2.2-rc.5`（兼容 `0.2.2-rc.5` 与 `0.3.0-rc.x`）。
+- 零第三方运行时依赖；`engines.dsh >=0.4.0-rc.1 <0.5.0-0`（DSH `0.3.0` 用户使用 `dsh-superagent-fleet@0.15.1`）。
 - `package/client.js` 仅使用白名单 `--dsw-*` CSS 变量与原生 `--dsh-frame-leading-clearance`。
-- 后台静默整理与只读跨项目委托严格守住底线：后台整理绝不直改 `core.md` 核心原则或任何业务仓文件，且受遗忘墓碑拦截不复活已遗忘内容；严禁索引或读取 `scratch/`；跨项目只读委托强制 `ctx.tools.guard` 纯只读文件/检索白名单（禁用 `bash`/写工具与敏感路径）并写入 `approval/policy: 'never'` 防挂起。
+- 后台静默整理、后台提前调研与只读跨项目委托严格守住三层只读底线：后台整理绝不直改 `core.md` 核心原则或任何业务仓文件，且受遗忘墓碑拦截不复活已遗忘内容；严禁索引或读取 `scratch/`；所有无值守只读后台任务（`fleet_delegate_readonly` 跨项目只读委托、`runInboxPrepTick` 后台提前调研、`[fleet-internal] advisor` 内部摘要会话）统一纳入 `ctx.tools.guard` 单调工具白名单与敏感路径守卫并写入持久化 `sandbox/mode: 'read-only'`，仅在守卫确认挂载后才设置 `approval/policy: 'never'`（缺少守卫时 fail-closed，拒绝启动委托或沿用宿主审批策略）。
 
 ---
 

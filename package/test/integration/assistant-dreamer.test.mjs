@@ -515,20 +515,50 @@ test('AssistantDreamer: inbox [待备料] 异步跑腿（每次限跑 1 条、�
     assert.equal(body.data.remainingCount, 1);
 
     const sid = body.data.sessionId;
+    assert.ok(appendedEvents.some((e) => e.sessionId === sid && e.type === 'sandbox/mode' && e.data?.mode === 'read-only'));
     assert.ok(appendedEvents.some((e) => e.sessionId === sid && e.type === 'approval/policy' && e.data?.policy === 'never'));
+    assert.equal(service.isManagedReadonlyDelegationAgent(sid), true, '后台提前调研会话必须纳入只读守卫');
+    assert.equal(service.checkReadonlyDelegationToolCall({ agent: { id: sid }, name: 'fleet_recall', args: { query: 'SQLite' } }), undefined);
+    assert.equal(service.checkReadonlyDelegationToolCall({ agent: { id: sid }, name: 'read', args: { path: 'README.md' } }), undefined);
+    assert.match(service.checkReadonlyDelegationToolCall({ agent: { id: sid }, name: 'bash', args: { command: 'rm -rf .' } }), /严禁调用/);
+    assert.match(service.checkReadonlyDelegationToolCall({ agent: { id: sid }, name: 'write', args: { file_path: 'x.txt' } }), /严禁调用/);
+    assert.match(service.checkReadonlyDelegationToolCall({ agent: { id: sid }, name: 'fleet_jump', args: { text: 'go' } }), /严禁调用/);
+    assert.match(service.checkReadonlyDelegationToolCall({ agent: { id: sid }, name: 'fleet_assistant_memory_write', args: {} }), /严禁调用/);
+    assert.match(service.checkReadonlyDelegationToolCall({ agent: { id: sid }, name: 'read', args: { path: '.env' } }), /敏感路径/);
     assert.equal(env.launchedPrompts.length, 1);
     assert.match(env.launchedPrompts[0].content[0].text, /调研 SQLite WAL 跨进程锁表现/);
+
+    // 4. 守卫未挂载（fail-closed）：后台备料不得关闭审批（沿用宿主策略），但仍设 read-only 沙箱
+    const unguardedService = new SuperagentFleetService({
+      controlRoot,
+      workspaceRegistry: env.workspaceRegistry,
+      sessions: new SessionAdapter(env.ctx),
+      getLlm: () => env.llm,
+      now: env.now,
+      pulseGitRunner: async () => ({ dirtyCount: 0, lastCommitAt: null, branch: 'main' }),
+      readonlyGuardInstalled: false,
+    });
+    const prepRes2 = await unguardedService.runAssistantInboxPrep({ force: true });
+    assert.equal(prepRes2.skipped, false);
+    const sid2 = prepRes2.sessionId;
+    assert.ok(appendedEvents.some((e) => e.sessionId === sid2 && e.type === 'sandbox/mode' && e.data?.mode === 'read-only'));
+    assert.equal(
+      appendedEvents.some((e) => e.sessionId === sid2 && e.type === 'approval/policy' && e.data?.policy === 'never'),
+      false,
+      '缺少 ctx.tools.guard 时不得下调审批策略',
+    );
+    await unguardedService.closeRecallIndex();
 
     // 迁移后写入落在 active.md，旧 inbox.md 原封保留不破坏
     const updatedActive = await readFile(path.join(asst.path, '.memory', 'active.md'), 'utf8');
     assert.match(updatedActive, new RegExp(`\\[已备料 → 见会话 ${sid}\\] 调研 SQLite WAL 跨进程锁表现`));
-    assert.match(updatedActive, /\[待备料\] 对比 MCP Server 离线缓存方案/);
+    assert.match(updatedActive, new RegExp(`\\[已备料 → 见会话 ${sid2}\\] 对比 MCP Server 离线缓存方案`));
     const untouchedInbox = await readFile(inboxPath, 'utf8');
     assert.match(untouchedInbox, /\[待备料\] 调研 SQLite WAL 跨进程锁表现/);
 
     const statusAfter = await service.getAssistantStatus();
-    assert.equal(statusAfter.pendingPrepCount, 1);
-    assert.equal(statusAfter.state.lastPrepSessionId, sid);
+    assert.equal(statusAfter.pendingPrepCount, 0);
+    assert.equal(statusAfter.state.lastPrepSessionId, sid2);
 
     await service.closeRecallIndex();
   } finally {

@@ -35,6 +35,7 @@ export function resolveSubagentsService(ctx) {
 }
 
 export function apply(ctx, config = {}) {
+  const hasToolsGuard = Boolean(ctx.tools && typeof ctx.tools.guard === 'function');
   const service = new SuperagentFleetService({
     controlRoot: config.controlRoot,
     workspaceRegistry: ctx.workspaceRegistry ?? null,
@@ -44,6 +45,7 @@ export function apply(ctx, config = {}) {
     getSubagents: () => resolveSubagentsService(ctx),
     getAuxiliaryModel: () => resolveAuxiliaryModelService(ctx),
     getSessionSearch: () => resolveSessionSearchService(ctx),
+    readonlyGuardInstalled: hasToolsGuard,
   });
 
   registerRoutes(ctx, service);
@@ -52,8 +54,9 @@ export function apply(ctx, config = {}) {
     registerTools(ctx, service);
   }
 
-  // 只读跨项目委托硬边界：DSH 0.4.0+ 单调 ctx.tools.guard（不可被审批或插件绕过）。
-  if (ctx.tools && typeof ctx.tools.guard === 'function') {
+  // 只读后台任务统一硬边界（跨项目只读委托 + 后台提前调研 + 内部摘要会话）：
+  // DSH 0.4.0+ 单调 ctx.tools.guard（不可被审批策略或插件绕过）；未挂载时相关路径自动 fail-closed。
+  if (hasToolsGuard) {
     ctx.effect(() => ctx.tools.guard((exec) => service.checkReadonlyDelegationToolCall(exec)));
   }
 

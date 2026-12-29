@@ -437,6 +437,12 @@ export async function generateSmartBriefing(svc, { timeoutMs = 20000 } = {}) {
         internalSessionId = created?.sessionId ?? null;
         if (internalSessionId) {
           svc.markInternalSession?.(internalSessionId);
+          svc.registerReadonlyBackgroundSession?.(internalSessionId, {
+            kind: 'internal-advisor',
+            allowlist: new Set(),
+            maxToolCalls: 0,
+          });
+          svc.sessions.setSandboxMode?.(internalSessionId, 'read-only');
           await svc.sessions.rename({ sessionId: internalSessionId, title: '[fleet-internal] advisor' }).catch(() => {});
           await svc.sessions.prompt({
             sessionId: internalSessionId,
@@ -482,6 +488,11 @@ export async function generateSmartBriefing(svc, { timeoutMs = 20000 } = {}) {
         }
       }
     } catch { /* 参谋模型调用失败：诚实降级到确定性建议 */ }
+    finally {
+      if (internalSessionId) {
+        svc.unregisterReadonlyBackgroundSession?.(internalSessionId);
+      }
+    }
   }
 
   if (!briefing) {

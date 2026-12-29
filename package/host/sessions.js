@@ -652,7 +652,8 @@ export class SessionAdapter {
     }
   }
 
-  // Phase J2.2：无值守后台会话强制写 approval/policy（默认 'never'），确保免审批安全运行。
+  // 无值守只读后台会话强制写 approval/policy（默认 'never'，DSH 语义为自动拒绝任何需审批操作而非放行），
+  // 必须配合 ctx.tools.guard 单调只读守卫与 sandbox/mode='read-only' 一起使用。
   setApprovalPolicy(sessionId, policy = 'never') {
     if (policy !== 'never' && policy !== 'ask') {
       throw new FleetSessionError('INVALID_INPUT', 'approval policy must be one of "ask" or "never"');
@@ -675,6 +676,38 @@ export class SessionAdapter {
     try {
       agent.session.append('approval/policy', { policy });
       return { applied: true, policy };
+    } catch (error) {
+      return {
+        applied: false,
+        reason: 'append-failed',
+        error: String(error?.message ?? error).slice(0, 200),
+      };
+    }
+  }
+
+  // 无值守只读后台会话持久化写入 sandbox/mode（默认 'read-only'），作为 ctx.tools.guard 之外的纵深沙箱边界。
+  setSandboxMode(sessionId, mode = 'read-only') {
+    if (mode !== 'read-only' && mode !== 'workspace-write' && mode !== 'danger-full-access') {
+      throw new FleetSessionError('INVALID_INPUT', 'sandbox mode must be one of "read-only", "workspace-write", or "danger-full-access"');
+    }
+    let agents = null;
+    try {
+      agents = typeof this.ctx?.reflect?.get === 'function' ? this.ctx.reflect.get('agents') : null;
+    } catch {
+      agents = null;
+    }
+    let agent = null;
+    try {
+      agent = agents && typeof agents.get === 'function' ? (agents.get(sessionId) ?? null) : null;
+    } catch {
+      agent = null;
+    }
+    if (!agent?.session || typeof agent.session.append !== 'function') {
+      return { applied: false, reason: 'agent-unavailable' };
+    }
+    try {
+      agent.session.append('sandbox/mode', { mode });
+      return { applied: true, mode };
     } catch (error) {
       return {
         applied: false,
