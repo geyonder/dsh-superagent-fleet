@@ -17,14 +17,21 @@
 完整版作为 DSH 插件运行在本地电脑或常开服务器上；如果你暂时不用 DSH，也可以单独只装其中的跨工具 `.memory/` 记忆 Skill：
 
 ### 方式一：安装完整版 DSH 插件（DSH轻舰队）
-适合 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH `0.4.0+`）用户，支持本地电脑或自己的常开服务器，需要 Node.js `^24.22.3` 或 `>= 26.13.1`（若仍在使用 DSH `0.3.0`，请安装 `dsh-superagent-fleet@0.15.1`；[详细上手指南](docs/guides/getting-started.md)）：
+
+> [!WARNING]
+> **非兼容大版本升级提示（`v0.16.0` 仅支持 DSH `0.4.0+`）**
+> - `v0.16.0` 起原生适配 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) **`0.4.0+`**（`engines.dsh: >=0.4.0-rc.1 <0.5.0-0`），移除了旧版 `0.2.x`/`0.3.x` 兼容分支，**不再支持 DSH `0.3.0` 及以下版本**。
+> - **升级请先升级 DSH 到 `0.4.0+`**，再运行 `dsh plugin --profile web add dsh-superagent-fleet@latest`（已有 `.memory/`、个人知识库与手动配置的路由模型均自动无损迁移，无需手工操作）。
+> - **仍停留在 DSH `0.3.0` 的用户**，请锁定安装兼容末版：`dsh plugin --profile web add dsh-superagent-fleet@0.15.1`（切勿直接拉 `@latest`）。
+
+适合 DSH `0.4.0+` 用户，支持本地电脑或自己的常开服务器，需要 Node.js `^24.22.3` 或 `>= 26.13.1`（[详细上手指南](docs/guides/getting-started.md)）：
 
 ```bash
 dsh plugin --profile web add dsh-superagent-fleet
 dsh web
 ```
 
-> 也可在 DSH 内置插件市场 **`dsh-market`** 或 **[1024 Store](https://deepseek1024.com)** 搜索 `dsh-superagent-fleet` 一键安装；升级用 `dsh plugin --profile web add dsh-superagent-fleet@latest`。
+> 也可在 DSH 内置插件市场 **`dsh-market`** 或 **[1024 Store](https://deepseek1024.com)** 搜索 `dsh-superagent-fleet` 一键安装；DSH `0.4.0+` 用户升级用 `dsh plugin --profile web add dsh-superagent-fleet@latest`。
 
 ### 方式二：不用 DSH？只装「Fleet 轻记忆」跨工具 `.memory/` Skill
 适合 **WorkBuddy / TRAE / Claude Code / Codex / Cursor / Antigravity** 用户，装进本机全局 Skills 目录，换工具、开新窗不再重讲项目背景（[详细说明](docs/guides/workspace-memory.md)）：

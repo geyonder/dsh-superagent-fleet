@@ -4,6 +4,12 @@ All notable releases of **Superagent Fleet** (`dsh-superagent-fleet`) are docume
 
 ## [0.16.0] - 2026-12-28
 
+### Breaking Changes
+- **DSH `0.4.0+` Required (Drops DSH `0.2.x` / `0.3.x`)**: Raised `engines.dsh` to `>=0.4.0-rc.1 <0.5.0-0` and removed legacy `0.2`/`0.3` compatibility fallbacks (`sessionController.modelCatalog()`, `tools/pre-execute` fallback, `ctx.sessionQuery.searchSessions`), while updating `dsh.client.inject` to `@deepseek-ai/dsh-client-input-trigger`.
+- **Upgrade & Pinning Guide**:
+  - **Upgrading from `v0.15.x`**: Upgrade DeepSeek Harness to `0.4.0+` first, then run `dsh plugin --profile web add dsh-superagent-fleet@latest`. Existing `.memory/`, `global-memory/`, custom `routerModel` selections (migrated to `routerModelMode: 'custom'`), and plugin settings migrate automatically; legacy SQLite `sess:*` cache rows are auto-purged in favor of native `ctx.sessionSearch`.
+  - **Staying on DSH `0.3.0`**: Pin the last compatible release instead of `@latest`: `dsh plugin --profile web add dsh-superagent-fleet@0.15.1`.
+
 ### Changed
 - **Native DSH `0.4.0` Architecture & Single Anti-Corruption Layer (`host/dsh-adapter.js`)**: Migrated natively to `@deepseek-ai/dsh >=0.4.0-rc.1 <0.5.0-0` (DSH `0.3.0` users continue to be served by `dsh-superagent-fleet@0.15.1`). Centralized `WorkspaceRegistry.environments` (multi-directory `defaultEnvironmentId`), `ctx.auxiliaryModel`, and `ctx.sessionSearch` in `host/dsh-adapter.js`; updated `dsh.client.inject` to `@deepseek-ai/dsh-client-input-trigger`; removed legacy `0.2`/`0.3` compatibility branches (`sessionController.modelCatalog()`, `tools/pre-execute` fallback, `ctx.sessionQuery.searchSessions`).
 - **Native `ctx.sessionSearch` Delegation (`host/recall-index.js` Slimming)**: Removed the 120-session copying loop from Fleet's SQLite FTS5 cache (auto-purging any legacy `sess:*` rows). `fleet_recall` now passes cross-session full-text search directly to DSH `0.4` `ctx.sessionSearch` (with workspace allowlist including multi-dir `extraDirs`, `origins: [null]` subagent filtering, internal/forgotten session exclusion, redaction, and tombstone filtering) while Fleet's own zero-dep SQLite index focuses purely on portable Markdown assets.

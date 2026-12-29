@@ -16,14 +16,21 @@
 Install the full DSH plugin on your laptop or always-on server, or pick only the standalone Markdown `.memory/` Skill if you don't use DSH:
 
 ### Option 1: Full DSH plugin
-For [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH `0.4.0+`) on your laptop or always-on server — requires Node.js `^24.22.3` or `>=26.13.1` (for DSH `0.3.0`, install `dsh-superagent-fleet@0.15.1`; [Getting Started (中文)](docs/guides/getting-started.md)):
+
+> [!WARNING]
+> **Breaking Upgrade Notice (`v0.16.0` requires DSH `0.4.0+`)**
+> - Starting with `v0.16.0`, this plugin targets [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) **`0.4.0+`** (`engines.dsh: >=0.4.0-rc.1 <0.5.0-0`) and removes legacy `0.2.x`/`0.3.x` compatibility branches. **It is not compatible with DSH `0.3.0` or earlier.**
+> - **Upgrade DSH to `0.4.0+` first**, then run `dsh plugin --profile web add dsh-superagent-fleet@latest` (existing `.memory/`, personal knowledge vault, and custom `routerModel` settings migrate automatically with no manual steps).
+> - **Staying on DSH `0.3.0`?** Pin the last compatible release instead of `@latest`: `dsh plugin --profile web add dsh-superagent-fleet@0.15.1`.
+
+For DSH `0.4.0+` on your laptop or always-on server — requires Node.js `^24.22.3` or `>=26.13.1` ([Getting Started (中文)](docs/guides/getting-started.md)):
 
 ```bash
 dsh plugin --profile web add dsh-superagent-fleet
 dsh web
 ```
 
-> Upgrade anytime with `dsh plugin --profile web add dsh-superagent-fleet@latest`.
+> On DSH `0.4.0+`, upgrade anytime with `dsh plugin --profile web add dsh-superagent-fleet@latest`.
 
 ### Option 2: Not using DSH? Standalone `.memory/` Skill — `superagent-fleet-memory`
 For **WorkBuddy, TRAE, Claude Code, Codex, Cursor, and Antigravity** users who want to stop re-explaining project context in every new window ([Guide (中文)](docs/guides/workspace-memory.md)):
