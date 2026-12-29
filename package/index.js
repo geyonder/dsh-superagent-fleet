@@ -92,6 +92,11 @@ export function apply(ctx, config = {}) {
     }));
   }
 
+  // 启动时幂等为已初始化用户的 fleet-assistant 补挂 global-memory 多目录（未初始化用户静默跳过）。
+  if (ctx.workspaceRegistry && typeof service.ensureAssistantWorkspaceIfInitialized === 'function') {
+    service.ensureAssistantWorkspaceIfInitialized().catch(() => {});
+  }
+
   // 启动个人助理后台静默做梦检查循环（内置 0-Token 闸门与 .unref()，卸载时清理）。
   service.startAssistantBackgroundLoop();
   if (typeof ctx.effect === 'function') {

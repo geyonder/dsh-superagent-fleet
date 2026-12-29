@@ -1348,6 +1348,32 @@ export class SuperagentFleetService {
     return this.#ensureAssistantWorkspace(settings);
   }
 
+  /**
+   * 插件启动时幂等为已初始化用户的 fleet-assistant 补挂 global-memory 附加目录；
+   * 未完成初始化的新用户静默跳过，避免提前建出工作区。
+   */
+  async ensureAssistantWorkspaceIfInitialized() {
+    if (!this.workspaceRegistry || typeof this.workspaceRegistry.create !== 'function') {
+      return { ok: true, skipped: true, reason: 'no-registry' };
+    }
+    const settings = await this.home.readSettings();
+    if (!settings?.initializedConfirmed) {
+      return { ok: true, skipped: true, reason: 'not-initialized' };
+    }
+    const ws = await this.#ensureAssistantWorkspace(settings);
+    return { ok: true, skipped: false, workspace: ws };
+  }
+
+  async #mountGlobalMemoryOnAssistant(ws, globalMemoryRoot) {
+    if (!ws || !globalMemoryRoot) return null;
+    try {
+      return await ensureWorkspaceExtraDirs(this.workspaceRegistry, ws, [globalMemoryRoot]);
+    } catch (err) {
+      console.warn('[dsh-superagent-fleet] failed to mount global-memory onto fleet-assistant:', err?.message ?? err);
+      return null;
+    }
+  }
+
   async #ensureAssistantWorkspace(settings) {
     const assistantPath = this.home.effectiveAssistantPath(settings);
     const globalMemoryRoot = this.home.effectiveGlobalMemoryRoot(settings);
@@ -1366,7 +1392,7 @@ export class SuperagentFleetService {
       const ws = await this.workspaceRegistry.create(assistantPath, 'fleet-assistant');
       // DSH 0.4 多目录 Environment：幂等将完整个人知识库根目录（globalMemoryRoot）挂为助理附加目录，
       // 保留用户自行添加的其他目录，让助理原生具备完整知识库读写/Git 能力并在侧边栏直接可见。
-      const envRes = await ensureWorkspaceExtraDirs(this.workspaceRegistry, ws, [globalMemoryRoot]).catch(() => null);
+      const envRes = await this.#mountGlobalMemoryOnAssistant(ws, globalMemoryRoot);
       const mainDir = envRes?.mainDir ?? resolveWorkspaceMainDir(this.workspaceRegistry, ws) ?? assistantPath;
       return {
         id: ws.id,
@@ -2955,16 +2981,28 @@ export class SuperagentFleetService {
       const settings = await this.home.readSettings();
       const { workspaceId, isSandbox, isAssistant } = this.#resolveWorkspaceForCwd(info.cwd, settings);
       if (isAssistant) {
+        const assistantPath = this.home.effectiveAssistantPath(settings);
+        const globalMemoryRoot = this.home.effectiveGlobalMemoryRoot(settings);
         await this.home.ensureAssistantScaffold({
           agentsText: assistantAgentsDoc({
-            assistantDir: this.home.effectiveAssistantPath(settings),
-            globalMemoryRoot: this.home.effectiveGlobalMemoryRoot(settings),
+            assistantDir: assistantPath,
+            globalMemoryRoot,
             controlDir: this.controlRoot,
           }),
           seedDocs: assistantMemorySeedDocs(),
           version: ASSISTANT_AGENTS_DOC_VERSION,
           settings,
         }).catch(() => {});
+        if (this.workspaceRegistry && typeof this.workspaceRegistry.list === 'function') {
+          const normAsst = path.resolve(assistantPath);
+          const asstWs = this.workspaceRegistry.list().find((w) => {
+            const mainDir = resolveWorkspaceMainDir(this.workspaceRegistry, w);
+            return Boolean(mainDir && path.resolve(mainDir) === normAsst);
+          }) ?? null;
+          if (asstWs) {
+            await this.#mountGlobalMemoryOnAssistant(asstWs, globalMemoryRoot);
+          }
+        }
         this.refreshAssistantBriefingCache().catch(() => {});
       }
       const resolved = resolveEffectiveSessionModel({

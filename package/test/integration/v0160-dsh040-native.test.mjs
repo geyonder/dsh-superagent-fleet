@@ -461,3 +461,74 @@ test('v0.16.0 只读委托 EXEC_HOST_CWD_UNSUPPORTED 诚实降级与硬遗忘解
   assert.ok(afterUnforget.hits.length >= 1, '解除墓碑后应恢复可检索');
   assert.ok(existsSync(path.join(controlRoot, '.fleet', 'assistant-forgotten.json')));
 });
+
+test('v0.16.0 老用户升级：启动幂等补挂与侧边栏直建助理会话自动挂载 global-memory', async (t) => {
+  const scratch = await mkdtemp(path.join(tmpdir(), 'fleet-v0160-automount-'));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+
+  const controlRoot = path.join(scratch, 'control');
+  const globalMemoryRoot = path.join(controlRoot, 'global-memory');
+  const assistantDir = path.join(globalMemoryRoot, 'assistant');
+  await mkdir(assistantDir, { recursive: true });
+
+  // 1. 未初始化用户：ensureAssistantWorkspaceIfInitialized 必须静默跳过，不提前建工作区
+  const uninitRegistry = createFakeWorkspaceRegistry([]);
+  const uninitSvc = new SuperagentFleetService({
+    controlRoot,
+    workspaceRegistry: uninitRegistry,
+  });
+  const skipRes = await uninitSvc.ensureAssistantWorkspaceIfInitialized();
+  assert.equal(skipRes.skipped, true);
+  assert.equal(skipRes.reason, 'not-initialized');
+  assert.equal(uninitRegistry.list().length, 0);
+
+  // 2. 已初始化但只有单目录的旧 fleet-assistant 工作区：启动幂等补挂 global-memory
+  const registry = createFakeWorkspaceRegistry([
+    { id: 'ws-asst-legacy', title: 'fleet-assistant', path: assistantDir },
+  ]);
+  await uninitSvc.home.writeSettings({
+    ...(await uninitSvc.home.readSettings()),
+    initializedConfirmed: true,
+    globalMemoryRoot,
+  });
+  const svc = new SuperagentFleetService({
+    controlRoot,
+    workspaceRegistry: registry,
+  });
+  const initRes = await svc.ensureAssistantWorkspaceIfInitialized();
+  assert.equal(initRes.skipped, false);
+  const envAfterStartup = resolveWorkspaceEnvironment(registry, registry.get('ws-asst-legacy'));
+  assert.equal(envAfterStartup.allDirs.length, 2);
+  assert.equal(path.resolve(envAfterStartup.mainDir), path.resolve(assistantDir));
+  assert.equal(path.resolve(envAfterStartup.extraDirs[0]), path.resolve(await realpath(globalMemoryRoot)));
+
+  // 3. 模拟用户在 DSH 侧边栏直接点 + 新建助理会话（不经 Fleet launch）：handleAgentCreated 也能补挂
+  const registry2 = createFakeWorkspaceRegistry([
+    { id: 'ws-asst-sidebar', title: 'fleet-assistant', path: assistantDir },
+  ]);
+  const svc2 = new SuperagentFleetService({
+    controlRoot,
+    workspaceRegistry: registry2,
+    sessions: {
+      inspectBlankAgent: (agent) => ({
+        origin: null,
+        isSeeded: false,
+        isBlank: true,
+        recordedSelection: null,
+        cwd: agent.cwd,
+      }),
+      applyModelToAgent: async () => {},
+    },
+  });
+  await svc2.handleAgentCreated({
+    source: 'startup',
+    agent: {
+      id: 'sess-sidebar-asst',
+      cwd: assistantDir,
+      model: { select: async () => {} },
+    },
+  });
+  const envAfterSidebar = resolveWorkspaceEnvironment(registry2, registry2.get('ws-asst-sidebar'));
+  assert.equal(envAfterSidebar.allDirs.length, 2);
+  assert.equal(path.resolve(envAfterSidebar.extraDirs[0]), path.resolve(await realpath(globalMemoryRoot)));
+});
