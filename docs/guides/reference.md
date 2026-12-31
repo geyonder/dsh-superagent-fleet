@@ -50,7 +50,7 @@
 | **智能路由与模型档案** | `POST /route-preview`、`GET /model-routing/status`、`POST /model-routing/test` | `minChars` 达标后 750ms 防抖预热路由（支持 `lockedWorkspaceId`/`lockedAssistant`，旧 `lockedSandbox` 自动转发个人助理）、获取宿主 `modelCatalog()` 与路由可用性、测试路由模型连通性与延迟 |
 | **初始化与工作区** | `GET /bootstrap/preview`、`POST /bootstrap/confirm`、`POST /bootstrap`、`GET /discovered`、`POST /workspaces/adopt-preview`、`POST /workspaces/adopt`、`POST /workspaces/unadopt`、`POST /workspaces/routing` | 首次路径确认与初始化、工作区发现、接管/取消接管与工作区路由配置更新 |
 | **项目记忆与名片** | `POST /workspaces/memory-preview`、`POST /workspaces/memory-init`、`POST /workspaces/profile-refresh`、`POST /workspace/dream` | `.memory/` 预览与开启、从 README 刷新名片、工作区受控 `chore(memory)` 整理 |
-| **设置** | `GET /settings`、`POST /settings` | 读写 `defaultHomeScreen`、`routingRules`、`modelRouting`、`assistant`（思考模型 `model`、`recall`、`proactivity` 静默整理/免打扰/节拍器与 `notifications` 桌面通知/三类提醒/可选 Webhook）、`ignoredWorkspacePaths`、`sensitivePaths` |
+| **设置** | `GET /settings`、`POST /settings` | 读写 `defaultHomeScreen`、`routingRules`、`modelRouting`、`memoryAutomation`（3 档预设、独立整理模型与夜间强模型、白天空闲/夜间调度/唤醒补跑、Token 预算、安全 Git 同步 `gitSync` 含 `smartRepoSyncEnabled` 开关与单仓覆写）、`assistant`（思考模型 `model`、`recall`、`proactivity` 兼容槽与 `notifications` 桌面通知/三类提醒/可选 Webhook）、`ignoredWorkspacePaths`、`sensitivePaths` |
 | **个人助理 4 层记忆、整理、委托与提醒** | `GET /assistant/status`、`GET /assistant/memory`、`POST /assistant/memory/write`、`POST /assistant/memory/forget`、`GET /assistant/memory/forgotten`、`POST /assistant/memory/unforget`、`POST /assistant/recall`、`POST /assistant/dream`、`POST /assistant/dream/rollback`、`POST /git/smart-sync`、`POST /assistant/prep`、`GET /assistant/delegations`、`POST /assistant/delegate`、`GET /assistant/notifications`、`POST /assistant/notifications/{scan,action,test}` | 读取助理状态与 `recentDreams`；读写、保存成品、全链路遗忘与查看/解除遗忘墓碑；统一召回；目标驱动静默整理与一键回退；AI 智能 Git 仓库同步；查询/触发只读跨项目委托；查询、0-Token 巡检、处理（推迟/完成/忽略）与测试 Web 桌面通知/Webhook 提醒 |
 | **目录型 Bot 与记忆** | `GET /fleet-bots`、`GET /fleet-bot/read`、`POST /fleet-bots/create`、`POST /fleet-bot/update`、`GET /fleet-bot/memory`、`GET /fleet-bot/context`、`POST /fleet-bot/memory/{add,revoke,unrevoke,update,delete}` | Bot CRUD、L0/单文档按需只读、名片更新、记忆只读预览、条目增删改与撤回/恢复 |
 | **提案、整理与文档收编** | `GET /fleet-bot/memory-patches`、`POST /fleet-bot/memory-patch/{apply,reject}`、`POST /fleet-bot/dream`、`POST /fleet-bot/ingest` | 记忆提案审批、专家目录记忆整理、零散 Markdown 文档收编 |
@@ -68,7 +68,7 @@
 | `~/superagent-fleet/.fleet/recall-index.sqlite` | 零外部依赖 `node:sqlite` FTS5 派生全文检索缓存（可随时删重建） |
 | `~/superagent-fleet/.fleet/session-bot-grants.json` | 会话级 `@Bot` 授权表（用于跨会话保守提案写回鉴权） |
 | `~/superagent-fleet/routing/route-log.jsonl` | 智能路由决策与用户改选纠偏日志（自动保留最新 500–1000 条） |
-| `~/superagent-fleet/global-memory/assistant/` | 个人助理独立主场工作区（`AGENTS.md` v6 + 4 层个人记忆 `.memory/{core.md,active.md,people/,topics/,artifacts/,evidence/YYYY-MM.md}` + 正式成品目录 `artifacts/` + 隔离临时区 `scratch/`，旧 4 文件自动无损迁移） |
+| `~/superagent-fleet/global-memory/assistant/` | 个人助理独立主场工作区（`AGENTS.md` v7 + 4 层个人记忆 `.memory/{core.md,active.md,people/,topics/,artifacts/,evidence/YYYY-MM.md}` + 正式成品目录 `artifacts/` + 隔离临时区 `scratch/`，旧 4 文件自动无损迁移） |
 | `~/superagent-fleet/global-memory/experts/` | 跨项目专家 Bot 知识目录（`AGENTS.md` 索引 + 专题 `.md` + `archive/`） |
 | `<项目>/.memory/` | 按需启用的项目记忆目录（`PROTOCOL.md`、`NOW.md`、`architecture.md`、`decisions.md`、`pitfalls.md`、`timeline.md`、`episodes/`、`local/`） |
 
@@ -86,7 +86,7 @@
 | `host/assistant-dreamer.js` | 目标驱动后台静默整理与两阶段调度引擎：`isWithinQuietHours`、`sliceEpisodeForDream`（双段式 `≤ 2KB` 抽金切片）、`computePulseFingerprint`、`parseDreamJsonOutput`、`detectHardNudgeSignals`（仅盯 `active.md` 真实期限）、`isCadenceDue`、`parsePendingPrepItems`、`AssistantDreamer`（白天空闲/夜间深度/唤醒补跑、阶段 A 项目记忆 → 阶段 B 个人助理、`runSmartGitSyncTick` 与回退） |
 | `host/workspace-dreamer.js` | 项目 `.memory/` 自动整理引擎：跨会话增量提取、安全写回 `NOW.md` / `decisions.md` / `episodes/` 与对象条目序列化去重 |
 | `host/git-memory-sync.js` | 多设备 Git 记忆安全同步引擎：`off`/`commit`/`sync` 模式、密钥拦截、`episodes/` 推远端排除、分叉无冲突自动变基（冲突即 abort）、业务脏仓 `--only` 隔离提交、回滚与 `scanWorkspacesGitSyncNeeds` / `buildSmartGitSyncPrompt` |
-| `host/recall-index.js` | 统一跨源情景回忆引擎：`FleetRecallIndex`（`ctx.sessionQuery` 冷读 + 懒加载 `node:sqlite` FTS5 CJK Bigram/`LIKE` 兜底、索引 `.memory/` 与 `artifacts/` 成品、去重已迁移旧文件与遗忘清理、`search` / `buildBootstrapDigest` / `buildUserSignalsSinceCursor` / `collectMemoryDeltasSinceCursor`） |
+| `host/recall-index.js` | 统一跨源情景回忆引擎：`FleetRecallIndex`（历史会话全文检索直连 DSH `0.4` 原生 `ctx.sessionSearch`，自有懒加载 `node:sqlite` FTS5 CJK Bigram/`LIKE` 兜底仅索引纯 Markdown 资产——助理 4 层记忆/`artifacts/`/项目 `.memory/` 与 `episodes/`/`docs`/专家 Bot，自动清理旧 `sess:*` 缓存并执行遗忘墓碑拦截与脱敏） |
 | `host/bot-mentions.js` | `@Bot` 召唤协议：`formatBotMention`、`parseBotMentions`、`SessionBotGrantStore` 与 `createBotPreStepHandler` |
 | `host/llm-router.js` | 快速模型路由引擎：`resolveLlm`、`callRouterModel`、`buildRouterSystemPrompt`（二元路由：具体项目 vs 个人助理）、`parseRouterOutput`、`RouteCache`（LRU/TTL/single-flight）、`RouteLog`（纠偏日志） |
 | `host/service.js` | 核心服务：`bootstrap`、无改动 `adoptWorkspace`、`resolveSmartRoute`、`routeIntent`、`launchSession`（个人助理 `auto` 模型档案自动选型 + 干净新窗口）、`presetBlankSessionModel`、`getAssistantStatus`、`read/write/forgetAssistantMemory`、`recallAssistantMemory`、`runAssistantDream`、`runAssistantInboxPrep`、`settings` |
@@ -95,14 +95,14 @@
 | `host/service-pulse.js` | `panelHome` 全景聚合、`generateSmartBriefing` AI 简报（含降级）与 `pulseRefresh` Git 状态采集 |
 | `host/service-shared.js` | 错误类型、原子写、运行时阻塞提问提取、全局辅助函数 |
 | `host/workspace-memory.js` | `.memory/PROTOCOL.md`、引导指针、`renderBotL0Pointer`、`readBotDirectoryDoc`、`.memory/NOW.md` 摘要解析与 `chore(memory)` 整理 |
-| `host/home.js` / `templates.js` | `FleetHome`（`settings.json`、`assistant-state.json`、`AGENTS.md` v16、助理规则 v6）、默认模板骨架 |
+| `host/home.js` / `templates.js` | `FleetHome`（`settings.json`、`memoryAutomation`、`assistant-state.json`、`AGENTS.md` v16、助理规则 v7）、默认模板骨架 |
 | `host/routes.js` / `commands.js` / `tools.js` | `/api/superagent-fleet/*` 65 条路由、2 条斜杠命令、25 个模型工具 |
-| `client.js` + `locale/{zh,en}.json` | 单文件无构建前端面板（二元 `OmniLauncher`、单行轻提醒条、浏览器原生 `Notification` API 与标签页未读标题、模型档案画廊、个人助理思考模型/后台静默整理/桌面通知与可选 Webhook 设置、`@` 置顶级联菜单、`conversation.hero.options` 空白页徽标与三处严格对齐词典） |
+| `client.js` + `locale/{zh,en}.json` | 单文件无构建前端面板（二元 `OmniLauncher`、统一三段可搜索 `UnifiedModelPicker`、单行轻提醒条、浏览器原生 `Notification` API 与标签页未读标题、模型档案画廊、产品级「自动记忆整理与多设备 Git 同步」设置区与整理历史一键回退、工作区单仓覆写、桌面通知与可选 Webhook 设置、`@` 置顶级联菜单、`conversation.hero.options` 空白页徽标与三处严格对齐词典） |
 
 ### 架构约束
 - 零第三方运行时依赖；`engines.dsh >=0.4.0-rc.1 <0.5.0-0`（DSH `0.3.0` 用户使用 `dsh-superagent-fleet@0.15.1`）。
 - `package/client.js` 仅使用白名单 `--dsw-*` CSS 变量与原生 `--dsh-frame-leading-clearance`。
-- 后台静默整理、后台提前调研与只读跨项目委托严格守住三层只读底线：后台整理绝不直改 `core.md` 核心原则或任何业务仓文件，且受遗忘墓碑拦截不复活已遗忘内容；严禁索引或读取 `scratch/`；所有无值守只读后台任务（`fleet_delegate_readonly` 跨项目只读委托、`runInboxPrepTick` 后台提前调研、`[fleet-internal] advisor` 内部摘要会话）统一纳入 `ctx.tools.guard` 单调工具白名单与敏感路径守卫并写入持久化 `sandbox/mode: 'read-only'`，仅在守卫确认挂载后才设置 `approval/policy: 'never'`（缺少守卫时 fail-closed，拒绝启动委托或沿用宿主审批策略）。
+- 后台静默整理、后台提前调研与只读跨项目委托严格守住三层只读底线：后台整理绝不直改 `core.md` 核心原则或任何业务源码与非记忆文件（阶段 A 仅限已启用 `.memory/` 项目的受控记忆文件且不越权修改 `AGENTS.md`），且受遗忘墓碑拦截不复活已遗忘内容；严禁索引或读取 `scratch/`；所有无值守只读后台任务（`fleet_delegate_readonly` 跨项目只读委托、`runInboxPrepTick` 后台提前调研、`[fleet-internal] advisor` 内部摘要会话）统一纳入 `ctx.tools.guard` 单调工具白名单与敏感路径守卫并写入持久化 `sandbox/mode: 'read-only'`，仅在守卫确认挂载后才设置 `approval/policy: 'never'`（缺少守卫时 fail-closed，拒绝启动委托或沿用宿主审批策略）。
 
 ---
 
@@ -111,7 +111,7 @@
 | 现象 | 原因与处理 |
 | --- | --- |
 | 想恢复 DSH 原生空白页为默认首屏？ | 进入 Fleet「**设置**」，关闭「打开 DSH 时默认显示 Fleet 主控台」（`defaultHomeScreen: false`）。 |
-| 开启后台静默整理后，为什么没有每天生成新会话？ | 这是刻意设计：后台静默整理直调 `prepareCall` 围绕 `active.md` 安静更新活跃事项进度、知识地图与 `evidence/`（绝不擅改核心原则），**0 会话垃圾**；仅在 `active.md` 中存在临近或到期的真实期限事项，或开启周/日节拍器时才会新建未读会话。可在设置页点击「查看记录」回看最近 5 条整理明细，或点击「立即静默整理」（无新变更时 0 消耗跳过）。 |
+| 开启后台静默整理后，为什么没有每天生成新会话？ | 这是刻意设计：免打扰只禁弹窗不再拦住夜间整理，后台两阶段静默整理（阶段 A 项目 `.memory/` → 阶段 B 个人助理）直调 `prepareCall` 安静更新记忆（绝不擅改核心原则），**0 会话垃圾**；无新变更时 0 消耗跳过。可在设置页点「查看记录」回看最近 5 条整理明细或一键回退；开启「Git 仓库智能同步」并扫描到脏仓/远端改动或分叉时，才会按需拉起个人助理会话看真实 diff 协助处理。 |
 | 发射台为什么总显示某个固定模型或不跟 DSH 上一次的模型走？ | 可在「**设置 → 智能路由与模型**」调整 **Fleet 兜底默认模型**，并在下方**模型档案画廊**中启用/绑定所需档案。 |
 | 在某项目对话想快速回到主控台？ | 点会话顶栏右侧的 **`[🏠 Fleet]`** 按钮（有其他待确认或未读会话时会显示数字角标）；空白会话同样在 hero 栏提供 `[🏠 Fleet]` 与 `🧭 个人助理` 徽标。 |
 | 改了 `README.md` 或 `.memory/NOW.md` 后智能路由没识别到新描述？ | 在「**Bot 中心**」找到对应项目点「**从 README 刷新**」，或在对话中调用 `fleet_workspace_profile_refresh`。 |

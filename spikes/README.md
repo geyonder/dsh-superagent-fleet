@@ -1,11 +1,11 @@
-# P0 spikes
+# Spikes（DSH 底层接口回归探针）
 
-这些目录是可复现的最小验证，不是完整 MVP 实现，涵盖 Registry 原子锁、Projection 血缘恢复、Session 接纳边界与 Bundle 静态/合成冒烟。主线程在 DSH `0.2.2-rc.2` 联合复跑 registry/projection/Session 为 **28/28 PASS**；真实安装、浏览器、模型与持久化冷恢复不在此结果内。
+这些目录是可复现的最小验证，涵盖 Registry 原子锁、Projection 血缘恢复、Session 接纳边界、无值守只读后台与 DSH `0.4.0+` 宿主能力（`assistant-bg`），以及 Bundle 静态/合成冒烟。当前在 DSH `0.4.0+` 上联合复跑为 **34/34 PASS**（含 28 项基础探针 + 6 项 `assistant-bg` 探针）；真实安装、浏览器、模型与持久化冷恢复不在此结果内。
 
 ## 联合复跑
 
 ```bash
-node --test spikes/registry/registry.test.mjs spikes/projection/*.test.mjs spikes/session/session-api.test.mjs
+node --test spikes/assistant-bg/*.test.mjs spikes/registry/registry.test.mjs spikes/projection/*.test.mjs spikes/session/session-api.test.mjs
 ```
 
 Session 使用真实 Host API + synthetic admission-only Agent；`accepted` 不是模型完成。固定 sessionId 不是 reservation，Handoff 必须核对实际 create 返回。
