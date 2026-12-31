@@ -125,6 +125,8 @@ export const ROUTES = [
   { method: 'POST', path: '/api/superagent-fleet/assistant/memory/unforget', handler: (s, b) => s.unforgetAssistantMemory(b) },
   { method: 'POST', path: '/api/superagent-fleet/assistant/recall', handler: (s, b) => s.recallAssistantMemory(b) },
   { method: 'POST', path: '/api/superagent-fleet/assistant/dream', handler: (s, b) => s.runAssistantDream({ force: b?.force !== false, ignoreDelta: b?.ignoreDelta === true, trigger: b?.trigger === 'nightly' ? 'nightly' : 'manual', allowNudge: b?.allowNudge === true }) },
+  { method: 'GET', path: '/api/superagent-fleet/assistant/dream-prompts', handler: (s) => s.getAssistantDreamPrompts() },
+  { method: 'POST', path: '/api/superagent-fleet/assistant/dream-prompts', handler: (s, b) => s.saveAssistantDreamPrompts(b) },
   { method: 'POST', path: '/api/superagent-fleet/assistant/dream/rollback', handler: (s, b) => s.rollbackMemoryConsolidation(b) },
   { method: 'POST', path: '/api/superagent-fleet/git/smart-sync', handler: (s, b) => s.runSmartGitSync({ force: b?.force !== false }) },
   { method: 'POST', path: '/api/superagent-fleet/assistant/prep', handler: (s, b) => s.runAssistantInboxPrep({ force: b?.force !== false }) },

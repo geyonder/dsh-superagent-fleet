@@ -1,7 +1,7 @@
 // SuperagentFleetService：v0.3.0 极简主入口（统一发射台、纯净跳转、工作区记忆与目录型 Bot）。
 // 彻底退役旧 Task 状态机、plan.md 门禁、5 阶段 Handoff 与二手回报轮询，让 DSH 原生会话直面用户。
 
-import { mkdir, readdir, readFile, stat } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -41,7 +41,16 @@ import {
   extractMeaningfulAssistantBody,
 } from './templates.js';
 import { FleetRecallIndex } from './recall-index.js';
-import { AssistantDreamer, countAssistantPendingPrepItems } from './assistant-dreamer.js';
+import {
+  AssistantDreamer,
+  DREAM_AGENT_TASK_FILENAME,
+  DREAM_AGENT_TASK_MAX_CHARS,
+  DREAM_CUSTOM_FILENAME,
+  DREAM_CUSTOM_MAX_CHARS,
+  STANDARD_DREAM_SYSTEM_PROMPT,
+  countAssistantPendingPrepItems,
+  readCustomDreamPrompts,
+} from './assistant-dreamer.js';
 import { AssistantMemoryStore } from './assistant-memory.js';
 import { AssistantDelegationManager } from './assistant-delegation.js';
 import { AssistantNotifier } from './assistant-notifier.js';
@@ -1382,6 +1391,7 @@ export class SuperagentFleetService {
         ...(memoryAutomation.scopes !== undefined ? { scopes: { ...(curMa.scopes ?? {}), ...(memoryAutomation.scopes ?? {}) } } : {}),
         ...(memoryAutomation.budget !== undefined ? { budget: { ...(curMa.budget ?? {}), ...(memoryAutomation.budget ?? {}) } } : {}),
         ...(memoryAutomation.gitSync !== undefined ? { gitSync: { ...(curMa.gitSync ?? {}), ...(memoryAutomation.gitSync ?? {}) } } : {}),
+        ...(memoryAutomation.customAgentTask !== undefined ? { customAgentTask: { ...(curMa.customAgentTask ?? {}), ...(memoryAutomation.customAgentTask ?? {}) } } : {}),
         ...(memoryAutomation.workspacePolicies !== undefined
           ? { workspacePolicies: { ...(curMa.workspacePolicies ?? {}), ...(memoryAutomation.workspacePolicies ?? {}) } }
           : {}),
@@ -3597,6 +3607,78 @@ export class SuperagentFleetService {
 
   async runAssistantDream(opts = {}) {
     return this.#assistantDreamer.runTick(opts);
+  }
+
+  async getAssistantDreamPrompts() {
+    const settings = await this.home.readSettings();
+    const assistantDir = this.home.effectiveAssistantPath(settings);
+    const {
+      customMemoryPrompt,
+      customAgentTaskPrompt,
+      customMemoryPath,
+      customAgentTaskPath,
+    } = await readCustomDreamPrompts(assistantDir);
+    return {
+      standardSystemPrompt: STANDARD_DREAM_SYSTEM_PROMPT,
+      customMemoryPrompt,
+      customAgentTaskPrompt,
+      customMemoryPath,
+      customAgentTaskPath,
+      maxCustomMemoryChars: DREAM_CUSTOM_MAX_CHARS,
+      maxCustomAgentTaskChars: DREAM_AGENT_TASK_MAX_CHARS,
+    };
+  }
+
+  async saveAssistantDreamPrompts({ customMemoryPrompt, customAgentTaskPrompt } = {}) {
+    if (customMemoryPrompt !== undefined && typeof customMemoryPrompt !== 'string') {
+      throw new FleetServiceError('INVALID_INPUT', 'customMemoryPrompt must be a string');
+    }
+    if (customAgentTaskPrompt !== undefined && typeof customAgentTaskPrompt !== 'string') {
+      throw new FleetServiceError('INVALID_INPUT', 'customAgentTaskPrompt must be a string');
+    }
+    if (typeof customMemoryPrompt === 'string') {
+      if (customMemoryPrompt.length > DREAM_CUSTOM_MAX_CHARS) {
+        throw new FleetServiceError('INVALID_INPUT', `customMemoryPrompt exceeds ${DREAM_CUSTOM_MAX_CHARS} characters`);
+      }
+      if (detectSecret(customMemoryPrompt)) {
+        throw new FleetServiceError('SECRET_DETECTED', 'Refused to save customMemoryPrompt: suspected secret or token detected');
+      }
+    }
+    if (typeof customAgentTaskPrompt === 'string') {
+      if (customAgentTaskPrompt.length > DREAM_AGENT_TASK_MAX_CHARS) {
+        throw new FleetServiceError('INVALID_INPUT', `customAgentTaskPrompt exceeds ${DREAM_AGENT_TASK_MAX_CHARS} characters`);
+      }
+      if (detectSecret(customAgentTaskPrompt)) {
+        throw new FleetServiceError('SECRET_DETECTED', 'Refused to save customAgentTaskPrompt: suspected secret or token detected');
+      }
+    }
+
+    const settings = await this.home.readSettings();
+    const assistantDir = this.home.effectiveAssistantPath(settings);
+    const memDir = path.join(assistantDir, '.memory');
+    await mkdir(memDir, { recursive: true });
+
+    const writeOrRemove = async (filename, value) => {
+      if (value === undefined) return;
+      const targetPath = path.join(memDir, filename);
+      const normalized = value.replace(/\r\n/g, '\n');
+      if (!normalized.trim()) {
+        if (existsSync(targetPath)) {
+          await rm(targetPath, { force: true });
+        }
+        return;
+      }
+      const content = normalized.endsWith('\n') ? normalized : `${normalized}\n`;
+      await atomicWriteAbs(targetPath, content);
+    };
+
+    await writeOrRemove(DREAM_CUSTOM_FILENAME, customMemoryPrompt);
+    await writeOrRemove(DREAM_AGENT_TASK_FILENAME, customAgentTaskPrompt);
+
+    return {
+      ok: true,
+      ...(await this.getAssistantDreamPrompts()),
+    };
   }
 
   async runSmartGitSync(opts = {}) {

@@ -49,6 +49,7 @@ window.__ModuleLoader__.load({
       .fleet-page {
         box-sizing: border-box;
         width: 100%;
+        max-width: 100%;
         height: 100%;
         min-height: 100%;
         padding: clamp(14px, 3vw, 26px) clamp(14px, 3vw, 30px) 48px;
@@ -56,12 +57,17 @@ window.__ModuleLoader__.load({
         color: ${T.label};
         background: ${T.bgBase};
         overflow-y: auto;
+        overflow-x: clip;
+        overscroll-behavior-x: contain;
         font-family: inherit;
         -webkit-font-smoothing: antialiased;
       }
       .fleet-inner {
+        width: 100%;
         max-width: 920px;
+        min-width: 0;
         margin: 0 auto;
+        box-sizing: border-box;
       }
       .fleet-header {
         display: flex;
@@ -123,7 +129,9 @@ window.__ModuleLoader__.load({
         gap: 20px;
         border-bottom: 1px solid ${T.border2};
         margin-bottom: 16px;
+        max-width: 100%;
         overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
         scrollbar-width: none;
       }
       .fleet-tabs::-webkit-scrollbar { display: none; }
@@ -170,6 +178,8 @@ window.__ModuleLoader__.load({
         padding: 13px 15px;
         margin-bottom: 10px;
         min-width: 0;
+        max-width: 100%;
+        box-sizing: border-box;
         transition: background-color 0.15s ease, border-color 0.15s ease;
       }
       .fleet-card-interactive { cursor: pointer; }
@@ -183,12 +193,17 @@ window.__ModuleLoader__.load({
         border-radius: 14px;
         padding: 14px 16px;
         margin-bottom: 16px;
+        min-width: 0;
+        max-width: 100%;
+        box-sizing: border-box;
       }
       .fleet-scroll-row {
         display: flex;
         align-items: center;
         gap: 6px;
+        max-width: 100%;
         overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
         scrollbar-width: none;
         padding-bottom: 2px;
       }
@@ -247,6 +262,7 @@ window.__ModuleLoader__.load({
         justify-content: center;
         gap: 6px;
         min-height: 32px;
+        max-width: 100%;
         padding: 5px 12px;
         border-radius: 8px;
         border: 1px solid ${T.border2};
@@ -258,6 +274,7 @@ window.__ModuleLoader__.load({
         font-weight: 500;
         line-height: 1.2;
         white-space: nowrap;
+        box-sizing: border-box;
         transition: background-color 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
       }
       .fleet-btn:hover:not(:disabled) { background: ${T.hoverBg}; border-color: ${T.border3}; }
@@ -295,10 +312,13 @@ window.__ModuleLoader__.load({
         display: inline-flex;
         align-items: center;
         gap: 4px;
+        flex-wrap: wrap;
+        max-width: 100%;
         padding: 3px;
         border-radius: 10px;
         background: ${T.bgPlatform};
         border: 1px solid ${T.border1};
+        box-sizing: border-box;
       }
       .fleet-pill {
         border: 0;
@@ -353,7 +373,7 @@ window.__ModuleLoader__.load({
         font-size: 12.5px;
         line-height: 1.5;
       }
-      .fleet-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12px; }
+      .fleet-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
       .fleet-banner {
         border: 1px solid ${T.border2};
         border-left: 3px solid ${T.error};
@@ -372,6 +392,8 @@ window.__ModuleLoader__.load({
         border: 1px solid ${T.border2};
         border-radius: 12px;
         background: ${T.cardFill};
+        max-width: 100%;
+        box-sizing: border-box;
         overflow: hidden;
       }
       .fleet-ws-row {
@@ -379,6 +401,9 @@ window.__ModuleLoader__.load({
         align-items: center;
         gap: 12px;
         padding: 10px 14px;
+        min-width: 0;
+        max-width: 100%;
+        box-sizing: border-box;
         border-bottom: 1px solid ${T.border1};
       }
       .fleet-ws-row:last-child { border-bottom: none; }
@@ -412,9 +437,13 @@ window.__ModuleLoader__.load({
         align-items: center;
         justify-content: space-between;
         gap: 16px;
+        min-width: 0;
+        max-width: 100%;
+        box-sizing: border-box;
         padding: 12px 0;
         border-bottom: 1px solid ${T.border1};
       }
+      .fleet-setting-row > div { min-width: 0; }
       .fleet-setting-row:first-child { padding-top: 2px; }
       .fleet-setting-row:last-child { border-bottom: none; padding-bottom: 2px; }
       .fleet-switch { position: relative; display: inline-flex; align-items: center; flex-shrink: 0; cursor: pointer; }
@@ -506,6 +535,8 @@ window.__ModuleLoader__.load({
         justify-content: space-between;
         gap: 8px;
         width: 100%;
+        min-width: 0;
+        max-width: 100%;
         min-height: 36px;
         padding: 6px 10px;
         border-radius: 9px;
@@ -517,6 +548,7 @@ window.__ModuleLoader__.load({
         cursor: pointer;
         text-align: left;
         box-sizing: border-box;
+        overflow: hidden;
         transition: border-color 0.14s ease, background-color 0.14s ease;
       }
       .fleet-model-picker-btn:hover:not(:disabled) { border-color: ${T.borderSelected}; background: ${T.hoverBg}; }
@@ -616,6 +648,11 @@ window.__ModuleLoader__.load({
         border-radius: 10px;
         background: ${T.bgPlatform};
         border: 1px solid ${T.border1};
+        min-width: 0;
+        max-width: 100%;
+        box-sizing: border-box;
+        overflow: hidden;
+        overflow-wrap: anywhere;
       }
       .fleet-profile-grid {
         display: grid;
@@ -636,6 +673,9 @@ window.__ModuleLoader__.load({
         background: ${T.cardFill};
         transition: border-color 0.15s ease, background-color 0.15s ease;
         min-width: 0;
+        max-width: 100%;
+        box-sizing: border-box;
+        overflow: hidden;
       }
       .fleet-profile-card:hover { border-color: ${T.border3}; }
       .fleet-profile-card[data-default='true'] {
@@ -652,6 +692,8 @@ window.__ModuleLoader__.load({
         justify-content: space-between;
         gap: 8px;
         width: 100%;
+        min-width: 0;
+        max-width: 100%;
         padding: 7px 10px;
         border-radius: 8px;
         border: 1px solid ${T.border1};
@@ -662,6 +704,7 @@ window.__ModuleLoader__.load({
         cursor: pointer;
         text-align: left;
         box-sizing: border-box;
+        overflow: hidden;
         transition: border-color 0.14s ease, background-color 0.14s ease;
       }
       .fleet-profile-model-bar:hover { border-color: ${T.borderSelected}; background: ${T.hoverBg}; }
@@ -755,7 +798,7 @@ window.__ModuleLoader__.load({
         left: 0;
         bottom: calc(100% + 6px);
         z-index: 40;
-        width: 280px;
+        width: min(280px, 86vw);
         max-width: min(320px, 86vw);
         border-radius: 12px;
         border: 1px solid ${T.border2};
@@ -901,7 +944,7 @@ window.__ModuleLoader__.load({
         top: 16px;
         right: 16px;
         z-index: 9999;
-        width: 340px;
+        width: min(340px, calc(100vw - 32px));
         max-width: calc(100vw - 32px);
         padding: 12px 14px;
         border-radius: 12px;
@@ -993,6 +1036,60 @@ window.__ModuleLoader__.load({
         color: ${T.label};
       }
       .fleet-landing-banner-sandbox { border-left-color: ${T.warn}; }
+      .fleet-settings-view {
+        min-width: 0;
+        max-width: 100%;
+        padding-bottom: 76px;
+        box-sizing: border-box;
+      }
+      .fleet-sticky-save-bar {
+        position: sticky;
+        bottom: 12px;
+        z-index: 20;
+        margin-top: 16px;
+        padding: 10px 14px;
+        border-radius: 12px;
+        background: ${T.bgLayer1};
+        border: 1px solid ${T.borderSelected};
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.2);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+        box-sizing: border-box;
+        max-width: 100%;
+      }
+      .fleet-custom-collapse-btn {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        width: 100%;
+        min-width: 0;
+        padding: 6px 8px;
+        border-radius: 7px;
+        border: 1px solid ${T.border1};
+        background: ${T.bgBase};
+        color: ${T.label};
+        font: inherit;
+        font-size: 12px;
+        font-weight: 500;
+        text-align: left;
+        cursor: pointer;
+        box-sizing: border-box;
+        transition: background-color 0.14s ease, border-color 0.14s ease;
+      }
+      .fleet-custom-collapse-btn:hover { background: ${T.hoverBg}; border-color: ${T.border2}; }
+      @media (max-width: 600px) {
+        .fleet-setting-row { flex-wrap: wrap; gap: 10px; }
+        .fleet-ws-row { flex-wrap: wrap; }
+        .fleet-sticky-save-bar { bottom: 8px; padding: 10px 12px; }
+        .fleet-sticky-save-bar .fleet-row { width: 100%; justify-content: flex-end; }
+        .fleet-pill { white-space: normal; text-align: center; }
+        .fleet-btn { white-space: normal; text-align: center; }
+        .fleet-header-ws-badge { max-width: 130px; }
+      }
     `;
 
     // ---- 工作区元数据缓存 & 最近智能路由落点（供会话顶栏与 6 秒落地条使用）----
@@ -2017,12 +2114,12 @@ window.__ModuleLoader__.load({
           onClick: () => setOpen(true),
         }, [
           info
-            ? h('div', { key: 'val', className: 'fleet-row', style: { gap: 6, minWidth: 0, flexWrap: 'nowrap', overflow: 'hidden' } }, [
+            ? h('div', { key: 'val', className: 'fleet-row', style: { gap: 6, flex: 1, minWidth: 0, maxWidth: '100%', flexWrap: 'nowrap', overflow: 'hidden' } }, [
               h('span', { key: 'p', className: 'fleet-mp-provider-tag' }, info.provider),
-              h('span', { key: 'm', style: { fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, info.displayName),
+              h('span', { key: 'm', style: { fontWeight: 500, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, info.displayName),
               info.effort ? h('span', { key: 'e', className: 'fleet-mp-effort-pill' }, info.effort) : null,
             ])
-            : h('span', { key: 'ph', className: 'fleet-muted', style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, placeholder || t('modelPickerPlaceholder')),
+            : h('span', { key: 'ph', className: 'fleet-muted', style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, placeholder || t('modelPickerPlaceholder')),
           h('span', { key: 'ar', className: 'fleet-muted', style: { flexShrink: 0, fontSize: 11 } }, '▾'),
         ]),
         open ? h(ModelPickerModal, {
@@ -2321,10 +2418,10 @@ window.__ModuleLoader__.load({
           const prof = (profiles ?? []).find((p) => p.id === value.profileId);
           if (prof) {
             const pInfo = prof.provider && prof.model ? formatModelDisplay({ provider: prof.provider, model: prof.model, reasoningEffort: prof.reasoningEffort }, catalog) : null;
-            return h('div', { key: 'val', className: 'fleet-row', style: { gap: 6, minWidth: 0, flexWrap: 'nowrap', overflow: 'hidden' } }, [
+            return h('div', { key: 'val', className: 'fleet-row', style: { gap: 6, flex: 1, minWidth: 0, maxWidth: '100%', flexWrap: 'nowrap', overflow: 'hidden' } }, [
               h('span', { key: 'tag', className: 'fleet-mp-provider-tag' }, t('unifiedPickerTagProfile')),
-              h('span', { key: 'nm', style: { fontWeight: 500, flexShrink: 0 } }, `${prof.icon || '✨'} ${prof.name}`),
-              pInfo ? h('span', { key: 'm', className: 'fleet-muted', style: { fontSize: 11.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `· ${pInfo.displayName}`) : null,
+              h('span', { key: 'nm', style: { fontWeight: 500, minWidth: 0, flexShrink: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `${prof.icon || '✨'} ${prof.name}`),
+              pInfo ? h('span', { key: 'm', className: 'fleet-muted', style: { fontSize: 11.5, minWidth: 0, flexShrink: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `· ${pInfo.displayName}`) : null,
               prof.reasoningEffort ? h('span', { key: 'e', className: 'fleet-mp-effort-pill' }, prof.reasoningEffort) : null,
             ]);
           }
@@ -2332,9 +2429,9 @@ window.__ModuleLoader__.load({
         if (value?.kind === 'model' && value.slot?.provider && value.slot?.model) {
           const info = formatModelDisplay(value.slot, catalog);
           if (info) {
-            return h('div', { key: 'val', className: 'fleet-row', style: { gap: 6, minWidth: 0, flexWrap: 'nowrap', overflow: 'hidden' } }, [
+            return h('div', { key: 'val', className: 'fleet-row', style: { gap: 6, flex: 1, minWidth: 0, maxWidth: '100%', flexWrap: 'nowrap', overflow: 'hidden' } }, [
               h('span', { key: 'p', className: 'fleet-mp-provider-tag' }, info.provider),
-              h('span', { key: 'm', style: { fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, info.displayName),
+              h('span', { key: 'm', style: { fontWeight: 500, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, info.displayName),
               info.effort ? h('span', { key: 'e', className: 'fleet-mp-effort-pill' }, info.effort) : null,
             ]);
           }
@@ -2342,13 +2439,13 @@ window.__ModuleLoader__.load({
         if (value?.kind === 'strategy' && value.key) {
           const st = (strategies ?? []).find((s) => s.key === value.key);
           if (st) {
-            return h('div', { key: 'val', className: 'fleet-row', style: { gap: 6, minWidth: 0, flexWrap: 'nowrap', overflow: 'hidden' } }, [
+            return h('div', { key: 'val', className: 'fleet-row', style: { gap: 6, flex: 1, minWidth: 0, maxWidth: '100%', flexWrap: 'nowrap', overflow: 'hidden' } }, [
               h('span', { key: 'tag', className: 'fleet-mp-provider-tag' }, t('unifiedPickerTagStrategy')),
-              h('span', { key: 'm', style: { fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `${st.icon ? `${st.icon} ` : ''}${st.label}`),
+              h('span', { key: 'm', style: { fontWeight: 500, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `${st.icon ? `${st.icon} ` : ''}${st.label}`),
             ]);
           }
         }
-        return h('span', { key: 'ph', className: 'fleet-muted', style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, placeholder || t('modelPickerPlaceholder'));
+        return h('span', { key: 'ph', className: 'fleet-muted', style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, placeholder || t('modelPickerPlaceholder'));
       };
 
       return h(React.Fragment, null, [
@@ -3729,6 +3826,12 @@ window.__ModuleLoader__.load({
       const [dreamHistoryOpen, setDreamHistoryOpen] = React.useState(false);
       const [dreamHistoryIdx, setDreamHistoryIdx] = React.useState(0);
       const [rollbackBusyKey, setRollbackBusyKey] = React.useState('');
+      const [dreamPrompts, setDreamPrompts] = React.useState(null);
+      const [customMemoryDraft, setCustomMemoryDraft] = React.useState('');
+      const [customAgentTaskDraft, setCustomAgentTaskDraft] = React.useState('');
+      const [standardPromptModalOpen, setStandardPromptModalOpen] = React.useState(false);
+      const [customMemoryEditorOpen, setCustomMemoryEditorOpen] = React.useState(false);
+      const [customTaskEditorOpen, setCustomTaskEditorOpen] = React.useState(false);
       const [hardForgetOpen, setHardForgetOpen] = React.useState(false);
       const [forgottenData, setForgottenData] = React.useState(null);
       const [forgetQuery, setForgetQuery] = React.useState('');
@@ -3788,6 +3891,9 @@ window.__ModuleLoader__.load({
           excludeEpisodesOnPush: false,
           commitMessagePrefix: 'chore(memory):',
         },
+        customAgentTask: {
+          schedule: 'nightly_only',
+        },
         workspacePolicies: {},
       };
       const [maDraft, setMaDraft] = React.useState(DEFAULT_MA);
@@ -3807,16 +3913,18 @@ window.__ModuleLoader__.load({
 
       const load = React.useCallback(async () => {
         try {
-          const [s, r, ms, as] = await Promise.all([
+          const [s, r, ms, as, dp] = await Promise.all([
             api('settings'),
             api('router'),
             api('model-routing/status').catch(() => null),
             api('assistant/status').catch(() => null),
+            api('assistant/dream-prompts').catch(() => null),
           ]);
           setSettings(s ?? null);
           setRouter(r ?? null);
           setRoutingStatus(ms ?? null);
           setAssistantStatus(as ?? null);
+          setDreamPrompts(dp ?? null);
         } catch (e) {
           showMessage(`${e.code ?? 'LOAD_FAILED'}: ${e.message}`, 'error');
         }
@@ -3858,6 +3966,8 @@ window.__ModuleLoader__.load({
       const savedAssistantKey = JSON.stringify(savedAssistant);
       const savedMaKey = JSON.stringify(savedMa);
       const savedMrKey = JSON.stringify(savedMr);
+      const savedCustomMemory = typeof dreamPrompts?.customMemoryPrompt === 'string' ? dreamPrompts.customMemoryPrompt : '';
+      const savedCustomAgentTask = typeof dreamPrompts?.customAgentTaskPrompt === 'string' ? dreamPrompts.customAgentTaskPrompt : '';
       React.useEffect(() => {
         setSensitiveDraft(savedSensitive);
         setIgnoredDraft(savedIgnored);
@@ -3868,12 +3978,19 @@ window.__ModuleLoader__.load({
         setAssistantDraft(JSON.parse(savedAssistantKey));
         setMaDraft(JSON.parse(savedMaKey));
       }, [savedRules, savedMrKey, savedAssistantKey, savedMaKey]);
+      React.useEffect(() => {
+        setCustomMemoryDraft(savedCustomMemory);
+        setCustomAgentTaskDraft(savedCustomAgentTask);
+      }, [savedCustomMemory, savedCustomAgentTask]);
 
       const listsDirty = sensitiveDraft !== savedSensitive || ignoredDraft !== savedIgnored;
       const routingDirty = rulesDraft !== savedRules
         || JSON.stringify(mrDraft) !== savedMrKey
         || JSON.stringify(assistantDraft) !== savedAssistantKey
         || JSON.stringify(maDraft) !== savedMaKey;
+      const customDreamPromptsDirty = customMemoryDraft !== savedCustomMemory
+        || customAgentTaskDraft !== savedCustomAgentTask;
+      const anyDirty = routingDirty || listsDirty || customDreamPromptsDirty;
 
       async function run(fn, okText) {
         setPending(true);
@@ -3892,22 +4009,41 @@ window.__ModuleLoader__.load({
       const setFlag = (body, okText) => run(() => api('settings', { method: 'POST', body }), okText);
       const splitList = (text) => String(text).split(/[\n,，]+/).map((x) => x.trim()).filter(Boolean);
       const splitLines = (text) => String(text).split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
-      const saveLists = () => run(
-        () => api('settings', { method: 'POST', body: { sensitivePaths: splitList(sensitiveDraft), ignoredWorkspacePaths: splitList(ignoredDraft) } }),
-        t('settingSaved'),
-      );
-      const saveRouting = () => run(
-        () => api('settings', {
-          method: 'POST',
-          body: {
-            routingRules: splitLines(rulesDraft),
-            modelRouting: mrDraft,
-            assistant: assistantDraft,
-            memoryAutomation: maDraft,
-          },
-        }),
-        t('settingSaved'),
-      );
+      const saveAllPending = () => run(async () => {
+        if (customDreamPromptsDirty) {
+          await api('assistant/dream-prompts', {
+            method: 'POST',
+            body: {
+              customMemoryPrompt: customMemoryDraft,
+              customAgentTaskPrompt: customAgentTaskDraft,
+            },
+          });
+        }
+        if (routingDirty || listsDirty) {
+          const body = {};
+          if (routingDirty) {
+            body.routingRules = splitLines(rulesDraft);
+            body.modelRouting = mrDraft;
+            body.assistant = assistantDraft;
+            body.memoryAutomation = maDraft;
+          }
+          if (listsDirty) {
+            body.sensitivePaths = splitList(sensitiveDraft);
+            body.ignoredWorkspacePaths = splitList(ignoredDraft);
+          }
+          await api('settings', { method: 'POST', body });
+        }
+      }, t('settingSaved'));
+      const discardAllPending = () => {
+        setSensitiveDraft(savedSensitive);
+        setIgnoredDraft(savedIgnored);
+        setRulesDraft(savedRules);
+        setMrDraft(JSON.parse(savedMrKey));
+        setAssistantDraft(JSON.parse(savedAssistantKey));
+        setMaDraft(JSON.parse(savedMaKey));
+        setCustomMemoryDraft(savedCustomMemory);
+        setCustomAgentTaskDraft(savedCustomAgentTask);
+      };
 
       // 档案卡片快捷改动直接落盘，避免点完弹窗保存还要再拉到底部点一次保存
       const persistModelRoutingPatch = (nextMr, okText = t('settingSaved'), nextAssistant = null) => {
@@ -4034,7 +4170,7 @@ window.__ModuleLoader__.load({
             ? t('agentsDocMissing')
             : t('agentsDocOutdated');
 
-      return h('div', { 'data-testid': 'fleet-settings-view' }, [
+      return h('div', { 'data-testid': 'fleet-settings-view', className: 'fleet-settings-view' }, [
         h('div', { key: 'ws-sum', className: 'fleet-card fleet-between', style: { marginTop: 4 } }, [
           h('div', { key: 'l' }, [
             h('div', { key: 't', style: { fontWeight: 600, fontSize: 14 } }, t('settingsWorkspaceSummaryTitle')),
@@ -4282,6 +4418,7 @@ window.__ModuleLoader__.load({
               const maScopes = ma.scopes ?? DEFAULT_MA.scopes;
               const maBudget = ma.budget ?? DEFAULT_MA.budget;
               const maGit = ma.gitSync ?? DEFAULT_MA.gitSync;
+              const maCustomTask = ma.customAgentTask ?? DEFAULT_MA.customAgentTask;
               const proEnabled = ma.enabled === true;
               const proCadence = maScopes.periodicReview || 'off';
               const lastDreamSummary = assistantStatus?.state?.lastDreamSummary || '';
@@ -4314,6 +4451,7 @@ window.__ModuleLoader__.load({
               const updateBudget = (patch) => patchMa((prev) => ({ ...prev, presetHint: null, budget: { ...(prev.budget ?? DEFAULT_MA.budget), ...patch } }));
               const updateGit = (patch) => patchMa((prev) => ({ ...prev, presetHint: null, gitSync: { ...(prev.gitSync ?? DEFAULT_MA.gitSync), ...patch } }));
               const updateDreamModel = (patch) => patchMa((prev) => ({ ...prev, presetHint: null, model: { ...(prev.model ?? DEFAULT_MA.model), ...patch } }));
+              const updateCustomTask = (patch) => patchMa((prev) => ({ ...prev, customAgentTask: { ...(prev.customAgentTask ?? DEFAULT_MA.customAgentTask), ...patch } }));
 
               const applyPreset = (presetKey) => {
                 const presets = assistantStatus?.presets ?? null;
@@ -4349,6 +4487,7 @@ window.__ModuleLoader__.load({
                   ...prev,
                   ...picked,
                   presetHint: presetKey,
+                  customAgentTask: prev.customAgentTask ?? DEFAULT_MA.customAgentTask,
                   workspacePolicies: prev.workspacePolicies ?? {},
                 }));
                 showMessage(t('memAutoPresetAppliedToast'), 'info');
@@ -4983,6 +5122,121 @@ window.__ModuleLoader__.load({
                     ]) : null,
                   ]),
                 ]) : null,
+                // F. ✨ 个人定制（查看标准整理规则 + 编辑记忆整理偏好 + 配置自定义后台任务）
+                (() => {
+                  const hasCustomMemory = Boolean(customMemoryDraft.trim());
+                  const hasCustomTask = Boolean(customAgentTaskDraft.replace(/<!--[\s\S]*?-->/g, '').trim());
+                  const customTaskSchedule = maCustomTask?.schedule || 'nightly_only';
+                  const customTaskEffective = hasCustomTask && customTaskSchedule !== 'off';
+                  return h('div', {
+                    key: 'custom-sec',
+                    'data-testid': 'fleet-dream-custom-section',
+                    style: {
+                      marginBottom: 8,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8,
+                      padding: '9px 10px',
+                      borderRadius: 8,
+                      background: T.bgLayer1,
+                      border: `1px solid ${T.border1}`,
+                    },
+                  }, [
+                    h('div', { key: 'hd', className: 'fleet-between', style: { gap: 8 } }, [
+                      h('span', { key: 't', style: { fontSize: 12, fontWeight: 600 } }, t('dreamCustomTitle')),
+                      h(Button, {
+                        key: 'std-btn',
+                        small: true,
+                        ghost: true,
+                        disabled: pending,
+                        testid: 'fleet-dream-view-standard-btn',
+                        onClick: () => setStandardPromptModalOpen(true),
+                      }, t('dreamCustomViewStandardBtn')),
+                    ]),
+                    // 编辑区 1：记忆整理偏好（dream-custom.md）
+                    h('div', { key: 'mem-pref', style: { display: 'flex', flexDirection: 'column', gap: 6 } }, [
+                      h('button', {
+                        key: 'tgl',
+                        type: 'button',
+                        className: 'fleet-custom-collapse-btn',
+                        'data-testid': 'fleet-dream-custom-memory-toggle',
+                        onClick: () => setCustomMemoryEditorOpen((v) => !v),
+                      }, [
+                        h('span', { key: 'l', className: 'fleet-row', style: { gap: 6 } }, [
+                          h('span', { key: 'ar' }, customMemoryEditorOpen ? '▾' : '▸'),
+                          h('span', { key: 'nm' }, t('dreamCustomMemoryTitle')),
+                        ]),
+                        h(Chip, { key: 'bg', tone: hasCustomMemory ? 'active' : 'neutral' },
+                          hasCustomMemory ? t('dreamCustomActiveBadge') : t('dreamCustomEmptyBadge')),
+                      ]),
+                      customMemoryEditorOpen ? h('div', { key: 'ed', style: { display: 'flex', flexDirection: 'column', gap: 5, paddingLeft: 2 } }, [
+                        h('div', { key: 'h', className: 'fleet-muted', style: { fontSize: 11.5, lineHeight: 1.45 } }, t('dreamCustomMemoryHint')),
+                        h('textarea', {
+                          key: 'ta',
+                          className: 'fleet-textarea',
+                          'data-testid': 'fleet-dream-custom-memory-input',
+                          style: { minHeight: 84, fontSize: 12.5 },
+                          maxLength: dreamPrompts?.maxCustomMemoryChars ?? 4000,
+                          disabled: pending,
+                          placeholder: t('dreamCustomMemoryPlaceholder'),
+                          value: customMemoryDraft,
+                          onChange: (e) => setCustomMemoryDraft(e.target.value),
+                        }),
+                        h('div', { key: 'cnt', className: 'fleet-muted', style: { fontSize: 11, textAlign: 'right' } },
+                          `${customMemoryDraft.length} / ${dreamPrompts?.maxCustomMemoryChars ?? 4000}`),
+                      ]) : null,
+                    ]),
+                    // 编辑区 2：自定义后台任务（dream-agent-task.md）
+                    h('div', { key: 'agent-task', style: { display: 'flex', flexDirection: 'column', gap: 6 } }, [
+                      h('button', {
+                        key: 'tgl',
+                        type: 'button',
+                        className: 'fleet-custom-collapse-btn',
+                        'data-testid': 'fleet-dream-custom-task-toggle',
+                        onClick: () => setCustomTaskEditorOpen((v) => !v),
+                      }, [
+                        h('span', { key: 'l', className: 'fleet-row', style: { gap: 6 } }, [
+                          h('span', { key: 'ar' }, customTaskEditorOpen ? '▾' : '▸'),
+                          h('span', { key: 'nm' }, t('dreamCustomAgentTitle')),
+                        ]),
+                        h(Chip, { key: 'bg', tone: customTaskEffective ? 'active' : 'neutral' },
+                          customTaskEffective ? t('dreamCustomActiveBadge') : t('dreamCustomAgentEmptyBadge')),
+                      ]),
+                      customTaskEditorOpen ? h('div', { key: 'ed', style: { display: 'flex', flexDirection: 'column', gap: 6, paddingLeft: 2 } }, [
+                        h('div', { key: 'h', className: 'fleet-muted', style: { fontSize: 11.5, lineHeight: 1.45 } }, t('dreamCustomAgentHint')),
+                        h('div', { key: 'sched', className: 'fleet-between', style: { gap: 8, flexWrap: 'wrap' } }, [
+                          h('span', { key: 'l', className: 'fleet-muted', style: { fontSize: 12 } }, t('dreamCustomAgentScheduleLabel')),
+                          h('div', { key: 'seg', className: 'fleet-pill-group' }, [
+                            ['off', t('dreamCustomAgentScheduleOff')],
+                            ['nightly_only', t('dreamCustomAgentScheduleNightly')],
+                            ['every_dream', t('dreamCustomAgentScheduleEvery')],
+                          ].map(([sKey, label]) => h('button', {
+                            key: sKey,
+                            type: 'button',
+                            className: 'fleet-pill',
+                            'data-testid': `fleet-dream-custom-task-schedule-${sKey}`,
+                            style: { fontSize: 11.5, padding: '2px 8px' },
+                            'data-active': customTaskSchedule === sKey ? 'true' : 'false',
+                            onClick: () => updateCustomTask({ schedule: sKey }),
+                          }, label))),
+                        ]),
+                        h('textarea', {
+                          key: 'ta',
+                          className: 'fleet-textarea',
+                          'data-testid': 'fleet-dream-custom-task-input',
+                          style: { minHeight: 92, fontSize: 12.5 },
+                          maxLength: dreamPrompts?.maxCustomAgentTaskChars ?? 8000,
+                          disabled: pending,
+                          placeholder: t('dreamCustomAgentPlaceholder'),
+                          value: customAgentTaskDraft,
+                          onChange: (e) => setCustomAgentTaskDraft(e.target.value),
+                        }),
+                        h('div', { key: 'cnt', className: 'fleet-muted', style: { fontSize: 11, textAlign: 'right' } },
+                          `${customAgentTaskDraft.length} / ${dreamPrompts?.maxCustomAgentTaskChars ?? 8000}`),
+                      ]) : null,
+                    ]),
+                  ]);
+                })(),
                 h('div', { key: 'ft', className: 'fleet-between', style: { gap: 8, paddingTop: 4, flexWrap: 'wrap' } }, [
                   h('span', { key: 'st', className: 'fleet-muted', style: { fontSize: 11.5 } }, statusLine),
                   h('div', { key: 'acts', className: 'fleet-row', style: { gap: 6 } }, [
@@ -5117,6 +5371,24 @@ window.__ModuleLoader__.load({
                       }, showMessage),
                     }, t('memAutoHistorySmartGitOpen')) : null,
                   ]) : null,
+                  selectedDream.customAgentTask && (selectedDream.customAgentTask.dispatched || selectedDream.customAgentTask.error) ? h('div', {
+                    key: 'ctask',
+                    className: 'fleet-between',
+                    style: { gap: 8, fontSize: 11.5, marginBottom: 8, color: selectedDream.customAgentTask.dispatched ? T.label2 : T.warnLabel },
+                  }, [
+                    h('span', { key: 's' }, selectedDream.customAgentTask.dispatched
+                      ? `${t('dreamCustomHistoryTitle')}：${t('dreamCustomHistoryDesc')}`
+                      : `${t('dreamCustomHistoryTitle')}：${t('dreamCustomHistoryFailedDesc').replace('{err}', selectedDream.customAgentTask.error || 'error')}`),
+                    selectedDream.customAgentTask.dispatched && selectedDream.customAgentTask.sessionId ? h(Button, {
+                      key: 'open',
+                      small: true,
+                      ghost: true,
+                      testid: 'fleet-dream-history-custom-task-open',
+                      onClick: () => navigateToSession(selectedDream.customAgentTask.sessionId, {
+                        title: selectedDream.customAgentTask.title || t('dreamCustomHistoryTitle'),
+                      }, showMessage),
+                    }, t('dreamCustomHistoryOpen')) : null,
+                  ]) : null,
                   (() => {
                     const sections = [
                       ['active', t('assistantDreamHistoryActive'), selectedDream.activeUpdates],
@@ -5127,7 +5399,7 @@ window.__ModuleLoader__.load({
                       ['stale', t('assistantDreamHistoryStale'), selectedDream.staleMemoryNotes],
                       ['blind', t('assistantDreamHistoryBlindspots'), selectedDream.blindspotNotes],
                     ].filter(([, , items]) => Array.isArray(items) && items.length > 0);
-                    if (sections.length === 0 && !(selectedDream.workspaceResults?.length > 0) && !selectedDream.smartRepoSync?.dispatched) {
+                    if (sections.length === 0 && !(selectedDream.workspaceResults?.length > 0) && !selectedDream.smartRepoSync?.dispatched && !selectedDream.customAgentTask?.dispatched) {
                       return h('div', { key: 'empty', className: 'fleet-muted', style: { fontSize: 11.5 } }, t('assistantDreamHistoryEmpty'));
                     }
                     return h('div', { key: 'secs', style: { display: 'flex', flexDirection: 'column', gap: 8 } }, [
@@ -5330,7 +5602,7 @@ window.__ModuleLoader__.load({
                     onClick: () => setWebhookOpen((v) => !v),
                   }, webhookOpen || notifCfg.webhookUrl ? t('notifWebhookToggleHide') : t('notifWebhookToggleShow')),
                 ]),
-                h('div', { key: 'triggers', style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 6, marginBottom: (webhookOpen || notifCfg.webhookUrl) ? 10 : 0 } }, [
+                h('div', { key: 'triggers', style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))', gap: 6, marginBottom: (webhookOpen || notifCfg.webhookUrl) ? 10 : 0 } }, [
                   ['soundEnabled', t('notifTriggerSound')],
                   ['dueReminders', t('notifTriggerDue')],
                   ['delegationAlerts', t('notifTriggerDelegation')],
@@ -5479,12 +5751,12 @@ window.__ModuleLoader__.load({
                     onClick: () => setQuickPickProfile(p),
                   }, [
                     modelInfo
-                      ? h('div', { key: 'v', className: 'fleet-row', style: { gap: 5, minWidth: 0, flexWrap: 'nowrap', overflow: 'hidden' } }, [
+                      ? h('div', { key: 'v', className: 'fleet-row', style: { gap: 5, flex: 1, minWidth: 0, maxWidth: '100%', flexWrap: 'nowrap', overflow: 'hidden' } }, [
                         h('span', { key: 'pr', className: 'fleet-mp-provider-tag' }, modelInfo.provider),
-                        h('span', { key: 'md', style: { fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, modelInfo.displayName),
+                        h('span', { key: 'md', style: { fontWeight: 500, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, modelInfo.displayName),
                         modelInfo.effort ? h('span', { key: 'ef', className: 'fleet-mp-effort-pill' }, modelInfo.effort) : null,
                       ])
-                      : h('span', { key: 'ph', className: 'fleet-muted' }, t('profileClickBindModel')),
+                      : h('span', { key: 'ph', className: 'fleet-muted', style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, t('profileClickBindModel')),
                     h('span', { key: 'ed', className: 'fleet-muted', style: { fontSize: 11, flexShrink: 0 } }, '▾'),
                   ]),
 
@@ -5619,14 +5891,6 @@ window.__ModuleLoader__.load({
                 testResult.diagnosis ? h('div', { key: 'diag', style: { color: testResult.ok ? T.label2 : T.warnLabel, fontSize: 12 } }, testResult.diagnosis) : null,
               ];
             })()) : null,
-
-            h('div', { key: 'mr-save', className: 'fleet-row', style: { justifyContent: 'flex-end' } }, [
-              h(Button, {
-                key: 'sv', primary: true, pending, disabled: !routingDirty,
-                testid: 'fleet-routing-save',
-                onClick: saveRouting,
-              }, t('settingSaveButton')),
-            ]),
           ];
         })()),
 
@@ -5677,9 +5941,6 @@ window.__ModuleLoader__.load({
             h('div', { key: 'ig-h', className: 'fleet-muted', style: { marginBottom: 6 } }, t('settingsIgnoredHint')),
             h('input', { key: 'ig', className: 'fleet-input fleet-mono', 'data-testid': 'fleet-setting-ignored', value: ignoredDraft, onChange: (e) => setIgnoredDraft(e.target.value) }),
           ]),
-          h('div', { key: 'save-row', className: 'fleet-row', style: { justifyContent: 'flex-end', marginTop: 12 } }, [
-            h(Button, { key: 'sv', primary: true, pending, disabled: !listsDirty, testid: 'fleet-setting-save', onClick: saveLists }, t('settingSaveButton')),
-          ]),
         ]),
 
         settings?.pluginVersion ? h('div', {
@@ -5693,6 +5954,65 @@ window.__ModuleLoader__.load({
             opacity: 0.78,
           },
         }, `${t('settingsVersionLabel')} v${settings.pluginVersion}`) : null,
+
+        anyDirty ? h('div', {
+          key: 'sticky-save-bar',
+          className: 'fleet-sticky-save-bar',
+          'data-testid': 'fleet-settings-unsaved-bar',
+        }, [
+          h('div', { key: 'msg', className: 'fleet-row', style: { gap: 8 } }, [
+            h('span', { key: 'dot', className: 'fleet-dot', style: { background: T.warn } }),
+            h('span', { key: 'tx', style: { fontSize: 13, fontWeight: 600, color: T.label } }, t('settingsUnsavedNotice')),
+          ]),
+          h('div', { key: 'acts', className: 'fleet-row', style: { gap: 8 } }, [
+            h(Button, {
+              key: 'discard',
+              small: true,
+              ghost: true,
+              disabled: pending,
+              testid: 'fleet-settings-discard-btn',
+              onClick: discardAllPending,
+            }, t('settingsDiscardBtn')),
+            h(Button, {
+              key: 'save',
+              small: true,
+              primary: true,
+              pending,
+              disabled: pending,
+              testid: 'fleet-settings-save-all-btn',
+              onClick: saveAllPending,
+            }, t('settingsSaveAllBtn')),
+          ]),
+        ]) : null,
+
+        standardPromptModalOpen ? h(ModalDialog, {
+          key: 'std-prompt-modal',
+          title: t('dreamCustomStandardModalTitle'),
+          testid: 'fleet-dream-standard-prompt-modal',
+          onClose: () => setStandardPromptModalOpen(false),
+          footer: h(Button, {
+            key: 'close',
+            ghost: true,
+            onClick: () => setStandardPromptModalOpen(false),
+          }, t('dismiss')),
+        }, [
+          h('div', { key: 'hint', className: 'fleet-muted', style: { fontSize: 12, lineHeight: 1.55, marginBottom: 10 } }, t('dreamCustomStandardModalHint')),
+          h('pre', {
+            key: 'body',
+            className: 'fleet-pre fleet-mono',
+            'data-testid': 'fleet-dream-standard-prompt-text',
+            style: {
+              padding: '10px 12px',
+              borderRadius: 8,
+              background: T.bgBase,
+              border: `1px solid ${T.border1}`,
+              maxHeight: '52vh',
+              overflowY: 'auto',
+              fontSize: 12,
+              lineHeight: 1.55,
+            },
+          }, dreamPrompts?.standardSystemPrompt || '—'),
+        ]) : null,
 
         editPathsOpen ? h(EditPathsModal, {
           key: 'ep-modal', t, home, onClose: () => setEditPathsOpen(false),
@@ -8198,10 +8518,10 @@ window.__ModuleLoader__.load({
         assistantModelBadgeLocked: 'Locked',
         assistantModelBadgeDsh: 'DSH Default',
         launcherModelAssistantAuto: 'Assistant',
-        assistantProactivityLabel: '🌙 Silent Background Organize & Reminders',
+        assistantProactivityLabel: '🌙 Background Autopilot & Routines',
         assistantProactivityHelpLabel: 'How it works & token cost',
-        assistantProactivityHint: 'Uses a capable thinking model while you are idle to quietly organize recent chats and project memory (.memory/), without unread spam. Only reminds you when an active item reaches its due date.',
-        assistantProactivityCostHint: 'How it works & token cost: First checks for new chats or project memory (.memory/) changes at 0 token cost (skips if nothing changed). When needed, sends 1 compact summary request — typically ~2k–8k tokens (long archives are trimmed to ≤2KB excerpts).',
+        assistantProactivityHint: 'Automatically consolidates recent chats and project memory (.memory/) while idle or overnight, and runs your optional custom routines; only nudges you when an active item is due.',
+        assistantProactivityCostHint: 'How it works & token cost: First checks for new chats or project memory (.memory/) changes at 0 tokens (skips when idle with no due custom routines). When needed, sends 1 compact summary request (~2k–8k tokens); custom routines cost 0 tokens when blank or Off.',
         assistantProactivityQuietHoursLabel: 'Quiet hours',
         assistantProactivityQuietHoursPlaceholder: '23:00-08:00',
         assistantProactivityCadenceLabel: 'Scheduled check-in',
@@ -8209,13 +8529,13 @@ window.__ModuleLoader__.load({
         assistantProactivityCadenceWeekly: 'Weekly',
         assistantProactivityCadenceDaily: 'Daily',
         assistantProactivityNudgeLabel: 'Remind me when an active item reaches its due date',
-        assistantProactivityDreamNowBtn: 'Organize now',
-        assistantProactivityDreamRunning: 'Organizing…',
-        assistantProactivityNeverDreamed: 'Not organized yet',
+        assistantProactivityDreamNowBtn: 'Run now',
+        assistantProactivityDreamRunning: 'Running…',
+        assistantProactivityNeverDreamed: 'Not run yet',
         assistantProactivityLastPrefix: 'Last run: ',
-        assistantProactivityDreamDoneToast: 'Done: {summary}',
+        assistantProactivityDreamDoneToast: 'Background run completed: {summary}',
         assistantProactivityDreamSkippedToast: 'Skipped ({reason})',
-        assistantProactivityDreamNoDeltaToast: 'No new chats or project memory changes since last run — skipped (0 tokens).',
+        assistantProactivityDreamNoDeltaToast: 'No new chats, project memory changes, or due custom routines — skipped (0 tokens).',
         assistantProactivityBadgeOn: 'Enabled',
         assistantProactivityBadgeOff: 'Paused',
         assistantDreamHistoryShow: 'History ({n}) ▾',
@@ -8240,7 +8560,7 @@ window.__ModuleLoader__.load({
         memAutoPresetSaver: 'Saver (0 bg tokens)',
         memAutoPresetBalanced: 'Balanced',
         memAutoPresetMultiDevice: 'Multi-device sync',
-        memAutoPresetAppliedToast: 'Preset applied — remember to save settings.',
+        memAutoPresetAppliedToast: 'Preset applied — click "Save all changes" at the bottom bar to apply.',
         memAutoModelLabel: 'Consolidation model',
         memAutoModelFollow: 'Follow assistant',
         memAutoModelAuxiliary: 'DSH auxiliary (low cost)',
@@ -8393,6 +8713,30 @@ window.__ModuleLoader__.load({
         assistantHardForgetUnforgetBtn: 'Unblock',
         assistantHardForgetUnforgotToast: 'Blocklist entry removed.',
         assistantHardForgetSessionTag: 'Session',
+        dreamCustomTitle: '✨ Personal Customization',
+        dreamCustomViewStandardBtn: 'View built-in rules',
+        dreamCustomStandardModalTitle: 'Built-in Memory Consolidation Rules (Read-only)',
+        dreamCustomStandardModalHint: 'This is the exact built-in system prompt used for background memory consolidation. Add your own rules in "Memory preferences" (synced with your personal knowledge repo, never overwritten on upgrade).',
+        dreamCustomMemoryTitle: 'Memory preferences',
+        dreamCustomMemoryHint: 'Adjust what to keep or skip without affecting upgrades (saved to assistant/.memory/dream-custom.md, max 4000 chars).',
+        dreamCustomMemoryPlaceholder: 'e.g. Always track renewal dates for bills/subscriptions; ignore casual small talk or throwaway test scripts.',
+        dreamCustomAgentTitle: 'Custom background routine',
+        dreamCustomAgentHint: 'Write natural-language instructions for your Personal Assistant to run on schedule (saved to assistant/.memory/dream-agent-task.md). Blank or Off = 0 tokens.',
+        dreamCustomAgentPlaceholder: 'e.g. Run my local collection script and report newly captured entries, or scan a notes folder for updates.',
+        dreamCustomAgentScheduleLabel: 'Schedule',
+        dreamCustomAgentScheduleOff: 'Off',
+        dreamCustomAgentScheduleNightly: 'Nightly only',
+        dreamCustomAgentScheduleEvery: 'Every run',
+        dreamCustomActiveBadge: 'Configured',
+        dreamCustomEmptyBadge: 'Not set',
+        dreamCustomAgentEmptyBadge: 'Not set (0 tokens)',
+        dreamCustomHistoryTitle: '✨ Custom background routine',
+        dreamCustomHistoryDesc: 'Launched Personal Assistant session for custom routine',
+        dreamCustomHistoryFailedDesc: 'Custom background routine failed to launch: {err}',
+        dreamCustomHistoryOpen: 'Open chat',
+        settingsUnsavedNotice: 'You have unsaved changes',
+        settingsDiscardBtn: 'Discard',
+        settingsSaveAllBtn: 'Save all changes',
       },
       zh: {
         meta: { title: 'DSH轻舰队（Superagent Fleet）', description: '给 DeepSeek Harness 装上个人助理、智能调度和跨工具记忆——一个入口管完你所有的 AI 工作。' },
@@ -8873,10 +9217,10 @@ window.__ModuleLoader__.load({
         assistantModelBadgeLocked: '已指定',
         assistantModelBadgeDsh: '跟随 DSH',
         launcherModelAssistantAuto: '个人助理',
-        assistantProactivityLabel: '🌙 后台静默整理与提醒',
+        assistantProactivityLabel: '🌙 后台值守与例行任务',
         assistantProactivityHelpLabel: '查看运行逻辑与 Token 耗费说明',
-        assistantProactivityHint: '你空闲时复用思考能力更强的模型悄悄整理最近的对话和项目记忆（.memory/），不弹窗、不制造多余未读；仅在有明确期限的待办事项到期或逾期时才会提醒你。',
-        assistantProactivityCostHint: '怎么跑与耗多少额度：每轮先免费检查是否有新对话或项目记忆（.memory/）变动（没变化直接跳过，0 消耗）；有变化时只挑摘要和讨论要点发 1 次后台请求，通常约 2千–8千 Token（单篇长记录会自动裁成 2KB 内摘要）。',
+        assistantProactivityHint: '你空闲或夜间时自动整理近期对话与项目记忆（.memory/），并按需运行你配置的自定义后台例行任务；仅在待办事项到期或逾期时才会轻提醒你。',
+        assistantProactivityCostHint: '怎么跑与耗多少额度：每轮先免费检查是否有新对话或项目记忆（.memory/）变动（无变动且无自定义任务时直接跳过，0 消耗）；有变化时仅发 1 次后台整理请求（通常约 2千–8千 Token）；自定义后台任务留空或关闭时 0 消耗。',
         assistantProactivityQuietHoursLabel: '免打扰时段',
         assistantProactivityQuietHoursPlaceholder: '23:00-08:00',
         assistantProactivityCadenceLabel: '定期复盘提醒',
@@ -8884,13 +9228,13 @@ window.__ModuleLoader__.load({
         assistantProactivityCadenceWeekly: '每周一次',
         assistantProactivityCadenceDaily: '每天一次',
         assistantProactivityNudgeLabel: '当待办事项临近或超过期限时提醒我',
-        assistantProactivityDreamNowBtn: '立即静默整理',
-        assistantProactivityDreamRunning: '整理中…',
-        assistantProactivityNeverDreamed: '还没有整理过',
-        assistantProactivityLastPrefix: '上次整理：',
-        assistantProactivityDreamDoneToast: '静默整理完成：{summary}',
+        assistantProactivityDreamNowBtn: '立即运行一轮',
+        assistantProactivityDreamRunning: '运行中…',
+        assistantProactivityNeverDreamed: '还没有运行过',
+        assistantProactivityLastPrefix: '上次运行：',
+        assistantProactivityDreamDoneToast: '本轮后台值守完成：{summary}',
         assistantProactivityDreamSkippedToast: '本次已跳过（{reason}）',
-        assistantProactivityDreamNoDeltaToast: '近期无新对话或项目记忆变更，暂无需整理（0 消耗）',
+        assistantProactivityDreamNoDeltaToast: '近期无新增记忆变动，且无待执行的自定义任务，已跳过（0 消耗）',
         assistantProactivityBadgeOn: '已开启',
         assistantProactivityBadgeOff: '未开启',
         assistantDreamHistoryShow: '查看记录 ({n}) ▾',
@@ -8915,7 +9259,7 @@ window.__ModuleLoader__.load({
         memAutoPresetSaver: '省流模式',
         memAutoPresetBalanced: '均衡模式',
         memAutoPresetMultiDevice: '多设备全自动',
-        memAutoPresetAppliedToast: '已套用预设，记得点击下方保存生效。',
+        memAutoPresetAppliedToast: '已套用预设，点击底部悬浮条「保存全部更改」生效。',
         memAutoModelLabel: '整理专用模型',
         memAutoModelFollow: '跟随助理',
         memAutoModelAuxiliary: 'DSH 辅助模型（省流）',
@@ -9068,6 +9412,30 @@ window.__ModuleLoader__.load({
         assistantHardForgetUnforgetBtn: '解除',
         assistantHardForgetUnforgotToast: '已解除该遗忘屏蔽项。',
         assistantHardForgetSessionTag: '屏蔽会话',
+        dreamCustomTitle: '✨ 个人定制',
+        dreamCustomViewStandardBtn: '查看标准整理规则',
+        dreamCustomStandardModalTitle: '标准记忆整理规则（只读）',
+        dreamCustomStandardModalHint: '这是后台记忆整理时实际使用的系统提示词，由插件内置维护；如需补充个人偏好，请在「记忆整理偏好」中编辑（随个人知识库同步，插件升级绝不覆盖）。',
+        dreamCustomMemoryTitle: '记忆整理偏好',
+        dreamCustomMemoryHint: '调整记什么、略什么，不影响系统升级（保存至 assistant/.memory/dream-custom.md，上限 4000 字）。',
+        dreamCustomMemoryPlaceholder: '例如：财务与订阅续费类事项请优先标注到期日；日常闲聊和纯测试脚本不必记入长期知识。',
+        dreamCustomAgentTitle: '自定义后台任务',
+        dreamCustomAgentHint: '用自然语言写下定期交给个人助理执行的后台例行任务（保存至 assistant/.memory/dream-agent-task.md）；留空或关闭时 0 消耗不触发。',
+        dreamCustomAgentPlaceholder: '例如：帮我运行本地整理脚本并汇报新增记录，或定期巡检某个目录的新笔记并汇总。',
+        dreamCustomAgentScheduleLabel: '触发频次',
+        dreamCustomAgentScheduleOff: '关闭',
+        dreamCustomAgentScheduleNightly: '仅夜间值守',
+        dreamCustomAgentScheduleEvery: '每次运行都执行',
+        dreamCustomActiveBadge: '已配置',
+        dreamCustomEmptyBadge: '未配置',
+        dreamCustomAgentEmptyBadge: '未配置（0 消耗）',
+        dreamCustomHistoryTitle: '✨ 自定义后台任务',
+        dreamCustomHistoryDesc: '已拉起个人助理会话执行自定义例行任务',
+        dreamCustomHistoryFailedDesc: '自定义后台任务未能启动：{err}',
+        dreamCustomHistoryOpen: '查看会话',
+        settingsUnsavedNotice: '有未保存的更改',
+        settingsDiscardBtn: '放弃更改',
+        settingsSaveAllBtn: '保存全部更改',
       },
     };
 

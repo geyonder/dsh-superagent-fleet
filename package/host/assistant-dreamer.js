@@ -34,6 +34,94 @@ const HOUR_MS = 60 * 60 * 1000;
 const MINUTE_MS = 60 * 1000;
 const NUDGE_SIGNAL_COOLDOWN_MS = 7 * DAY_MS;
 
+export const DREAM_CUSTOM_FILENAME = 'dream-custom.md';
+export const DREAM_AGENT_TASK_FILENAME = 'dream-agent-task.md';
+export const DREAM_CUSTOM_MAX_CHARS = 4000;
+export const DREAM_AGENT_TASK_MAX_CHARS = 8000;
+
+export const STANDARD_DREAM_SYSTEM_PROMPT = [
+  '你是用户跨项目个人助理的目标驱动后台整理助手。',
+  '你的任务是围绕用户当前挂着的事（activeItems）与按需知识地图（knowledgeMap），把本轮新增对话、各项目 .memory/ 与讨论原片切片提纯为结构化更新 JSON。',
+  '核心原则（宁缺毋滥、只说人话、严禁凑数复读、绝不碰核心原则底线）：',
+  '1. 只输出一个合法 JSON 对象，不要 markdown 代码块外废话。',
+  '2. 所有文字必须使用自然直白的日常语言，绝不使用内部术语或文件名代号。',
+  '3. 严格基于本轮新增增量（sessionSignals / memoryDeltas / episodeDeltas）提炼新事实；若某字段无新内容或已被现状覆盖，必须输出空数组 []，绝不对旧状态换词复读。',
+  '4. activeUpdates（0–5 项）：围绕用户正在推进的事更新进度、补齐新出现的明确事项或截止日期；若新增对话中提到明确时间节点或相对日期（如“明天上午”“下周三前”“月底续费”），请对照 inputPayload.now 换算为精确 YYYY-MM-DD 填入 due 字段；只有在本轮新增记录中有明确完成/取消证据时，才输出 op:"complete" 或 op:"cancel" 并附 reason（有对应既有事项时务必复用其 entryId）。字段：{ op: "upsert"|"complete"|"cancel", entryId?: string, title: string, status?: "active"|"waiting"|"delegated"|"paused", due?: "YYYY-MM-DD", project?: string, owner?: string, confidence?: "fact"|"observation"|"hypothesis", reason?: string }。',
+  '5. knowledgeUpdates（0–4 项）：提炼值得长期沉淀的新人物背景、专题结论或环境信息写入按需知识地图（严禁修改用户核心原则与底线）。category 严格区分：people=人物，topics=技术专题/排障结论/长期经验，artifacts=仅限确实落盘保存的正式文档/报告成品（普通结论勿归入 artifacts）。若发现旧说法已被推翻，可带 supersedesText。字段：{ category: "people"|"topics"|"artifacts", slug?: string, title: string, summary?: string, content: string, confidence?: "fact"|"observation"|"hypothesis", expiresAt?: "YYYY-MM-DD", supersedesText?: string, reason?: string }。',
+  '6. evidenceNotes（0–5 条，每条 ≤ 140 字）：记录值得留档的新进展、决策结论或踩坑教训（不要重复 recentEvidence 已有内容，不要写对账提醒）。',
+  '7. blindspotCandidates（0–3 项，每项含 key/pattern/evidence）：仅当新增记录中出现新的独立习惯/踩坑证据时上报，语义一致时必须复用 existingBlindspots 的既有 key。',
+  '8. staleMemoryNotes（0–5 条，每条 ≤ 120 字）：仅列出当前仍成立且未被本轮自动修复的项目记忆滞后提醒；凡已列在 inputPayload.justUpdatedWorkspaces 中的项目本轮刚刚更新完毕，绝不要再重复报滞后。',
+  '9. nudge：{ shouldNudge: boolean, severity: "low"|"high", title: string, summary: string, reason: string }；只有确有紧急期限风险或重大断线才给 high。',
+].join('\n');
+
+/**
+ * 去除 HTML 注释、单行 // 注释与多余首尾空白，判断自然语言自定义 Prompt 是否有效并做长度上限保护。
+ */
+export function extractEffectivePromptBody(raw, { maxChars = DREAM_CUSTOM_MAX_CHARS } = {}) {
+  const cleaned = String(raw ?? '')
+    .replace(/\r\n/g, '\n')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .split('\n')
+    .filter((line) => !/^\s*\/\//.test(line))
+    .join('\n')
+    .trim();
+  if (!cleaned) return '';
+  if (Number.isFinite(maxChars) && maxChars > 0 && cleaned.length > maxChars) {
+    return cleaned.slice(0, maxChars).trimEnd();
+  }
+  return cleaned;
+}
+
+/**
+ * 构造实际送往后台记忆整理模型的 systemPrompt（内置标准规则 + 可选 dream-custom.md）。
+ */
+export function buildDreamSystemPrompt(customMemoryPrompt = '') {
+  const effective = extractEffectivePromptBody(customMemoryPrompt, { maxChars: DREAM_CUSTOM_MAX_CHARS });
+  if (!effective) return STANDARD_DREAM_SYSTEM_PROMPT;
+  return [
+    STANDARD_DREAM_SYSTEM_PROMPT,
+    '',
+    '## 用户自定义整理偏好（仅作补充，不得破坏上述 JSON 输出格式，绝不可修改用户核心原则底线）',
+    effective,
+  ].join('\n');
+}
+
+/**
+ * 构造后台自定义例行任务的个人助理会话 Prompt（包裹轻度系统说明，安全兜底）。
+ */
+export function buildCustomAgentTaskPrompt(taskContent, { dateStr = null } = {}) {
+  const ymd = dateStr || formatDateYmd(new Date());
+  const body = extractEffectivePromptBody(taskContent, { maxChars: DREAM_AGENT_TASK_MAX_CHARS });
+  return [
+    `[后台自定义例行任务 · ${ymd}]`,
+    '本次会话由 Superagent Fleet「后台值守与例行任务」自动触发，请你作为个人助理按下方用户自定义任务说明执行。',
+    '执行约定：',
+    '- 按任务要求完成检查、运行脚本或整理操作，完成后简明汇报结果与关键变动；',
+    '- 严禁提交或泄露任何密钥/令牌，严禁强推（force push）或破坏性覆盖用户未提交内容；',
+    '- 如遇失败、权限受限或外部依赖不可用，请清晰记录原因与建议，不要反复重试或卡死。',
+    '',
+    '---',
+    '## 用户自定义任务内容',
+    body,
+  ].join('\n');
+}
+
+export async function readCustomDreamPrompts(assistantDir) {
+  const memDir = path.join(assistantDir, '.memory');
+  const customMemoryPath = path.join(memDir, DREAM_CUSTOM_FILENAME);
+  const customAgentTaskPath = path.join(memDir, DREAM_AGENT_TASK_FILENAME);
+  const [customMemoryPrompt, customAgentTaskPrompt] = await Promise.all([
+    readFile(customMemoryPath, 'utf8').catch(() => ''),
+    readFile(customAgentTaskPath, 'utf8').catch(() => ''),
+  ]);
+  return {
+    customMemoryPrompt,
+    customAgentTaskPrompt,
+    customMemoryPath,
+    customAgentTaskPath,
+  };
+}
+
 export function normalizeBlindspotKey(raw) {
   return String(raw ?? '')
     .trim()
@@ -870,6 +958,9 @@ export class AssistantDreamer {
         excludeEpisodesOnPush: false,
         commitMessagePrefix: 'chore(memory):',
       },
+      customAgentTask: {
+        schedule: 'nightly_only',
+      },
       workspacePolicies: {},
     };
     const pro = settings.assistant?.proactivity ?? {
@@ -1016,55 +1107,90 @@ export class AssistantDreamer {
       || updatedWorkspaces.length > 0;
 
     const skipByNoDelta = ma.budget?.skipIfNoDelta !== false && !ignoreDelta;
+    const customTaskDateKey = gate.nightlyDateKey || formatDateYmd(nowDate);
+    const customTaskCooldownMs = (Number(ma.schedule?.cooldownMinutes) || 180) * MINUTE_MS;
+
     if (!hasAssistantDelta && !cadenceDue && updatedWorkspaces.length === 0 && syncedPendingWorkspaces.length === 0 && !hasPendingPersonalSync && skipByNoDelta) {
+      let smartRepoSyncNoDelta = null;
       if (ma.gitSync?.smartRepoSyncEnabled === true && (force || !gate.inQuietHours)) {
         const smartRes = await this.runSmartGitSyncTick({ force, gitRunner }).catch(() => null);
         if (smartRes?.dispatched) {
-          const smartSummary = `已拉起 Git 智能同步（${smartRes.repoCount} 个仓库）`;
-          const smartRecord = {
-            id: `dream-${nowMs}`,
-            at: nowIso,
-            trigger,
-            mode: gate.mode,
-            modelUsed: resolvedDreamModel?.label ?? (slot ? `${slot.provider}/${slot.model}` : null),
-            durationMs: Math.max(0, Date.now() - startedMs),
-            summary: smartSummary,
-            sessionCount: 0,
-            memoryDocCount: 0,
-            workspaces: smartRes.repos.slice(0, 8),
-            workspaceResults: workspaceResults.filter((r) => r.status !== 'no_delta' && r.status !== 'memory_not_enabled' && r.status !== 'disabled_by_policy').slice(0, 12),
-            personalGitSync: null,
-            smartRepoSync: {
-              dispatched: true,
-              sessionId: smartRes.sessionId,
-              repoCount: smartRes.repoCount,
-              repos: smartRes.repos,
-            },
-            activeUpdates: [],
-            knowledgeUpdates: [],
-            evidenceNotes: [],
-            journalBullets: [],
-            inboxItems: [],
-            staleMemoryNotes: [],
-            blindspotNotes: [],
-          };
-          await svc.home.writeAssistantState({
-            lastDreamAt: nowIso,
-            lastDreamStatus: 'ok',
-            lastDreamSummary: smartSummary,
-            recentDreams: [smartRecord, ...(state.recentDreams ?? [])].slice(0, 5),
-          }).catch(() => {});
-          return {
-            ok: true,
-            skipped: false,
-            trigger,
-            mode: gate.mode,
-            summary: smartSummary,
-            workspaceResults,
-            smartRepoSync: smartRecord.smartRepoSync,
-            record: smartRecord,
+          smartRepoSyncNoDelta = {
+            dispatched: true,
+            sessionId: smartRes.sessionId,
+            repoCount: smartRes.repoCount,
+            repos: smartRes.repos,
           };
         }
+      }
+
+      let customAgentTaskNoDelta = null;
+      const customTaskRes = await this.runCustomAgentTaskTick({
+        force,
+        isNightly: gate.isNightly,
+        dateKey: customTaskDateKey,
+        cooldownMs: customTaskCooldownMs,
+      }).catch((err) => ({
+        ok: false,
+        skipped: false,
+        dispatched: false,
+        error: String(err?.message ?? err).slice(0, 200),
+      }));
+      if (customTaskRes?.dispatched) {
+        customAgentTaskNoDelta = {
+          dispatched: true,
+          sessionId: customTaskRes.sessionId,
+          title: customTaskRes.title || null,
+          error: null,
+        };
+      }
+
+      if (smartRepoSyncNoDelta || customAgentTaskNoDelta) {
+        const noDeltaParts = [];
+        if (smartRepoSyncNoDelta) noDeltaParts.push(`已拉起 Git 智能同步（${smartRepoSyncNoDelta.repoCount} 个仓库）`);
+        if (customAgentTaskNoDelta) noDeltaParts.push('已拉起自定义后台任务');
+        const noDeltaSummary = noDeltaParts.join('、');
+        const noDeltaRecord = {
+          id: `dream-${nowMs}`,
+          at: nowIso,
+          trigger,
+          mode: gate.mode,
+          modelUsed: resolvedDreamModel?.label ?? (slot ? `${slot.provider}/${slot.model}` : null),
+          durationMs: Math.max(0, Date.now() - startedMs),
+          summary: noDeltaSummary,
+          sessionCount: 0,
+          memoryDocCount: 0,
+          workspaces: smartRepoSyncNoDelta ? smartRepoSyncNoDelta.repos.slice(0, 8) : [],
+          workspaceResults: workspaceResults.filter((r) => r.status !== 'no_delta' && r.status !== 'memory_not_enabled' && r.status !== 'disabled_by_policy').slice(0, 12),
+          personalGitSync: null,
+          smartRepoSync: smartRepoSyncNoDelta,
+          customAgentTask: customAgentTaskNoDelta,
+          activeUpdates: [],
+          knowledgeUpdates: [],
+          evidenceNotes: [],
+          journalBullets: [],
+          inboxItems: [],
+          staleMemoryNotes: [],
+          blindspotNotes: [],
+        };
+        await svc.home.writeAssistantState({
+          lastDreamAt: nowIso,
+          lastDreamStatus: 'ok',
+          lastDreamSummary: noDeltaSummary,
+          ...(gate.isNightly && gate.nightlyDateKey ? { lastNightlyDate: gate.nightlyDateKey, lastNightlyAt: nowIso } : {}),
+          recentDreams: [noDeltaRecord, ...(state.recentDreams ?? [])].slice(0, 5),
+        }).catch(() => {});
+        return {
+          ok: true,
+          skipped: false,
+          trigger,
+          mode: gate.mode,
+          summary: noDeltaSummary,
+          workspaceResults,
+          smartRepoSync: smartRepoSyncNoDelta,
+          customAgentTask: customAgentTaskNoDelta,
+          record: noDeltaRecord,
+        };
       }
       return {
         ok: true,
@@ -1139,20 +1265,8 @@ export class AssistantDreamer {
       });
     }
 
-    const systemPrompt = [
-      '你是用户跨项目个人助理的目标驱动后台整理助手。',
-      '你的任务是围绕用户当前挂着的事（activeItems）与按需知识地图（knowledgeMap），把本轮新增对话、各项目 .memory/ 与讨论原片切片提纯为结构化更新 JSON。',
-      '核心原则（宁缺毋滥、只说人话、严禁凑数复读、绝不碰核心原则底线）：',
-      '1. 只输出一个合法 JSON 对象，不要 markdown 代码块外废话。',
-      '2. 所有文字必须使用自然直白的日常语言，绝不使用内部术语或文件名代号。',
-      '3. 严格基于本轮新增增量（sessionSignals / memoryDeltas / episodeDeltas）提炼新事实；若某字段无新内容或已被现状覆盖，必须输出空数组 []，绝不对旧状态换词复读。',
-      '4. activeUpdates（0–5 项）：围绕用户正在推进的事更新进度、补齐新出现的明确事项或截止日期；若新增对话中提到明确时间节点或相对日期（如“明天上午”“下周三前”“月底续费”），请对照 inputPayload.now 换算为精确 YYYY-MM-DD 填入 due 字段；只有在本轮新增记录中有明确完成/取消证据时，才输出 op:"complete" 或 op:"cancel" 并附 reason（有对应既有事项时务必复用其 entryId）。字段：{ op: "upsert"|"complete"|"cancel", entryId?: string, title: string, status?: "active"|"waiting"|"delegated"|"paused", due?: "YYYY-MM-DD", project?: string, owner?: string, confidence?: "fact"|"observation"|"hypothesis", reason?: string }。',
-      '5. knowledgeUpdates（0–4 项）：提炼值得长期沉淀的新人物背景、专题结论或环境信息写入按需知识地图（严禁修改用户核心原则与底线）。category 严格区分：people=人物，topics=技术专题/排障结论/长期经验，artifacts=仅限确实落盘保存的正式文档/报告成品（普通结论勿归入 artifacts）。若发现旧说法已被推翻，可带 supersedesText。字段：{ category: "people"|"topics"|"artifacts", slug?: string, title: string, summary?: string, content: string, confidence?: "fact"|"observation"|"hypothesis", expiresAt?: "YYYY-MM-DD", supersedesText?: string, reason?: string }。',
-      '6. evidenceNotes（0–5 条，每条 ≤ 140 字）：记录值得留档的新进展、决策结论或踩坑教训（不要重复 recentEvidence 已有内容，不要写对账提醒）。',
-      '7. blindspotCandidates（0–3 项，每项含 key/pattern/evidence）：仅当新增记录中出现新的独立习惯/踩坑证据时上报，语义一致时必须复用 existingBlindspots 的既有 key。',
-      '8. staleMemoryNotes（0–5 条，每条 ≤ 120 字）：仅列出当前仍成立且未被本轮自动修复的项目记忆滞后提醒；凡已列在 inputPayload.justUpdatedWorkspaces 中的项目本轮刚刚更新完毕，绝不要再重复报滞后。',
-      '9. nudge：{ shouldNudge: boolean, severity: "low"|"high", title: string, summary: string, reason: string }；只有确有紧急期限风险或重大断线才给 high。',
-    ].join('\n');
+    const customPrompts = await readCustomDreamPrompts(assistantDir);
+    const systemPrompt = buildDreamSystemPrompt(customPrompts.customMemoryPrompt);
 
     const activeItemsPayload = (memOverview?.active?.items ?? [])
       .filter((it) => !it.superseded)
@@ -1398,6 +1512,32 @@ export class AssistantDreamer {
       }
     }
 
+    // 层 2：自定义后台例行任务（dream-agent-task.md），异常独立捕获绝不阻断标准记忆整理
+    let customAgentTask = null;
+    try {
+      const customRes = await this.runCustomAgentTaskTick({
+        force,
+        isNightly: gate.isNightly,
+        dateKey: customTaskDateKey,
+        cooldownMs: customTaskCooldownMs,
+      });
+      if (customRes?.dispatched) {
+        customAgentTask = {
+          dispatched: true,
+          sessionId: customRes.sessionId,
+          title: customRes.title || null,
+          error: null,
+        };
+      }
+    } catch (err) {
+      customAgentTask = {
+        dispatched: false,
+        sessionId: null,
+        title: null,
+        error: String(err?.message ?? err).slice(0, 200),
+      };
+    }
+
     const nextSessionCursor = Math.max(state.lastProcessedSessionAt, Number(sessionRes.maxUpdatedAtMs || 0));
     const nextMemCursor = Math.max(state.lastProcessedMemoryMtimeMs, Number(memRes.maxMemoryMtimeMs || 0));
     const memDocCount = (memRes.memoryDeltaCount || 0) + (memRes.episodeDeltaCount || 0);
@@ -1406,6 +1546,7 @@ export class AssistantDreamer {
     if (updatedWorkspaces.length > 0) summaryParts.push(`更新 ${updatedWorkspaces.length} 个项目记忆`);
     if (syncedPendingWorkspaces.length > 0) summaryParts.push(`补推 ${syncedPendingWorkspaces.length} 个项目同步`);
     if (smartRepoSync?.dispatched) summaryParts.push(`拉起 ${smartRepoSync.repoCount} 个仓库智能同步`);
+    if (customAgentTask?.dispatched) summaryParts.push('拉起自定义后台任务');
     if (appliedActiveSummaries.length > 0) summaryParts.push(`更新 ${appliedActiveSummaries.length} 件活跃事项`);
     if (appliedKnowledgeSummaries.length > 0) summaryParts.push(`刷新 ${appliedKnowledgeSummaries.length} 份知识卡片`);
     if (appliedEvidenceNotes.length > 0) summaryParts.push(`新增 ${appliedEvidenceNotes.length} 条进展记录`);
@@ -1438,6 +1579,7 @@ export class AssistantDreamer {
       workspaceResults: workspaceResults.filter((r) => r.status !== 'no_delta' && r.status !== 'memory_not_enabled' && r.status !== 'disabled_by_policy').slice(0, 12),
       personalGitSync,
       smartRepoSync,
+      customAgentTask,
       activeUpdates: appliedActiveSummaries.slice(0, 6),
       knowledgeUpdates: appliedKnowledgeSummaries.slice(0, 5),
       evidenceNotes: appliedEvidenceNotes.slice(0, 5),
@@ -1556,6 +1698,7 @@ export class AssistantDreamer {
       workspaceResults,
       personalGitSync,
       smartRepoSync,
+      customAgentTask,
       activeUpdatedCount: appliedActiveSummaries.length,
       knowledgeUpdatedCount: appliedKnowledgeSummaries.length,
       evidenceAppended: appliedEvidenceNotes.length,
@@ -1647,6 +1790,93 @@ export class AssistantDreamer {
       repoCount: items.length,
       repos: items.map((i) => i.name),
       items,
+    };
+  }
+
+  /**
+   * 层 2：执行用户自定义后台例行任务（assistant/.memory/dream-agent-task.md）。
+   * - schedule === 'off' 或文件去除空白/注释后为空时 0 消耗跳过；
+   * - 拥有完整个人助理会话工具权限，按频次自动拉起并重命名会话；
+   * - 记录 lastCustomAgentTaskDate 与 lastCustomAgentTaskAt 防止同一晚/冷却期内重复触发。
+   */
+  async runCustomAgentTaskTick({
+    force = false,
+    isNightly = false,
+    dateKey = null,
+    cooldownMs = null,
+  } = {}) {
+    const svc = this.#service;
+    const settings = await svc.home.readSettings();
+    const ma = settings.memoryAutomation ?? {};
+    const schedule = ma.customAgentTask?.schedule ?? 'nightly_only';
+    if (schedule === 'off') {
+      return { ok: true, skipped: true, dispatched: false, reason: 'disabled' };
+    }
+
+    const assistantDir = svc.home.effectiveAssistantPath(settings);
+    const { customAgentTaskPrompt } = await readCustomDreamPrompts(assistantDir);
+    const effectiveBody = extractEffectivePromptBody(customAgentTaskPrompt, { maxChars: DREAM_AGENT_TASK_MAX_CHARS });
+    if (!effectiveBody) {
+      return { ok: true, skipped: true, dispatched: false, reason: 'empty_task' };
+    }
+
+    const nowDate = svc.now();
+    const nowMs = nowDate.getTime();
+    const nowIso = nowDate.toISOString();
+    const ymd = formatDateYmd(nowDate);
+    const effectiveDateKey = dateKey || ymd;
+    const state = await svc.home.readAssistantState();
+
+    if (!force) {
+      if (schedule === 'nightly_only') {
+        if (!isNightly) {
+          return { ok: true, skipped: true, dispatched: false, reason: 'not_nightly' };
+        }
+        if (state.lastCustomAgentTaskDate === effectiveDateKey) {
+          return { ok: true, skipped: true, dispatched: false, reason: 'already_ran_today' };
+        }
+      } else if (schedule === 'every_dream') {
+        if (isNightly && state.lastCustomAgentTaskDate === effectiveDateKey) {
+          return { ok: true, skipped: true, dispatched: false, reason: 'already_ran_today' };
+        }
+        if (!isNightly && state.lastCustomAgentTaskAt) {
+          const prevMs = Date.parse(state.lastCustomAgentTaskAt);
+          const effectiveCooldownMs = Number.isFinite(Number(cooldownMs))
+            ? Math.max(0, Number(cooldownMs))
+            : (Number(ma.schedule?.cooldownMinutes) || 180) * MINUTE_MS;
+          if (!Number.isNaN(prevMs) && (nowMs - prevMs) < effectiveCooldownMs) {
+            return { ok: true, skipped: true, dispatched: false, reason: 'cooldown' };
+          }
+        }
+      }
+    }
+
+    const title = `🌙 自定义例行任务（${ymd}）`;
+    const prompt = buildCustomAgentTaskPrompt(effectiveBody, { dateStr: ymd });
+    const launched = await svc.launchSession({
+      useAssistant: true,
+      text: prompt,
+      draftOnly: false,
+    });
+    const sessionId = launched?.sessionId ?? null;
+    if (sessionId && svc.sessions && typeof svc.sessions.rename === 'function') {
+      await svc.sessions.rename({ sessionId, title }).catch(() => {});
+    }
+
+    await svc.home.writeAssistantState({
+      lastCustomAgentTaskDate: effectiveDateKey,
+      lastCustomAgentTaskAt: nowIso,
+      lastCustomAgentTaskSessionId: sessionId,
+    }).catch(() => {});
+
+    return {
+      ok: true,
+      skipped: false,
+      dispatched: Boolean(sessionId),
+      sessionId,
+      title,
+      workspaceId: launched?.workspaceId ?? null,
+      workspaceName: launched?.workspaceName ?? '',
     };
   }
 

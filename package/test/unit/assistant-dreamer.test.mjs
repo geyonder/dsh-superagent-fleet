@@ -2,17 +2,23 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  STANDARD_DREAM_SYSTEM_PROMPT,
+  DREAM_CUSTOM_MAX_CHARS,
   isWithinQuietHours,
   sliceEpisodeForDream,
   computePulseFingerprint,
   normalizeBlindspotKey,
   parseDreamJsonOutput,
+  extractEffectivePromptBody,
+  buildDreamSystemPrompt,
+  buildCustomAgentTaskPrompt,
   detectHardNudgeSignals,
   filterFreshHardNudgeSignals,
   isCadenceDue,
   parsePendingPrepItems,
   markInboxItemPrepared,
 } from '../../host/assistant-dreamer.js';
+import { normalizeMemoryAutomation } from '../../host/home.js';
 
 test('isWithinQuietHours: 支持跨午夜与同日区间并拒绝非法值', () => {
   const mkDate = (h, m) => new Date(2026, 11, 16, h, m, 0);
@@ -206,4 +212,34 @@ test('parsePendingPrepItems & markInboxItemPrepared: 同时支持 [待调研] �
   const activeUpdated = markInboxItemPrepared(activeMd, activeItems[0].rawLine, 'sess-200');
   assert.match(activeUpdated, /\[act-20261224-a1b2\] \[已调研 → 见会话 sess-200\] 评估本地向量检索方案 \[状态:进行中 \| 更新:2026-12-24\]/);
   assert.equal(parsePendingPrepItems(activeUpdated).length, 0);
+});
+
+test('extractEffectivePromptBody & buildDreamSystemPrompt: 注释/空白过滤、上限保护与标准 Prompt 一致性', () => {
+  assert.equal(extractEffectivePromptBody('   \n<!-- 只是注释 -->\n// 行注释\n   '), '');
+  assert.equal(buildDreamSystemPrompt('  <!-- 空 --> '), STANDARD_DREAM_SYSTEM_PROMPT);
+
+  const custom = '<!-- 备注 -->\n优先保留账单续费日期，忽略日常测试脚本。';
+  const built = buildDreamSystemPrompt(custom);
+  assert.ok(built.startsWith(STANDARD_DREAM_SYSTEM_PROMPT));
+  assert.match(built, /## 用户自定义整理偏好（仅作补充，不得破坏上述 JSON 输出格式，绝不可修改用户核心原则底线）/);
+  assert.match(built, /优先保留账单续费日期/);
+  assert.doesNotMatch(built, /<!-- 备注 -->/);
+
+  const huge = '规'.repeat(DREAM_CUSTOM_MAX_CHARS + 500);
+  const clamped = extractEffectivePromptBody(huge, { maxChars: DREAM_CUSTOM_MAX_CHARS });
+  assert.equal(clamped.length, DREAM_CUSTOM_MAX_CHARS);
+
+  const taskPrompt = buildCustomAgentTaskPrompt('运行 collect-my-edits.mjs 并汇报新增记录', { dateStr: '2026-12-31' });
+  assert.match(taskPrompt, /2026-12-31/);
+  assert.match(taskPrompt, /collect-my-edits\.mjs/);
+  assert.match(taskPrompt, /严禁提交或泄露任何密钥/);
+});
+
+test('normalizeMemoryAutomation: customAgentTask.schedule 默认 nightly_only 且过滤非法值', () => {
+  const def = normalizeMemoryAutomation({});
+  assert.equal(def.customAgentTask.schedule, 'nightly_only');
+
+  assert.equal(normalizeMemoryAutomation({ customAgentTask: { schedule: 'off' } }).customAgentTask.schedule, 'off');
+  assert.equal(normalizeMemoryAutomation({ customAgentTask: { schedule: 'every_dream' } }).customAgentTask.schedule, 'every_dream');
+  assert.equal(normalizeMemoryAutomation({ customAgentTask: { schedule: 'invalid_val' } }).customAgentTask.schedule, 'nightly_only');
 });
