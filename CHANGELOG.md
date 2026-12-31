@@ -2,6 +2,18 @@
 
 All notable releases of **Superagent Fleet** (`dsh-superagent-fleet`) are documented in this file.
 
+## [0.16.2] - 2026-12-31
+
+### Added
+- **Transparent Memory Consolidation Rules & Custom Preferences (`GET/POST /api/superagent-fleet/assistant/dream-prompts`)**: Extracted `STANDARD_DREAM_SYSTEM_PROMPT` as a shared source of truth so users can inspect the exact built-in consolidation prompt (read-only modal) and optionally customize what to keep or skip in `<globalMemoryRoot>/assistant/.memory/dream-custom.md` (plain-text rules up to 4000 chars, secret-scanned, preserved across plugin upgrades and synced via personal knowledge Git). General scheduled scripts/routines remain delegated to DSH's native scheduler to avoid duplicating host capabilities.
+- **Unified Sticky Unsaved Changes Bar**: Replaced the two scattered Save buttons at the bottom of long Settings sections with a single bottom `position: sticky` unsaved bar supporting one-click **Save all changes** and **Discard** across routing, security lists, and custom memory preferences.
+
+### Changed
+- **Simplified Settings Architecture (2 Clean, Non-Overlapping Blocks)**: Streamlined the background area into **🌙 Background Memory & Sync** (clean daytime/nightly schedule toggles with plain-language summaries, fine-tuning tucked into Advanced, removed the redundant `?` icon, duplicate due-reminder switch, and legacy periodic-review cadence UI) and **🔔 Reminders & Notifications** (now housing **🔕 Quiet hours** and the single unified due-reminder toggle).
+
+### Fixed
+- **iPhone Narrow-Screen Layout & Model Picker Bounds (375px / 390px)**: Locked `.fleet-page` horizontal overflow with `overflow-x: clip; overscroll-behavior-x: contain` (sticky-safe), fixed `UnifiedModelPickerTrigger` / `ModelPickerTrigger` / `.fleet-routing-box` / `.fleet-profile-model-bar` flex truncation (`flex: 1; min-width: 0; overflow: hidden`) so long Chinese policy labels and model IDs never overflow card boundaries, and replaced remaining fixed pixel widths (`280px`/`340px`) with responsive viewport bounds.
+
 ## [0.16.1] - 2026-12-31
 
 ### Added

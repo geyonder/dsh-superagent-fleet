@@ -5,7 +5,7 @@
 [English README](README_EN.md) ｜ [中文文档](docs/README.md)
 
 [![CI](https://github.com/geyonder/dsh-superagent-fleet/actions/workflows/ci.yml/badge.svg)](https://github.com/geyonder/dsh-superagent-fleet/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-v0.16.1-blue)](#快速开始)
+[![Version](https://img.shields.io/badge/version-v0.16.2-blue)](#快速开始)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![DSH](https://img.shields.io/badge/DSH-0.4.0%2B-success)](#快速开始)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-brightgreen)](#快速开始)
@@ -61,7 +61,7 @@ node dsh-superagent-fleet/skills/superagent-fleet-memory/install.mjs            
 ### 1. 安静克制的个人助理：4 层记忆、静默整理与只读跨项目调研
 个人助理住在一个独立的目录里，平时不刷屏、不讨好，主要帮你做四件事：
 - **4 层个人记忆 + 多目录个人知识库 + 真正可遗忘**：个人助理把你的长期原则（`core.md`）、当前重点与到期事项（`active.md`）、按需专题与成品目录（`people/topics/artifacts` + `artifacts/` 正式交付物）和月度证据（`evidence/`）分层存放，并借助 DSH `0.4` 多目录工作区环境自动挂载完整 `global-memory/`（助理记忆、成品与专家库均可在 DSH 原生侧边栏直接预览，也支持统一 Git 未提交盘点与提交）；明确说「忘掉某件事」或用设置页「硬遗忘与屏蔽词」安全阀时全链路清理并拦截复活。
-- **两阶段夜间静默整理、安全 Git 同步与克制 Web 提醒，绝不发早报垃圾**：免打扰只禁弹窗不再拦住夜间整理，提供省流 / 均衡 / 多设备全自动 3 档预设、独立整理模型与 Token 预算护栏，无新改动 0 消耗跳过；有新进展时串行整理项目 `.memory/` 与个人助理记忆（整理历史支持**一键回退**），并按需开启安全 Git 同步（`off` / `commit` / `sync`，密钥拦截、公开仓排除 `episodes/`、绝不强推）或 **AI 智能仓库同步开关**；同时提供独立 0 消耗的到期巡检、异步调研交付与跨项目「等你拍板/刚跑完」浏览器桌面通知（首页单行轻提醒条支持一键推迟/完成，另可选 1 行 Bark/飞书 Webhook 兜底手机锁屏推送）。
+- **两阶段夜间静默整理、规则透明可定制、安全 Git 同步与克制 Web 提醒，绝不发早报垃圾**：在「🌙 后台记忆整理与同步」里提供省流 / 均衡 / 多设备全自动 3 档预设、独立整理模型与 Token 预算护栏，无新改动 0 消耗跳过；可只读查看内置标准整理规则，并在 `dream-custom.md` 补充个人整理偏好（随个人知识库同步、升级不覆盖）；有新进展时串行整理项目 `.memory/` 与个人助理记忆（整理历史支持**一键回退**），并按需开启安全 Git 同步（`off` / `commit` / `sync`，密钥拦截、公开仓排除 `episodes/`、绝不强推）或 **AI 智能仓库同步开关**；同时在「🔔 提醒与通知」里集中管理免打扰时段与独立 0 消耗的到期巡检、异步调研交付与跨项目「等你拍板/刚跑完」浏览器桌面通知（首页单行轻提醒条支持一键推迟/完成，另可选 1 行 Bark/飞书 Webhook 兜底手机锁屏推送）。
 - **只读跨项目调研委托**：想深入某个已接管项目查代码实现或排查风险、但暂不切过去改代码时，个人助理可派一次性只读委托任务（底层强制禁用写工具与终端命令），同步当场给结论或后台跑完自动把报告落盘到成品目录并更新事项。
 - **随时 `@` 自己的专家或其他项目帮忙**：把常用经验整理成独立文件夹，在任意对话里打个 `@` 就能请进来，默认只带一段简短目录，不撑爆上下文。
 
