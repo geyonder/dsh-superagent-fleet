@@ -43,8 +43,6 @@ import {
 import { FleetRecallIndex } from './recall-index.js';
 import {
   AssistantDreamer,
-  DREAM_AGENT_TASK_FILENAME,
-  DREAM_AGENT_TASK_MAX_CHARS,
   DREAM_CUSTOM_FILENAME,
   DREAM_CUSTOM_MAX_CHARS,
   STANDARD_DREAM_SYSTEM_PROMPT,
@@ -1391,7 +1389,6 @@ export class SuperagentFleetService {
         ...(memoryAutomation.scopes !== undefined ? { scopes: { ...(curMa.scopes ?? {}), ...(memoryAutomation.scopes ?? {}) } } : {}),
         ...(memoryAutomation.budget !== undefined ? { budget: { ...(curMa.budget ?? {}), ...(memoryAutomation.budget ?? {}) } } : {}),
         ...(memoryAutomation.gitSync !== undefined ? { gitSync: { ...(curMa.gitSync ?? {}), ...(memoryAutomation.gitSync ?? {}) } } : {}),
-        ...(memoryAutomation.customAgentTask !== undefined ? { customAgentTask: { ...(curMa.customAgentTask ?? {}), ...(memoryAutomation.customAgentTask ?? {}) } } : {}),
         ...(memoryAutomation.workspacePolicies !== undefined
           ? { workspacePolicies: { ...(curMa.workspacePolicies ?? {}), ...(memoryAutomation.workspacePolicies ?? {}) } }
           : {}),
@@ -3614,27 +3611,19 @@ export class SuperagentFleetService {
     const assistantDir = this.home.effectiveAssistantPath(settings);
     const {
       customMemoryPrompt,
-      customAgentTaskPrompt,
       customMemoryPath,
-      customAgentTaskPath,
     } = await readCustomDreamPrompts(assistantDir);
     return {
       standardSystemPrompt: STANDARD_DREAM_SYSTEM_PROMPT,
       customMemoryPrompt,
-      customAgentTaskPrompt,
       customMemoryPath,
-      customAgentTaskPath,
       maxCustomMemoryChars: DREAM_CUSTOM_MAX_CHARS,
-      maxCustomAgentTaskChars: DREAM_AGENT_TASK_MAX_CHARS,
     };
   }
 
-  async saveAssistantDreamPrompts({ customMemoryPrompt, customAgentTaskPrompt } = {}) {
+  async saveAssistantDreamPrompts({ customMemoryPrompt } = {}) {
     if (customMemoryPrompt !== undefined && typeof customMemoryPrompt !== 'string') {
       throw new FleetServiceError('INVALID_INPUT', 'customMemoryPrompt must be a string');
-    }
-    if (customAgentTaskPrompt !== undefined && typeof customAgentTaskPrompt !== 'string') {
-      throw new FleetServiceError('INVALID_INPUT', 'customAgentTaskPrompt must be a string');
     }
     if (typeof customMemoryPrompt === 'string') {
       if (customMemoryPrompt.length > DREAM_CUSTOM_MAX_CHARS) {
@@ -3644,36 +3633,24 @@ export class SuperagentFleetService {
         throw new FleetServiceError('SECRET_DETECTED', 'Refused to save customMemoryPrompt: suspected secret or token detected');
       }
     }
-    if (typeof customAgentTaskPrompt === 'string') {
-      if (customAgentTaskPrompt.length > DREAM_AGENT_TASK_MAX_CHARS) {
-        throw new FleetServiceError('INVALID_INPUT', `customAgentTaskPrompt exceeds ${DREAM_AGENT_TASK_MAX_CHARS} characters`);
-      }
-      if (detectSecret(customAgentTaskPrompt)) {
-        throw new FleetServiceError('SECRET_DETECTED', 'Refused to save customAgentTaskPrompt: suspected secret or token detected');
-      }
-    }
 
     const settings = await this.home.readSettings();
     const assistantDir = this.home.effectiveAssistantPath(settings);
     const memDir = path.join(assistantDir, '.memory');
     await mkdir(memDir, { recursive: true });
 
-    const writeOrRemove = async (filename, value) => {
-      if (value === undefined) return;
-      const targetPath = path.join(memDir, filename);
-      const normalized = value.replace(/\r\n/g, '\n');
+    if (customMemoryPrompt !== undefined) {
+      const targetPath = path.join(memDir, DREAM_CUSTOM_FILENAME);
+      const normalized = customMemoryPrompt.replace(/\r\n/g, '\n');
       if (!normalized.trim()) {
         if (existsSync(targetPath)) {
           await rm(targetPath, { force: true });
         }
-        return;
+      } else {
+        const content = normalized.endsWith('\n') ? normalized : `${normalized}\n`;
+        await atomicWriteAbs(targetPath, content);
       }
-      const content = normalized.endsWith('\n') ? normalized : `${normalized}\n`;
-      await atomicWriteAbs(targetPath, content);
-    };
-
-    await writeOrRemove(DREAM_CUSTOM_FILENAME, customMemoryPrompt);
-    await writeOrRemove(DREAM_AGENT_TASK_FILENAME, customAgentTaskPrompt);
+    }
 
     return {
       ok: true,

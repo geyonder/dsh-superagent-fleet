@@ -3821,17 +3821,14 @@ window.__ModuleLoader__.load({
       const [dreamRunning, setDreamRunning] = React.useState(false);
       const [smartSyncRunning, setSmartSyncRunning] = React.useState(false);
       const [dreamReviewPending, setDreamReviewPending] = React.useState(false);
-      const [proHelpOpen, setProHelpOpen] = React.useState(false);
       const [dreamAdvancedOpen, setDreamAdvancedOpen] = React.useState(false);
       const [dreamHistoryOpen, setDreamHistoryOpen] = React.useState(false);
       const [dreamHistoryIdx, setDreamHistoryIdx] = React.useState(0);
       const [rollbackBusyKey, setRollbackBusyKey] = React.useState('');
       const [dreamPrompts, setDreamPrompts] = React.useState(null);
       const [customMemoryDraft, setCustomMemoryDraft] = React.useState('');
-      const [customAgentTaskDraft, setCustomAgentTaskDraft] = React.useState('');
       const [standardPromptModalOpen, setStandardPromptModalOpen] = React.useState(false);
       const [customMemoryEditorOpen, setCustomMemoryEditorOpen] = React.useState(false);
-      const [customTaskEditorOpen, setCustomTaskEditorOpen] = React.useState(false);
       const [hardForgetOpen, setHardForgetOpen] = React.useState(false);
       const [forgottenData, setForgottenData] = React.useState(null);
       const [forgetQuery, setForgetQuery] = React.useState('');
@@ -3890,9 +3887,6 @@ window.__ModuleLoader__.load({
           dirtyRepoPolicy: 'commit_memory',
           excludeEpisodesOnPush: false,
           commitMessagePrefix: 'chore(memory):',
-        },
-        customAgentTask: {
-          schedule: 'nightly_only',
         },
         workspacePolicies: {},
       };
@@ -3967,7 +3961,6 @@ window.__ModuleLoader__.load({
       const savedMaKey = JSON.stringify(savedMa);
       const savedMrKey = JSON.stringify(savedMr);
       const savedCustomMemory = typeof dreamPrompts?.customMemoryPrompt === 'string' ? dreamPrompts.customMemoryPrompt : '';
-      const savedCustomAgentTask = typeof dreamPrompts?.customAgentTaskPrompt === 'string' ? dreamPrompts.customAgentTaskPrompt : '';
       React.useEffect(() => {
         setSensitiveDraft(savedSensitive);
         setIgnoredDraft(savedIgnored);
@@ -3980,16 +3973,14 @@ window.__ModuleLoader__.load({
       }, [savedRules, savedMrKey, savedAssistantKey, savedMaKey]);
       React.useEffect(() => {
         setCustomMemoryDraft(savedCustomMemory);
-        setCustomAgentTaskDraft(savedCustomAgentTask);
-      }, [savedCustomMemory, savedCustomAgentTask]);
+      }, [savedCustomMemory]);
 
       const listsDirty = sensitiveDraft !== savedSensitive || ignoredDraft !== savedIgnored;
       const routingDirty = rulesDraft !== savedRules
         || JSON.stringify(mrDraft) !== savedMrKey
         || JSON.stringify(assistantDraft) !== savedAssistantKey
         || JSON.stringify(maDraft) !== savedMaKey;
-      const customDreamPromptsDirty = customMemoryDraft !== savedCustomMemory
-        || customAgentTaskDraft !== savedCustomAgentTask;
+      const customDreamPromptsDirty = customMemoryDraft !== savedCustomMemory;
       const anyDirty = routingDirty || listsDirty || customDreamPromptsDirty;
 
       async function run(fn, okText) {
@@ -4015,7 +4006,6 @@ window.__ModuleLoader__.load({
             method: 'POST',
             body: {
               customMemoryPrompt: customMemoryDraft,
-              customAgentTaskPrompt: customAgentTaskDraft,
             },
           });
         }
@@ -4042,7 +4032,6 @@ window.__ModuleLoader__.load({
         setAssistantDraft(JSON.parse(savedAssistantKey));
         setMaDraft(JSON.parse(savedMaKey));
         setCustomMemoryDraft(savedCustomMemory);
-        setCustomAgentTaskDraft(savedCustomAgentTask);
       };
 
       // 档案卡片快捷改动直接落盘，避免点完弹窗保存还要再拉到底部点一次保存
@@ -4418,9 +4407,7 @@ window.__ModuleLoader__.load({
               const maScopes = ma.scopes ?? DEFAULT_MA.scopes;
               const maBudget = ma.budget ?? DEFAULT_MA.budget;
               const maGit = ma.gitSync ?? DEFAULT_MA.gitSync;
-              const maCustomTask = ma.customAgentTask ?? DEFAULT_MA.customAgentTask;
               const proEnabled = ma.enabled === true;
-              const proCadence = maScopes.periodicReview || 'off';
               const lastDreamSummary = assistantStatus?.state?.lastDreamSummary || '';
               const lastDreamAt = assistantStatus?.state?.lastDreamAt || '';
               const statusLine = lastDreamAt
@@ -4451,7 +4438,6 @@ window.__ModuleLoader__.load({
               const updateBudget = (patch) => patchMa((prev) => ({ ...prev, presetHint: null, budget: { ...(prev.budget ?? DEFAULT_MA.budget), ...patch } }));
               const updateGit = (patch) => patchMa((prev) => ({ ...prev, presetHint: null, gitSync: { ...(prev.gitSync ?? DEFAULT_MA.gitSync), ...patch } }));
               const updateDreamModel = (patch) => patchMa((prev) => ({ ...prev, presetHint: null, model: { ...(prev.model ?? DEFAULT_MA.model), ...patch } }));
-              const updateCustomTask = (patch) => patchMa((prev) => ({ ...prev, customAgentTask: { ...(prev.customAgentTask ?? DEFAULT_MA.customAgentTask), ...patch } }));
 
               const applyPreset = (presetKey) => {
                 const presets = assistantStatus?.presets ?? null;
@@ -4487,7 +4473,6 @@ window.__ModuleLoader__.load({
                   ...prev,
                   ...picked,
                   presetHint: presetKey,
-                  customAgentTask: prev.customAgentTask ?? DEFAULT_MA.customAgentTask,
                   workspacePolicies: prev.workspacePolicies ?? {},
                 }));
                 showMessage(t('memAutoPresetAppliedToast'), 'info');
@@ -4654,41 +4639,28 @@ window.__ModuleLoader__.load({
                 }
               };
               const dreamModelMode = maModel.mode || 'follow_assistant';
+              const fmtCooldownText = (mins) => {
+                const n = Math.max(15, Number(mins) || 180);
+                if (n % 60 === 0) return t('memAutoCooldownHours').replace('{n}', String(n / 60));
+                return t('memAutoCooldownMins').replace('{n}', String(n));
+              };
+              const daytimeSummaryText = t('memAutoDaytimeSummary')
+                .replace('{idle}', String(maSched.idleMinutes ?? 25))
+                .replace('{cooldown}', fmtCooldownText(maSched.cooldownMinutes ?? 180));
+              const nightlyMode = maSched.nightlyTriggerMode === 'quiet_idle' ? 'quiet_idle' : 'scheduled';
+              const nightlySummaryText = nightlyMode === 'quiet_idle'
+                ? t('memAutoNightlyQuietIdleSummary')
+                : (maSched.catchUpOnWake !== false ? t('memAutoNightlySummary') : t('memAutoNightlySummaryNoCatchUp'));
               return h('div', {
                 key: 'asst-pro-box',
                 className: 'fleet-routing-box',
                 'data-testid': 'fleet-setting-assistant-proactivity',
                 style: { marginTop: 12 },
               }, [
-                h('div', { key: 'hd', className: 'fleet-between', style: { marginBottom: 8, gap: 8 } }, [
+                h('div', { key: 'hd', className: 'fleet-between', style: { marginBottom: 4, gap: 8 } }, [
                   h('div', { key: 'l', className: 'fleet-row', style: { gap: 6 } }, [
                     h('span', { key: 'nm', style: { fontSize: 13, fontWeight: 600 } }, t('assistantProactivityLabel')),
                     h(Chip, { key: 'st', tone: proEnabled ? 'active' : 'neutral' }, proEnabled ? t('assistantProactivityBadgeOn') : t('assistantProactivityBadgeOff')),
-                    h('button', {
-                      key: 'help-btn',
-                      type: 'button',
-                      'data-testid': 'fleet-assistant-proactivity-help-btn',
-                      'aria-label': t('assistantProactivityHelpLabel'),
-                      'aria-expanded': proHelpOpen ? 'true' : 'false',
-                      title: t('assistantProactivityHelpLabel'),
-                      onClick: () => setProHelpOpen((v) => !v),
-                      style: {
-                        width: 18,
-                        height: 18,
-                        padding: 0,
-                        borderRadius: '50%',
-                        border: `1px solid ${proHelpOpen ? T.brand : T.border2}`,
-                        background: proHelpOpen ? T.brandSoft : 'transparent',
-                        color: proHelpOpen ? T.brand : T.label2,
-                        fontSize: 11,
-                        fontWeight: 700,
-                        lineHeight: 1,
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        cursor: 'pointer',
-                      },
-                    }, '?'),
                   ]),
                   h(Switch, {
                     key: 'sw',
@@ -4698,6 +4670,7 @@ window.__ModuleLoader__.load({
                     onChange: (next) => patchMa((prev) => ({ ...prev, presetHint: null, enabled: next })),
                   }),
                 ]),
+                h('div', { key: 'sub', className: 'fleet-muted', style: { fontSize: 11.5, lineHeight: 1.5, marginBottom: 8 } }, t('assistantProactivityHint')),
                 // 快捷预设行（始终可见，方便零 Token 党 / 均衡 / 多设备党一键切换）
                 h('div', {
                   key: 'preset-row',
@@ -4720,23 +4693,6 @@ window.__ModuleLoader__.load({
                     onClick: () => applyPreset(pKey),
                   }, label))),
                 ]),
-                proHelpOpen ? h('div', {
-                  key: 'help-box',
-                  'data-testid': 'fleet-assistant-proactivity-help-box',
-                  style: {
-                    marginBottom: 10,
-                    padding: '8px 10px',
-                    borderRadius: 8,
-                    background: T.bgLayer1,
-                    border: `1px solid ${T.border2}`,
-                    fontSize: 11.5,
-                    lineHeight: 1.55,
-                    color: T.label2,
-                  },
-                }, [
-                  h('div', { key: 'h', style: { marginBottom: 4 } }, t('assistantProactivityHint')),
-                  h('div', { key: 'cost' }, t('assistantProactivityCostHint')),
-                ]) : null,
                 proEnabled ? h('div', { key: 'body', style: { display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 8 } }, [
                   // A. 整理专用模型（统一选择器：跟随助理 / DSH 辅助模型 / 模型档案 / 任意具体模型）
                   h('div', {
@@ -4779,109 +4735,63 @@ window.__ModuleLoader__.load({
                     }),
                   ]),
 
-                  // B. 触发时机（白天空闲 / 夜间深度整理 / 免打扰解耦）
+                  // B. ⏰ 整理作息（极简两行：平时空闲 + 每晚定时；分钟数与触发模式微调收进高级，免打扰归入提醒与通知）
                   h('div', {
                     key: 'sched-sec',
-                    style: { display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 10px', borderRadius: 8, background: T.bgLayer1, border: `1px solid ${T.border1}` },
+                    'data-testid': 'fleet-mem-auto-schedule',
+                    style: { display: 'flex', flexDirection: 'column', gap: 8, padding: '8px 10px', borderRadius: 8, background: T.bgLayer1, border: `1px solid ${T.border1}` },
                   }, [
-                    h('div', { key: 'day-row', className: 'fleet-between', style: { gap: 8 } }, [
-                      h('span', { key: 'l', className: 'fleet-muted', style: { fontSize: 12 } }, t('memAutoDaytimeIdleLabel')),
-                      h(Switch, {
-                        key: 'sw',
-                        checked: maSched.daytimeIdleEnabled !== false,
-                        disabled: pending,
-                        label: t('memAutoDaytimeIdleLabel'),
-                        onChange: (next) => updateSched({ daytimeIdleEnabled: next }),
-                      }),
-                    ]),
-                    maSched.daytimeIdleEnabled !== false ? h('div', { key: 'day-nums', className: 'fleet-row', style: { gap: 10, flexWrap: 'wrap' } }, [
-                      h('label', { key: 'i', className: 'fleet-row', style: { gap: 4, fontSize: 11.5, color: T.label2 } }, [
-                        t('memAutoIdleMinLabel'),
-                        h('input', {
-                          type: 'number',
-                          min: 5,
-                          max: 240,
-                          className: 'fleet-input',
-                          style: { width: 64, padding: '2px 6px', fontSize: 12 },
-                          value: maSched.idleMinutes ?? 25,
-                          onChange: (e) => updateSched({ idleMinutes: Number(e.target.value) || 25 }),
-                        }),
-                      ]),
-                      h('label', { key: 'c', className: 'fleet-row', style: { gap: 4, fontSize: 11.5, color: T.label2 } }, [
-                        t('memAutoCooldownMinLabel'),
-                        h('input', {
-                          type: 'number',
-                          min: 15,
-                          max: 1440,
-                          className: 'fleet-input',
-                          style: { width: 72, padding: '2px 6px', fontSize: 12 },
-                          value: maSched.cooldownMinutes ?? 180,
-                          onChange: (e) => updateSched({ cooldownMinutes: Number(e.target.value) || 180 }),
-                        }),
-                      ]),
-                    ]) : null,
-                    h('div', { key: 'night-row', className: 'fleet-between', style: { gap: 8, marginTop: 2 } }, [
-                      h('span', { key: 'l', style: { fontSize: 12, fontWeight: 500 } }, t('memAutoNightlyLabel')),
-                      h(Switch, {
-                        key: 'sw',
-                        checked: maSched.nightlyEnabled !== false,
-                        disabled: pending,
-                        label: t('memAutoNightlyLabel'),
-                        onChange: (next) => updateSched({ nightlyEnabled: next }),
-                      }),
-                    ]),
-                    maSched.nightlyEnabled !== false ? h('div', { key: 'night-cfg', style: { display: 'flex', flexDirection: 'column', gap: 6, paddingLeft: 6 } }, [
-                      h('div', { key: 'mode-row', className: 'fleet-between', style: { gap: 8, flexWrap: 'wrap' } }, [
-                        h('div', { key: 'seg', className: 'fleet-pill-group' }, [
-                          ['scheduled', t('memAutoNightlyModeScheduled')],
-                          ['quiet_idle', t('memAutoNightlyModeQuietIdle')],
-                        ].map(([nKey, label]) => h('button', {
-                          key: nKey,
-                          type: 'button',
-                          className: 'fleet-pill',
-                          style: { fontSize: 11.5, padding: '2px 8px' },
-                          'data-active': (maSched.nightlyTriggerMode || 'scheduled') === nKey ? 'true' : 'false',
-                          onClick: () => updateSched({ nightlyTriggerMode: nKey }),
-                        }, label))),
-                        (maSched.nightlyTriggerMode || 'scheduled') === 'scheduled' ? h('label', { key: 'tm', className: 'fleet-row', style: { gap: 4, fontSize: 11.5, color: T.label2 } }, [
-                          t('memAutoNightlyTimeLabel'),
-                          h('input', {
-                            type: 'time',
-                            className: 'fleet-input',
-                            style: { width: 96, padding: '2px 6px', fontSize: 12 },
-                            value: maSched.nightlyTime || '02:00',
-                            onChange: (e) => updateSched({ nightlyTime: e.target.value || '02:00' }),
-                          }),
-                        ]) : null,
-                      ]),
-                      h('div', { key: 'cu-row', className: 'fleet-between', style: { gap: 8 } }, [
-                        h('span', { key: 'l', className: 'fleet-muted', style: { fontSize: 11.5 } }, t('memAutoCatchUpLabel')),
+                    h('span', { key: 't', style: { fontSize: 12, fontWeight: 600 } }, t('memAutoScheduleTitle')),
+                    h('div', { key: 'day-block', style: { display: 'flex', flexDirection: 'column', gap: 2 } }, [
+                      h('div', { key: 'day-row', className: 'fleet-between', style: { gap: 8 } }, [
+                        h('span', { key: 'l', style: { fontSize: 12, fontWeight: 500 } }, t('memAutoDaytimeIdleLabel')),
                         h(Switch, {
                           key: 'sw',
-                          checked: maSched.catchUpOnWake !== false,
+                          checked: maSched.daytimeIdleEnabled !== false,
                           disabled: pending,
-                          label: t('memAutoCatchUpLabel'),
-                          onChange: (next) => updateSched({ catchUpOnWake: next }),
+                          label: t('memAutoDaytimeIdleLabel'),
+                          onChange: (next) => updateSched({ daytimeIdleEnabled: next }),
                         }),
                       ]),
-                    ]) : null,
-                    h('div', { key: 'qh-row', className: 'fleet-between', style: { gap: 8, marginTop: 2 } }, [
-                      h('span', { key: 'l', className: 'fleet-muted', style: { fontSize: 12 } }, t('assistantProactivityQuietHoursLabel')),
-                      h('input', {
-                        key: 'inp',
-                        className: 'fleet-input',
-                        style: { width: 150, padding: '4px 8px', fontSize: 12 },
-                        value: maSched.quietHours ?? '23:00-08:00',
-                        placeholder: t('assistantProactivityQuietHoursPlaceholder'),
-                        onChange: (e) => updateSched({ quietHours: e.target.value }),
-                      }),
+                      maSched.daytimeIdleEnabled !== false
+                        ? h('div', { key: 'day-hint', className: 'fleet-muted', style: { fontSize: 11.5, lineHeight: 1.45 } }, daytimeSummaryText)
+                        : null,
                     ]),
-                    h('div', { key: 'qh-note', className: 'fleet-muted', style: { fontSize: 11, lineHeight: 1.4 } }, t('memAutoQuietHoursHint')),
+                    h('div', { key: 'night-block', style: { display: 'flex', flexDirection: 'column', gap: 4, paddingTop: 4, borderTop: `1px solid ${T.border1}` } }, [
+                      h('div', { key: 'night-row', className: 'fleet-between', style: { gap: 8, flexWrap: 'wrap' } }, [
+                        h('div', { key: 'nl', className: 'fleet-row', style: { gap: 8 } }, [
+                          h('span', { key: 'l', style: { fontSize: 12, fontWeight: 500 } }, t('memAutoNightlyLabel')),
+                          maSched.nightlyEnabled !== false && nightlyMode === 'scheduled' ? h('input', {
+                            key: 'tm',
+                            type: 'time',
+                            className: 'fleet-input',
+                            'data-testid': 'fleet-mem-auto-nightly-time',
+                            style: { width: 96, padding: '2px 6px', fontSize: 12, minHeight: 28 },
+                            value: maSched.nightlyTime || '02:00',
+                            onChange: (e) => updateSched({ nightlyTime: e.target.value || '02:00' }),
+                          }) : null,
+                          maSched.nightlyEnabled !== false && nightlyMode === 'quiet_idle'
+                            ? h(Chip, { key: 'qi', tone: 'neutral' }, t('memAutoNightlyModeQuietIdle'))
+                            : null,
+                        ]),
+                        h(Switch, {
+                          key: 'sw',
+                          checked: maSched.nightlyEnabled !== false,
+                          disabled: pending,
+                          label: t('memAutoNightlyLabel'),
+                          onChange: (next) => updateSched({ nightlyEnabled: next }),
+                        }),
+                      ]),
+                      maSched.nightlyEnabled !== false
+                        ? h('div', { key: 'night-hint', className: 'fleet-muted', style: { fontSize: 11.5, lineHeight: 1.45 } }, nightlySummaryText)
+                        : null,
+                    ]),
                   ]),
 
-                  // C. 整理范围与能力开关
+                  // C. 整理范围（已移除重复的到期提醒开关与过时的定期复盘提醒）
                   h('div', {
                     key: 'scope-sec',
+                    'data-testid': 'fleet-mem-auto-scopes',
                     style: { display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 10px', borderRadius: 8, background: T.bgLayer1, border: `1px solid ${T.border1}` },
                   }, [
                     h('span', { key: 't', style: { fontSize: 12, fontWeight: 600 } }, t('memAutoScopesTitle')),
@@ -4891,7 +4801,6 @@ window.__ModuleLoader__.load({
                       ['autoArchiveEpisodes', t('memAutoScopeEpisodes'), maScopes.autoArchiveEpisodes !== false],
                       ['allowDecisionsAppend', t('memAutoScopeDecisions'), maScopes.allowDecisionsAppend === true],
                       ['inboxPrep', t('memAutoScopeInboxPrep'), maScopes.inboxPrep !== false],
-                      ['nudgeEnabled', t('assistantProactivityNudgeLabel'), maScopes.nudgeEnabled !== false],
                     ].map(([sKey, label, checked]) => h('div', { key: sKey, className: 'fleet-between', style: { gap: 8 } }, [
                       h('span', { key: 'l', className: 'fleet-muted', style: { fontSize: 12 } }, label),
                       h(Switch, {
@@ -4902,21 +4811,6 @@ window.__ModuleLoader__.load({
                         onChange: (next) => updateScopes({ [sKey]: next }),
                       }),
                     ])),
-                    h('div', { key: 'cad-row', className: 'fleet-between', style: { gap: 8 } }, [
-                      h('span', { key: 'l', className: 'fleet-muted', style: { fontSize: 12 } }, t('assistantProactivityCadenceLabel')),
-                      h('div', { key: 'seg', className: 'fleet-pill-group' }, [
-                        ['off', t('assistantProactivityCadenceOff')],
-                        ['weekly', t('assistantProactivityCadenceWeekly')],
-                        ['daily', t('assistantProactivityCadenceDaily')],
-                      ].map(([cKey, label]) => h('button', {
-                        key: cKey,
-                        type: 'button',
-                        className: 'fleet-pill',
-                        style: { fontSize: 11.5, padding: '2px 8px' },
-                        'data-active': proCadence === cKey ? 'true' : 'false',
-                        onClick: () => updateScopes({ periodicReview: cKey }),
-                      }, label))),
-                    ]),
                   ]),
 
                   // D. Git 同步（AI 智能仓库同步开关 + 记忆默认同步）
@@ -4998,7 +4892,7 @@ window.__ModuleLoader__.load({
                     ]),
                   ]),
 
-                  // E. Token 预算与高级选项（默认折叠，渐进展开）
+                  // E. 高级与作息微调（默认折叠，渐进展开）
                   h('div', { key: 'adv-wrap' }, [
                     h(Button, {
                       key: 'adv-toggle',
@@ -5009,8 +4903,58 @@ window.__ModuleLoader__.load({
                     }, dreamAdvancedOpen ? t('memAutoAdvancedToggleHide') : t('memAutoAdvancedToggleShow')),
                     dreamAdvancedOpen ? h('div', {
                       key: 'adv-box',
-                      style: { marginTop: 6, display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 10px', borderRadius: 8, background: T.bgLayer1, border: `1px solid ${T.border1}` },
+                      style: { marginTop: 6, display: 'flex', flexDirection: 'column', gap: 8, padding: '8px 10px', borderRadius: 8, background: T.bgLayer1, border: `1px solid ${T.border1}` },
                     }, [
+                      h('div', { key: 'day-nums', className: 'fleet-row', style: { gap: 10, flexWrap: 'wrap' } }, [
+                        h('label', { key: 'i', className: 'fleet-row', style: { gap: 4, fontSize: 11.5, color: T.label2 } }, [
+                          t('memAutoIdleMinLabel'),
+                          h('input', {
+                            type: 'number',
+                            min: 5,
+                            max: 240,
+                            className: 'fleet-input',
+                            style: { width: 64, padding: '2px 6px', fontSize: 12 },
+                            value: maSched.idleMinutes ?? 25,
+                            onChange: (e) => updateSched({ idleMinutes: Number(e.target.value) || 25 }),
+                          }),
+                        ]),
+                        h('label', { key: 'c', className: 'fleet-row', style: { gap: 4, fontSize: 11.5, color: T.label2 } }, [
+                          t('memAutoCooldownMinLabel'),
+                          h('input', {
+                            type: 'number',
+                            min: 15,
+                            max: 1440,
+                            className: 'fleet-input',
+                            style: { width: 72, padding: '2px 6px', fontSize: 12 },
+                            value: maSched.cooldownMinutes ?? 180,
+                            onChange: (e) => updateSched({ cooldownMinutes: Number(e.target.value) || 180 }),
+                          }),
+                        ]),
+                      ]),
+                      h('div', { key: 'night-mode-row', className: 'fleet-between', style: { gap: 8, flexWrap: 'wrap' } }, [
+                        h('span', { key: 'l', className: 'fleet-muted', style: { fontSize: 12 } }, t('memAutoNightlyModeLabel')),
+                        h('div', { key: 'seg', className: 'fleet-pill-group' }, [
+                          ['scheduled', t('memAutoNightlyModeScheduled')],
+                          ['quiet_idle', t('memAutoNightlyModeQuietIdle')],
+                        ].map(([nKey, label]) => h('button', {
+                          key: nKey,
+                          type: 'button',
+                          className: 'fleet-pill',
+                          style: { fontSize: 11.5, padding: '2px 8px' },
+                          'data-active': nightlyMode === nKey ? 'true' : 'false',
+                          onClick: () => updateSched({ nightlyTriggerMode: nKey }),
+                        }, label))),
+                      ]),
+                      nightlyMode === 'scheduled' ? h('div', { key: 'cu-row', className: 'fleet-between', style: { gap: 8 } }, [
+                        h('span', { key: 'l', className: 'fleet-muted', style: { fontSize: 12 } }, t('memAutoCatchUpLabel')),
+                        h(Switch, {
+                          key: 'sw',
+                          checked: maSched.catchUpOnWake !== false,
+                          disabled: pending,
+                          label: t('memAutoCatchUpLabel'),
+                          onChange: (next) => updateSched({ catchUpOnWake: next }),
+                        }),
+                      ]) : null,
                       h('div', { key: 'sd-row', className: 'fleet-between', style: { gap: 8 } }, [
                         h('span', { key: 'l', className: 'fleet-muted', style: { fontSize: 12 } }, t('memAutoSkipNoDelta')),
                         h(Switch, {
@@ -5122,12 +5066,9 @@ window.__ModuleLoader__.load({
                     ]) : null,
                   ]),
                 ]) : null,
-                // F. ✨ 个人定制（查看标准整理规则 + 编辑记忆整理偏好 + 配置自定义后台任务）
+                // F. ✨ 整理规则与偏好（只读标准规则 + 编辑 dream-custom.md）
                 (() => {
                   const hasCustomMemory = Boolean(customMemoryDraft.trim());
-                  const hasCustomTask = Boolean(customAgentTaskDraft.replace(/<!--[\s\S]*?-->/g, '').trim());
-                  const customTaskSchedule = maCustomTask?.schedule || 'nightly_only';
-                  const customTaskEffective = hasCustomTask && customTaskSchedule !== 'off';
                   return h('div', {
                     key: 'custom-sec',
                     'data-testid': 'fleet-dream-custom-section',
@@ -5153,7 +5094,6 @@ window.__ModuleLoader__.load({
                         onClick: () => setStandardPromptModalOpen(true),
                       }, t('dreamCustomViewStandardBtn')),
                     ]),
-                    // 编辑区 1：记忆整理偏好（dream-custom.md）
                     h('div', { key: 'mem-pref', style: { display: 'flex', flexDirection: 'column', gap: 6 } }, [
                       h('button', {
                         key: 'tgl',
@@ -5184,55 +5124,6 @@ window.__ModuleLoader__.load({
                         }),
                         h('div', { key: 'cnt', className: 'fleet-muted', style: { fontSize: 11, textAlign: 'right' } },
                           `${customMemoryDraft.length} / ${dreamPrompts?.maxCustomMemoryChars ?? 4000}`),
-                      ]) : null,
-                    ]),
-                    // 编辑区 2：自定义后台任务（dream-agent-task.md）
-                    h('div', { key: 'agent-task', style: { display: 'flex', flexDirection: 'column', gap: 6 } }, [
-                      h('button', {
-                        key: 'tgl',
-                        type: 'button',
-                        className: 'fleet-custom-collapse-btn',
-                        'data-testid': 'fleet-dream-custom-task-toggle',
-                        onClick: () => setCustomTaskEditorOpen((v) => !v),
-                      }, [
-                        h('span', { key: 'l', className: 'fleet-row', style: { gap: 6 } }, [
-                          h('span', { key: 'ar' }, customTaskEditorOpen ? '▾' : '▸'),
-                          h('span', { key: 'nm' }, t('dreamCustomAgentTitle')),
-                        ]),
-                        h(Chip, { key: 'bg', tone: customTaskEffective ? 'active' : 'neutral' },
-                          customTaskEffective ? t('dreamCustomActiveBadge') : t('dreamCustomAgentEmptyBadge')),
-                      ]),
-                      customTaskEditorOpen ? h('div', { key: 'ed', style: { display: 'flex', flexDirection: 'column', gap: 6, paddingLeft: 2 } }, [
-                        h('div', { key: 'h', className: 'fleet-muted', style: { fontSize: 11.5, lineHeight: 1.45 } }, t('dreamCustomAgentHint')),
-                        h('div', { key: 'sched', className: 'fleet-between', style: { gap: 8, flexWrap: 'wrap' } }, [
-                          h('span', { key: 'l', className: 'fleet-muted', style: { fontSize: 12 } }, t('dreamCustomAgentScheduleLabel')),
-                          h('div', { key: 'seg', className: 'fleet-pill-group' }, [
-                            ['off', t('dreamCustomAgentScheduleOff')],
-                            ['nightly_only', t('dreamCustomAgentScheduleNightly')],
-                            ['every_dream', t('dreamCustomAgentScheduleEvery')],
-                          ].map(([sKey, label]) => h('button', {
-                            key: sKey,
-                            type: 'button',
-                            className: 'fleet-pill',
-                            'data-testid': `fleet-dream-custom-task-schedule-${sKey}`,
-                            style: { fontSize: 11.5, padding: '2px 8px' },
-                            'data-active': customTaskSchedule === sKey ? 'true' : 'false',
-                            onClick: () => updateCustomTask({ schedule: sKey }),
-                          }, label))),
-                        ]),
-                        h('textarea', {
-                          key: 'ta',
-                          className: 'fleet-textarea',
-                          'data-testid': 'fleet-dream-custom-task-input',
-                          style: { minHeight: 92, fontSize: 12.5 },
-                          maxLength: dreamPrompts?.maxCustomAgentTaskChars ?? 8000,
-                          disabled: pending,
-                          placeholder: t('dreamCustomAgentPlaceholder'),
-                          value: customAgentTaskDraft,
-                          onChange: (e) => setCustomAgentTaskDraft(e.target.value),
-                        }),
-                        h('div', { key: 'cnt', className: 'fleet-muted', style: { fontSize: 11, textAlign: 'right' } },
-                          `${customAgentTaskDraft.length} / ${dreamPrompts?.maxCustomAgentTaskChars ?? 8000}`),
                       ]) : null,
                     ]),
                   ]);
@@ -5371,24 +5262,6 @@ window.__ModuleLoader__.load({
                       }, showMessage),
                     }, t('memAutoHistorySmartGitOpen')) : null,
                   ]) : null,
-                  selectedDream.customAgentTask && (selectedDream.customAgentTask.dispatched || selectedDream.customAgentTask.error) ? h('div', {
-                    key: 'ctask',
-                    className: 'fleet-between',
-                    style: { gap: 8, fontSize: 11.5, marginBottom: 8, color: selectedDream.customAgentTask.dispatched ? T.label2 : T.warnLabel },
-                  }, [
-                    h('span', { key: 's' }, selectedDream.customAgentTask.dispatched
-                      ? `${t('dreamCustomHistoryTitle')}：${t('dreamCustomHistoryDesc')}`
-                      : `${t('dreamCustomHistoryTitle')}：${t('dreamCustomHistoryFailedDesc').replace('{err}', selectedDream.customAgentTask.error || 'error')}`),
-                    selectedDream.customAgentTask.dispatched && selectedDream.customAgentTask.sessionId ? h(Button, {
-                      key: 'open',
-                      small: true,
-                      ghost: true,
-                      testid: 'fleet-dream-history-custom-task-open',
-                      onClick: () => navigateToSession(selectedDream.customAgentTask.sessionId, {
-                        title: selectedDream.customAgentTask.title || t('dreamCustomHistoryTitle'),
-                      }, showMessage),
-                    }, t('dreamCustomHistoryOpen')) : null,
-                  ]) : null,
                   (() => {
                     const sections = [
                       ['active', t('assistantDreamHistoryActive'), selectedDream.activeUpdates],
@@ -5399,7 +5272,7 @@ window.__ModuleLoader__.load({
                       ['stale', t('assistantDreamHistoryStale'), selectedDream.staleMemoryNotes],
                       ['blind', t('assistantDreamHistoryBlindspots'), selectedDream.blindspotNotes],
                     ].filter(([, , items]) => Array.isArray(items) && items.length > 0);
-                    if (sections.length === 0 && !(selectedDream.workspaceResults?.length > 0) && !selectedDream.smartRepoSync?.dispatched && !selectedDream.customAgentTask?.dispatched) {
+                    if (sections.length === 0 && !(selectedDream.workspaceResults?.length > 0) && !selectedDream.smartRepoSync?.dispatched) {
                       return h('div', { key: 'empty', className: 'fleet-muted', style: { fontSize: 11.5 } }, t('assistantDreamHistoryEmpty'));
                     }
                     return h('div', { key: 'secs', style: { display: 'flex', flexDirection: 'column', gap: 8 } }, [
@@ -5444,6 +5317,12 @@ window.__ModuleLoader__.load({
               const updateNotif = (patch) => {
                 setAssistantDraft((prev) => ({
                   ...prev,
+                  ...(patch.dueReminders !== undefined ? {
+                    proactivity: {
+                      ...(prev?.proactivity ?? {}),
+                      nudgeEnabled: patch.dueReminders !== false,
+                    },
+                  } : {}),
                   notifications: {
                     browserEnabled: true,
                     soundEnabled: true,
@@ -5457,7 +5336,34 @@ window.__ModuleLoader__.load({
                     ...patch,
                   },
                 }));
+                if (patch.dueReminders !== undefined) {
+                  setMaDraft((prev) => {
+                    const base = prev ?? DEFAULT_MA;
+                    return {
+                      ...base,
+                      scopes: { ...(base.scopes ?? DEFAULT_MA.scopes), nudgeEnabled: patch.dueReminders !== false },
+                    };
+                  });
+                }
               };
+              const updateQuietHours = (val) => {
+                setMaDraft((prev) => {
+                  const base = prev ?? DEFAULT_MA;
+                  return {
+                    ...base,
+                    schedule: { ...(base.schedule ?? DEFAULT_MA.schedule), quietHours: val },
+                  };
+                });
+                setAssistantDraft((prev) => ({
+                  ...prev,
+                  proactivity: {
+                    ...(prev?.proactivity ?? {}),
+                    quietHours: val,
+                  },
+                }));
+              };
+              const currentQuietHours = maDraft?.schedule?.quietHours ?? assistantDraft?.proactivity?.quietHours ?? '23:00-08:00';
+              const dueRemindersEffective = notifCfg.dueReminders !== false && (maDraft?.scopes?.nudgeEnabled !== false);
               const toggleWebhookEvent = (evKey, checked) => {
                 const cur = Array.isArray(notifCfg.webhookEvents) ? notifCfg.webhookEvents : ['due', 'delegation', 'waiting'];
                 const next = checked ? [...new Set([...cur, evKey])] : cur.filter((x) => x !== evKey);
@@ -5602,6 +5508,35 @@ window.__ModuleLoader__.load({
                     onClick: () => setWebhookOpen((v) => !v),
                   }, webhookOpen || notifCfg.webhookUrl ? t('notifWebhookToggleHide') : t('notifWebhookToggleShow')),
                 ]),
+                h('div', {
+                  key: 'qh-box',
+                  'data-testid': 'fleet-notif-quiet-hours',
+                  style: {
+                    marginBottom: 10,
+                    padding: '7px 10px',
+                    borderRadius: 8,
+                    background: T.bgLayer1,
+                    border: `1px solid ${T.border1}`,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 4,
+                  },
+                }, [
+                  h('div', { key: 'qh-row', className: 'fleet-between', style: { gap: 8 } }, [
+                    h('span', { key: 'l', style: { fontSize: 12, fontWeight: 500 } }, t('notifQuietHoursLabel')),
+                    h('input', {
+                      key: 'inp',
+                      className: 'fleet-input',
+                      'data-testid': 'fleet-notif-quiet-hours-input',
+                      style: { width: 150, padding: '4px 8px', fontSize: 12, minHeight: 30 },
+                      value: currentQuietHours,
+                      placeholder: t('assistantProactivityQuietHoursPlaceholder'),
+                      disabled: pending,
+                      onChange: (e) => updateQuietHours(e.target.value),
+                    }),
+                  ]),
+                  h('div', { key: 'qh-note', className: 'fleet-muted', style: { fontSize: 11, lineHeight: 1.4 } }, t('memAutoQuietHoursHint')),
+                ]),
                 h('div', { key: 'triggers', style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))', gap: 6, marginBottom: (webhookOpen || notifCfg.webhookUrl) ? 10 : 0 } }, [
                   ['soundEnabled', t('notifTriggerSound')],
                   ['dueReminders', t('notifTriggerDue')],
@@ -5616,7 +5551,7 @@ window.__ModuleLoader__.load({
                   h('input', {
                     key: 'cb',
                     type: 'checkbox',
-                    checked: notifCfg[field] !== false,
+                    checked: field === 'dueReminders' ? dueRemindersEffective : notifCfg[field] !== false,
                     disabled: pending,
                     'data-testid': `fleet-notif-trigger-${field}`,
                     onChange: (e) => updateNotif({ [field]: e.target.checked }),
@@ -8518,10 +8453,10 @@ window.__ModuleLoader__.load({
         assistantModelBadgeLocked: 'Locked',
         assistantModelBadgeDsh: 'DSH Default',
         launcherModelAssistantAuto: 'Assistant',
-        assistantProactivityLabel: '🌙 Background Autopilot & Routines',
+        assistantProactivityLabel: '🌙 Background Memory & Sync',
         assistantProactivityHelpLabel: 'How it works & token cost',
-        assistantProactivityHint: 'Automatically consolidates recent chats and project memory (.memory/) while idle or overnight, and runs your optional custom routines; only nudges you when an active item is due.',
-        assistantProactivityCostHint: 'How it works & token cost: First checks for new chats or project memory (.memory/) changes at 0 tokens (skips when idle with no due custom routines). When needed, sends 1 compact summary request (~2k–8k tokens); custom routines cost 0 tokens when blank or Off.',
+        assistantProactivityHint: 'Silently consolidates recent chats and project memory (.memory/) while idle or overnight, with optional Git sync. Skips at 0 tokens when nothing changed.',
+        assistantProactivityCostHint: 'How it works & token cost: First checks for new chats or project memory (.memory/) changes at 0 tokens (skips when nothing changed). When needed, sends 1 compact summary request (~2k–8k tokens).',
         assistantProactivityQuietHoursLabel: 'Quiet hours',
         assistantProactivityQuietHoursPlaceholder: '23:00-08:00',
         assistantProactivityCadenceLabel: 'Scheduled check-in',
@@ -8531,11 +8466,11 @@ window.__ModuleLoader__.load({
         assistantProactivityNudgeLabel: 'Remind me when an active item reaches its due date',
         assistantProactivityDreamNowBtn: 'Run now',
         assistantProactivityDreamRunning: 'Running…',
-        assistantProactivityNeverDreamed: 'Not run yet',
+        assistantProactivityNeverDreamed: 'Not organized yet',
         assistantProactivityLastPrefix: 'Last run: ',
-        assistantProactivityDreamDoneToast: 'Background run completed: {summary}',
+        assistantProactivityDreamDoneToast: 'Memory consolidation completed: {summary}',
         assistantProactivityDreamSkippedToast: 'Skipped ({reason})',
-        assistantProactivityDreamNoDeltaToast: 'No new chats, project memory changes, or due custom routines — skipped (0 tokens).',
+        assistantProactivityDreamNoDeltaToast: 'No new chats or project memory changes since last run — skipped (0 tokens).',
         assistantProactivityBadgeOn: 'Enabled',
         assistantProactivityBadgeOff: 'Paused',
         assistantDreamHistoryShow: 'History ({n}) ▾',
@@ -8568,15 +8503,23 @@ window.__ModuleLoader__.load({
         memAutoModelCustom: 'Specific model',
         memAutoNightlyOverrideLabel: 'Nightly strong model override (optional)',
         memAutoNightlyOverrideClear: 'Same as default',
-        memAutoDaytimeIdleLabel: 'Daytime idle light consolidation',
+        memAutoScheduleTitle: '⏰ Schedule',
+        memAutoDaytimeIdleLabel: '☀️ Daytime idle consolidation',
+        memAutoDaytimeSummary: 'Runs ~{idle} min after you stop chatting, at most once every {cooldown}',
+        memAutoCooldownHours: '{n}h',
+        memAutoCooldownMins: '{n}m',
         memAutoIdleMinLabel: 'Idle (min)',
         memAutoCooldownMinLabel: 'Cooldown (min)',
-        memAutoNightlyLabel: 'Nightly deep consolidation (runs even in quiet hours)',
+        memAutoNightlyLabel: '🌙 Nightly deep consolidation',
+        memAutoNightlySummary: 'Daily deep pass & auto-archive; catches up once after wake if missed',
+        memAutoNightlySummaryNoCatchUp: 'Daily deep pass & auto-archive',
+        memAutoNightlyQuietIdleSummary: 'Runs once per night when idle during quiet hours',
+        memAutoNightlyModeLabel: 'Nightly trigger',
         memAutoNightlyModeScheduled: 'Fixed time',
         memAutoNightlyModeQuietIdle: 'Idle in quiet hours',
         memAutoNightlyTimeLabel: 'Run time',
         memAutoCatchUpLabel: 'Catch up once after wake if missed overnight',
-        memAutoQuietHoursHint: 'Quiet hours only mute notifications & proactive chats; silent memory consolidation still runs on schedule.',
+        memAutoQuietHoursHint: 'Mutes OS notifications & mobile push during these hours (does not block silent nightly consolidation).',
         memAutoScopesTitle: 'Consolidation scope',
         memAutoScopeAssistant: 'Update personal assistant memory',
         memAutoScopeWorkspaces: 'Auto-update adopted project .memory/ docs',
@@ -8603,8 +8546,8 @@ window.__ModuleLoader__.load({
         memAutoGitDirtyWriteOnly: 'Update clean memory only (no commit)',
         memAutoGitDirtySkip: 'Skip entire repo',
         memAutoGitExcludeEpisodes: 'Exclude .memory/episodes/ when pushing (public repo guard)',
-        memAutoAdvancedToggleShow: 'Token budget & advanced ▾',
-        memAutoAdvancedToggleHide: 'Hide budget & advanced ▴',
+        memAutoAdvancedToggleShow: '⚙️ Advanced & schedule tuning ▾',
+        memAutoAdvancedToggleHide: 'Hide advanced & tuning ▴',
         memAutoSkipNoDelta: 'Skip at 0 tokens when no new commits/chats',
         memAutoMaxWorkspaces: 'Max projects / run',
         memAutoMaxSessions: 'Max chats / run',
@@ -8655,7 +8598,8 @@ window.__ModuleLoader__.load({
         unifiedPickerTagStrategy: 'Policy',
         unifiedPickerTagProfile: 'Profile',
         unifiedPickerProfileAsSlotHint: 'Applies the model bound to this profile',
-        notifSectionTitle: '🔔 Browser Notifications & External Push',
+        notifSectionTitle: '🔔 Reminders & Notifications',
+        notifQuietHoursLabel: '🔕 Quiet hours',
         notifSectionHint: 'Get real OS desktop alerts (and tab title badges) even when DSH is in another tab — 0 tokens, no unsolicited AI chats.',
         notifPermGranted: 'Authorized',
         notifPermDefault: 'Not enabled',
@@ -8713,27 +8657,15 @@ window.__ModuleLoader__.load({
         assistantHardForgetUnforgetBtn: 'Unblock',
         assistantHardForgetUnforgotToast: 'Blocklist entry removed.',
         assistantHardForgetSessionTag: 'Session',
-        dreamCustomTitle: '✨ Personal Customization',
+        dreamCustomTitle: '✨ Rules & Preferences',
         dreamCustomViewStandardBtn: 'View built-in rules',
         dreamCustomStandardModalTitle: 'Built-in Memory Consolidation Rules (Read-only)',
         dreamCustomStandardModalHint: 'This is the exact built-in system prompt used for background memory consolidation. Add your own rules in "Memory preferences" (synced with your personal knowledge repo, never overwritten on upgrade).',
         dreamCustomMemoryTitle: 'Memory preferences',
-        dreamCustomMemoryHint: 'Adjust what to keep or skip without affecting upgrades (saved to assistant/.memory/dream-custom.md, max 4000 chars).',
+        dreamCustomMemoryHint: 'Adjust what to keep or skip (plain-text memory rules only, no shell access; synced with your knowledge repo, max 4000 chars). For scheduled scripts or general routines, use DSH\'s native scheduler.',
         dreamCustomMemoryPlaceholder: 'e.g. Always track renewal dates for bills/subscriptions; ignore casual small talk or throwaway test scripts.',
-        dreamCustomAgentTitle: 'Custom background routine',
-        dreamCustomAgentHint: 'Write natural-language instructions for your Personal Assistant to run on schedule (saved to assistant/.memory/dream-agent-task.md). Blank or Off = 0 tokens.',
-        dreamCustomAgentPlaceholder: 'e.g. Run my local collection script and report newly captured entries, or scan a notes folder for updates.',
-        dreamCustomAgentScheduleLabel: 'Schedule',
-        dreamCustomAgentScheduleOff: 'Off',
-        dreamCustomAgentScheduleNightly: 'Nightly only',
-        dreamCustomAgentScheduleEvery: 'Every run',
         dreamCustomActiveBadge: 'Configured',
         dreamCustomEmptyBadge: 'Not set',
-        dreamCustomAgentEmptyBadge: 'Not set (0 tokens)',
-        dreamCustomHistoryTitle: '✨ Custom background routine',
-        dreamCustomHistoryDesc: 'Launched Personal Assistant session for custom routine',
-        dreamCustomHistoryFailedDesc: 'Custom background routine failed to launch: {err}',
-        dreamCustomHistoryOpen: 'Open chat',
         settingsUnsavedNotice: 'You have unsaved changes',
         settingsDiscardBtn: 'Discard',
         settingsSaveAllBtn: 'Save all changes',
@@ -9217,10 +9149,10 @@ window.__ModuleLoader__.load({
         assistantModelBadgeLocked: '已指定',
         assistantModelBadgeDsh: '跟随 DSH',
         launcherModelAssistantAuto: '个人助理',
-        assistantProactivityLabel: '🌙 后台值守与例行任务',
+        assistantProactivityLabel: '🌙 后台记忆整理与同步',
         assistantProactivityHelpLabel: '查看运行逻辑与 Token 耗费说明',
-        assistantProactivityHint: '你空闲或夜间时自动整理近期对话与项目记忆（.memory/），并按需运行你配置的自定义后台例行任务；仅在待办事项到期或逾期时才会轻提醒你。',
-        assistantProactivityCostHint: '怎么跑与耗多少额度：每轮先免费检查是否有新对话或项目记忆（.memory/）变动（无变动且无自定义任务时直接跳过，0 消耗）；有变化时仅发 1 次后台整理请求（通常约 2千–8千 Token）；自定义后台任务留空或关闭时 0 消耗。',
+        assistantProactivityHint: '空闲或夜间静默整理近期对话与项目记忆（.memory/），并自动同步 Git；无新内容时自动跳过（0 消耗）。',
+        assistantProactivityCostHint: '怎么跑与耗多少额度：每轮先免费检查是否有新对话或项目记忆（.memory/）变动（无变动直接跳过，0 消耗）；有变化时仅发 1 次后台整理请求（通常约 2千–8千 Token）。',
         assistantProactivityQuietHoursLabel: '免打扰时段',
         assistantProactivityQuietHoursPlaceholder: '23:00-08:00',
         assistantProactivityCadenceLabel: '定期复盘提醒',
@@ -9228,13 +9160,13 @@ window.__ModuleLoader__.load({
         assistantProactivityCadenceWeekly: '每周一次',
         assistantProactivityCadenceDaily: '每天一次',
         assistantProactivityNudgeLabel: '当待办事项临近或超过期限时提醒我',
-        assistantProactivityDreamNowBtn: '立即运行一轮',
-        assistantProactivityDreamRunning: '运行中…',
-        assistantProactivityNeverDreamed: '还没有运行过',
-        assistantProactivityLastPrefix: '上次运行：',
-        assistantProactivityDreamDoneToast: '本轮后台值守完成：{summary}',
+        assistantProactivityDreamNowBtn: '立即整理一次',
+        assistantProactivityDreamRunning: '整理中…',
+        assistantProactivityNeverDreamed: '还没有整理过',
+        assistantProactivityLastPrefix: '上次整理：',
+        assistantProactivityDreamDoneToast: '记忆整理完成：{summary}',
         assistantProactivityDreamSkippedToast: '本次已跳过（{reason}）',
-        assistantProactivityDreamNoDeltaToast: '近期无新增记忆变动，且无待执行的自定义任务，已跳过（0 消耗）',
+        assistantProactivityDreamNoDeltaToast: '近期无新对话或项目记忆变更，已跳过（0 消耗）',
         assistantProactivityBadgeOn: '已开启',
         assistantProactivityBadgeOff: '未开启',
         assistantDreamHistoryShow: '查看记录 ({n}) ▾',
@@ -9267,15 +9199,23 @@ window.__ModuleLoader__.load({
         memAutoModelCustom: '指定模型',
         memAutoNightlyOverrideLabel: '夜间深度整理单独指定模型（可选）',
         memAutoNightlyOverrideClear: '与默认整理模型一致',
-        memAutoDaytimeIdleLabel: '白天空闲轻整理',
+        memAutoScheduleTitle: '⏰ 整理作息',
+        memAutoDaytimeIdleLabel: '☀️ 平时空闲自动整理',
+        memAutoDaytimeSummary: '停下对话约 {idle} 分钟后自动整理，每 {cooldown} 最多 1 次',
+        memAutoCooldownHours: '{n} 小时',
+        memAutoCooldownMins: '{n} 分钟',
         memAutoIdleMinLabel: '空闲(分)',
         memAutoCooldownMinLabel: '冷却(分)',
-        memAutoNightlyLabel: '夜间深度整理（不受免打扰拦截）',
+        memAutoNightlyLabel: '🌙 每晚深度整理',
+        memAutoNightlySummary: '每天定时全量盘点与补捞原片；合盖错过时次日自动补跑',
+        memAutoNightlySummaryNoCatchUp: '每天定时全量盘点与补捞原片',
+        memAutoNightlyQuietIdleSummary: '进入免打扰时段且空闲后自动执行（每晚最多 1 次）',
+        memAutoNightlyModeLabel: '夜间触发方式',
         memAutoNightlyModeScheduled: '固定时间',
         memAutoNightlyModeQuietIdle: '进免打扰空闲即跑',
         memAutoNightlyTimeLabel: '执行时间',
         memAutoCatchUpLabel: '昨晚合盖错过时次日唤醒补跑 1 次',
-        memAutoQuietHoursHint: '免打扰时段只静音桌面通知与主动打扰，不阻止夜间静默整理。',
+        memAutoQuietHoursHint: '该时段内不弹桌面通知、不发手机推送（不影响夜间静默记忆整理）。',
         memAutoScopesTitle: '整理范围与能力',
         memAutoScopeAssistant: '自动更新个人助理 4 层记忆',
         memAutoScopeWorkspaces: '自动更新已开启 .memory/ 的项目记忆',
@@ -9302,8 +9242,8 @@ window.__ModuleLoader__.load({
         memAutoGitDirtyWriteOnly: '只更新未冲突记忆（不提交）',
         memAutoGitDirtySkip: '跳过整个仓库',
         memAutoGitExcludeEpisodes: '推送远端时排除 .memory/episodes/（公开仓隐私保护）',
-        memAutoAdvancedToggleShow: 'Token 预算与高级选项 ▾',
-        memAutoAdvancedToggleHide: '收起预算与高级选项 ▴',
+        memAutoAdvancedToggleShow: '⚙️ 高级与作息微调 ▾',
+        memAutoAdvancedToggleHide: '收起高级与作息微调 ▴',
         memAutoSkipNoDelta: '无新增提交或对话时 0 消耗跳过',
         memAutoMaxWorkspaces: '单次最多整理项目数',
         memAutoMaxSessions: '单次最多消化会话数',
@@ -9354,7 +9294,8 @@ window.__ModuleLoader__.load({
         unifiedPickerTagStrategy: '策略',
         unifiedPickerTagProfile: '档案',
         unifiedPickerProfileAsSlotHint: '将直接填入该档案当前绑定的模型',
-        notifSectionTitle: '🔔 桌面通知与外部推送',
+        notifSectionTitle: '🔔 提醒与通知',
+        notifQuietHoursLabel: '🔕 免打扰时段',
         notifSectionHint: '即使浏览器切到其他窗口也能弹出系统桌面通知并更新标签页未读角标——纯 0 消耗，绝不擅自新建 AI 对话。',
         notifPermGranted: '已授权',
         notifPermDefault: '未开启',
@@ -9412,27 +9353,15 @@ window.__ModuleLoader__.load({
         assistantHardForgetUnforgetBtn: '解除',
         assistantHardForgetUnforgotToast: '已解除该遗忘屏蔽项。',
         assistantHardForgetSessionTag: '屏蔽会话',
-        dreamCustomTitle: '✨ 个人定制',
+        dreamCustomTitle: '✨ 整理规则与偏好',
         dreamCustomViewStandardBtn: '查看标准整理规则',
         dreamCustomStandardModalTitle: '标准记忆整理规则（只读）',
         dreamCustomStandardModalHint: '这是后台记忆整理时实际使用的系统提示词，由插件内置维护；如需补充个人偏好，请在「记忆整理偏好」中编辑（随个人知识库同步，插件升级绝不覆盖）。',
         dreamCustomMemoryTitle: '记忆整理偏好',
-        dreamCustomMemoryHint: '调整记什么、略什么，不影响系统升级（保存至 assistant/.memory/dream-custom.md，上限 4000 字）。',
+        dreamCustomMemoryHint: '调整记什么、略什么（纯文字整理规则，无命令执行权限；随个人知识库同步，插件升级绝不覆盖，上限 4000 字）。如需定时跑脚本或自由例行任务，请使用 DSH 原生定时任务。',
         dreamCustomMemoryPlaceholder: '例如：财务与订阅续费类事项请优先标注到期日；日常闲聊和纯测试脚本不必记入长期知识。',
-        dreamCustomAgentTitle: '自定义后台任务',
-        dreamCustomAgentHint: '用自然语言写下定期交给个人助理执行的后台例行任务（保存至 assistant/.memory/dream-agent-task.md）；留空或关闭时 0 消耗不触发。',
-        dreamCustomAgentPlaceholder: '例如：帮我运行本地整理脚本并汇报新增记录，或定期巡检某个目录的新笔记并汇总。',
-        dreamCustomAgentScheduleLabel: '触发频次',
-        dreamCustomAgentScheduleOff: '关闭',
-        dreamCustomAgentScheduleNightly: '仅夜间值守',
-        dreamCustomAgentScheduleEvery: '每次运行都执行',
         dreamCustomActiveBadge: '已配置',
         dreamCustomEmptyBadge: '未配置',
-        dreamCustomAgentEmptyBadge: '未配置（0 消耗）',
-        dreamCustomHistoryTitle: '✨ 自定义后台任务',
-        dreamCustomHistoryDesc: '已拉起个人助理会话执行自定义例行任务',
-        dreamCustomHistoryFailedDesc: '自定义后台任务未能启动：{err}',
-        dreamCustomHistoryOpen: '查看会话',
         settingsUnsavedNotice: '有未保存的更改',
         settingsDiscardBtn: '放弃更改',
         settingsSaveAllBtn: '保存全部更改',

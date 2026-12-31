@@ -513,9 +513,6 @@ export const MEMORY_AUTOMATION_PRESETS = Object.freeze({
       excludeEpisodesOnPush: false,
       commitMessagePrefix: 'chore(memory):',
     }),
-    customAgentTask: Object.freeze({
-      schedule: 'nightly_only',
-    }),
   }),
   balanced: Object.freeze({
     enabled: true,
@@ -553,9 +550,6 @@ export const MEMORY_AUTOMATION_PRESETS = Object.freeze({
       excludeEpisodesOnPush: false,
       commitMessagePrefix: 'chore(memory):',
     }),
-    customAgentTask: Object.freeze({
-      schedule: 'nightly_only',
-    }),
   }),
   multi_device: Object.freeze({
     enabled: true,
@@ -592,9 +586,6 @@ export const MEMORY_AUTOMATION_PRESETS = Object.freeze({
       dirtyRepoPolicy: 'commit_memory',
       excludeEpisodesOnPush: false,
       commitMessagePrefix: 'chore(memory):',
-    }),
-    customAgentTask: Object.freeze({
-      schedule: 'nightly_only',
     }),
   }),
 });
@@ -743,13 +734,6 @@ export function normalizeMemoryAutomation(raw, legacyProactivity = null, profile
     workspacePolicies[key] = { automation, gitSyncMode, excludeEpisodesOnPush };
   }
 
-  const customTaskRaw = isRecord(obj.customAgentTask) ? obj.customAgentTask : {};
-  const customAgentTask = {
-    schedule: ['off', 'nightly_only', 'every_dream'].includes(customTaskRaw.schedule)
-      ? customTaskRaw.schedule
-      : 'nightly_only',
-  };
-
   return {
     enabled,
     presetHint: !hasExplicit ? null : (['saver', 'balanced', 'multi_device'].includes(obj.presetHint) ? obj.presetHint : null),
@@ -758,7 +742,6 @@ export function normalizeMemoryAutomation(raw, legacyProactivity = null, profile
     scopes,
     budget,
     gitSync,
-    customAgentTask,
     workspacePolicies,
   };
 }
@@ -1160,12 +1143,6 @@ export class FleetHome {
             repoCount: Number.isFinite(Number(item.smartRepoSync.repoCount)) ? Math.max(0, Number(item.smartRepoSync.repoCount)) : 0,
             repos: cleanStrList(item.smartRepoSync.repos, 12, 80),
           } : null,
-          customAgentTask: isRecord(item.customAgentTask) ? {
-            dispatched: Boolean(item.customAgentTask.dispatched),
-            sessionId: typeof item.customAgentTask.sessionId === 'string' ? item.customAgentTask.sessionId.slice(0, 96) : null,
-            title: typeof item.customAgentTask.title === 'string' ? item.customAgentTask.title.slice(0, 120) : null,
-            error: typeof item.customAgentTask.error === 'string' ? item.customAgentTask.error.slice(0, 200) : null,
-          } : null,
           journalBullets: cleanStrList(item.journalBullets, 5, 360),
           inboxItems: cleanStrList(item.inboxItems, 3, 360),
           activeUpdates: cleanStrList(item.activeUpdates, 6, 360),
@@ -1257,9 +1234,6 @@ export class FleetHome {
       lastSmartSyncAt: null,
       lastSmartSyncFingerprint: null,
       lastSmartSyncSessionId: null,
-      lastCustomAgentTaskDate: null,
-      lastCustomAgentTaskAt: null,
-      lastCustomAgentTaskSessionId: null,
       blindspotCandidates: [],
       signalWatermark: {},
     };
@@ -1297,9 +1271,6 @@ export class FleetHome {
         lastSmartSyncAt: typeof parsed.lastSmartSyncAt === 'string' ? parsed.lastSmartSyncAt : null,
         lastSmartSyncFingerprint: typeof parsed.lastSmartSyncFingerprint === 'string' ? parsed.lastSmartSyncFingerprint : null,
         lastSmartSyncSessionId: typeof parsed.lastSmartSyncSessionId === 'string' ? parsed.lastSmartSyncSessionId : null,
-        lastCustomAgentTaskDate: typeof parsed.lastCustomAgentTaskDate === 'string' ? parsed.lastCustomAgentTaskDate : null,
-        lastCustomAgentTaskAt: typeof parsed.lastCustomAgentTaskAt === 'string' ? parsed.lastCustomAgentTaskAt : null,
-        lastCustomAgentTaskSessionId: typeof parsed.lastCustomAgentTaskSessionId === 'string' ? parsed.lastCustomAgentTaskSessionId : null,
         blindspotCandidates: normalizeCandidates(parsed.blindspotCandidates),
         signalWatermark: isRecord(parsed.signalWatermark) ? parsed.signalWatermark : {},
       };
@@ -1408,12 +1379,6 @@ export class FleetHome {
             sessionId: typeof item.smartRepoSync.sessionId === 'string' ? item.smartRepoSync.sessionId.slice(0, 96) : null,
             repoCount: Number.isFinite(Number(item.smartRepoSync.repoCount)) ? Math.max(0, Number(item.smartRepoSync.repoCount)) : 0,
             repos: cleanStrList(item.smartRepoSync.repos, 12, 80),
-          } : null,
-          customAgentTask: isRecord(item.customAgentTask) ? {
-            dispatched: Boolean(item.customAgentTask.dispatched),
-            sessionId: typeof item.customAgentTask.sessionId === 'string' ? item.customAgentTask.sessionId.slice(0, 96) : null,
-            title: typeof item.customAgentTask.title === 'string' ? item.customAgentTask.title.slice(0, 120) : null,
-            error: typeof item.customAgentTask.error === 'string' ? item.customAgentTask.error.slice(0, 200) : null,
           } : null,
           journalBullets: cleanStrList(item.journalBullets, 5, 360),
           inboxItems: cleanStrList(item.inboxItems, 3, 360),
@@ -1554,15 +1519,6 @@ export class FleetHome {
         : {}),
       ...(patch.lastSmartSyncSessionId !== undefined
         ? { lastSmartSyncSessionId: typeof patch.lastSmartSyncSessionId === 'string' ? patch.lastSmartSyncSessionId : null }
-        : {}),
-      ...(patch.lastCustomAgentTaskDate !== undefined
-        ? { lastCustomAgentTaskDate: typeof patch.lastCustomAgentTaskDate === 'string' ? patch.lastCustomAgentTaskDate : null }
-        : {}),
-      ...(patch.lastCustomAgentTaskAt !== undefined
-        ? { lastCustomAgentTaskAt: typeof patch.lastCustomAgentTaskAt === 'string' ? patch.lastCustomAgentTaskAt : null }
-        : {}),
-      ...(patch.lastCustomAgentTaskSessionId !== undefined
-        ? { lastCustomAgentTaskSessionId: typeof patch.lastCustomAgentTaskSessionId === 'string' ? patch.lastCustomAgentTaskSessionId : null }
         : {}),
       ...(patch.blindspotCandidates !== undefined
         ? { blindspotCandidates: normalizeCandidates(patch.blindspotCandidates) }

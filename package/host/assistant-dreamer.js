@@ -35,9 +35,7 @@ const MINUTE_MS = 60 * 1000;
 const NUDGE_SIGNAL_COOLDOWN_MS = 7 * DAY_MS;
 
 export const DREAM_CUSTOM_FILENAME = 'dream-custom.md';
-export const DREAM_AGENT_TASK_FILENAME = 'dream-agent-task.md';
 export const DREAM_CUSTOM_MAX_CHARS = 4000;
-export const DREAM_AGENT_TASK_MAX_CHARS = 8000;
 
 export const STANDARD_DREAM_SYSTEM_PROMPT = [
   '你是用户跨项目个人助理的目标驱动后台整理助手。',
@@ -86,39 +84,13 @@ export function buildDreamSystemPrompt(customMemoryPrompt = '') {
   ].join('\n');
 }
 
-/**
- * 构造后台自定义例行任务的个人助理会话 Prompt（包裹轻度系统说明，安全兜底）。
- */
-export function buildCustomAgentTaskPrompt(taskContent, { dateStr = null } = {}) {
-  const ymd = dateStr || formatDateYmd(new Date());
-  const body = extractEffectivePromptBody(taskContent, { maxChars: DREAM_AGENT_TASK_MAX_CHARS });
-  return [
-    `[后台自定义例行任务 · ${ymd}]`,
-    '本次会话由 Superagent Fleet「后台值守与例行任务」自动触发，请你作为个人助理按下方用户自定义任务说明执行。',
-    '执行约定：',
-    '- 按任务要求完成检查、运行脚本或整理操作，完成后简明汇报结果与关键变动；',
-    '- 严禁提交或泄露任何密钥/令牌，严禁强推（force push）或破坏性覆盖用户未提交内容；',
-    '- 如遇失败、权限受限或外部依赖不可用，请清晰记录原因与建议，不要反复重试或卡死。',
-    '',
-    '---',
-    '## 用户自定义任务内容',
-    body,
-  ].join('\n');
-}
-
 export async function readCustomDreamPrompts(assistantDir) {
   const memDir = path.join(assistantDir, '.memory');
   const customMemoryPath = path.join(memDir, DREAM_CUSTOM_FILENAME);
-  const customAgentTaskPath = path.join(memDir, DREAM_AGENT_TASK_FILENAME);
-  const [customMemoryPrompt, customAgentTaskPrompt] = await Promise.all([
-    readFile(customMemoryPath, 'utf8').catch(() => ''),
-    readFile(customAgentTaskPath, 'utf8').catch(() => ''),
-  ]);
+  const customMemoryPrompt = await readFile(customMemoryPath, 'utf8').catch(() => '');
   return {
     customMemoryPrompt,
-    customAgentTaskPrompt,
     customMemoryPath,
-    customAgentTaskPath,
   };
 }
 
@@ -958,9 +930,6 @@ export class AssistantDreamer {
         excludeEpisodesOnPush: false,
         commitMessagePrefix: 'chore(memory):',
       },
-      customAgentTask: {
-        schedule: 'nightly_only',
-      },
       workspacePolicies: {},
     };
     const pro = settings.assistant?.proactivity ?? {
@@ -1107,90 +1076,56 @@ export class AssistantDreamer {
       || updatedWorkspaces.length > 0;
 
     const skipByNoDelta = ma.budget?.skipIfNoDelta !== false && !ignoreDelta;
-    const customTaskDateKey = gate.nightlyDateKey || formatDateYmd(nowDate);
-    const customTaskCooldownMs = (Number(ma.schedule?.cooldownMinutes) || 180) * MINUTE_MS;
-
     if (!hasAssistantDelta && !cadenceDue && updatedWorkspaces.length === 0 && syncedPendingWorkspaces.length === 0 && !hasPendingPersonalSync && skipByNoDelta) {
-      let smartRepoSyncNoDelta = null;
       if (ma.gitSync?.smartRepoSyncEnabled === true && (force || !gate.inQuietHours)) {
         const smartRes = await this.runSmartGitSyncTick({ force, gitRunner }).catch(() => null);
         if (smartRes?.dispatched) {
-          smartRepoSyncNoDelta = {
-            dispatched: true,
-            sessionId: smartRes.sessionId,
-            repoCount: smartRes.repoCount,
-            repos: smartRes.repos,
+          const smartSummary = `已拉起 Git 智能同步（${smartRes.repoCount} 个仓库）`;
+          const smartRecord = {
+            id: `dream-${nowMs}`,
+            at: nowIso,
+            trigger,
+            mode: gate.mode,
+            modelUsed: resolvedDreamModel?.label ?? (slot ? `${slot.provider}/${slot.model}` : null),
+            durationMs: Math.max(0, Date.now() - startedMs),
+            summary: smartSummary,
+            sessionCount: 0,
+            memoryDocCount: 0,
+            workspaces: smartRes.repos.slice(0, 8),
+            workspaceResults: workspaceResults.filter((r) => r.status !== 'no_delta' && r.status !== 'memory_not_enabled' && r.status !== 'disabled_by_policy').slice(0, 12),
+            personalGitSync: null,
+            smartRepoSync: {
+              dispatched: true,
+              sessionId: smartRes.sessionId,
+              repoCount: smartRes.repoCount,
+              repos: smartRes.repos,
+            },
+            activeUpdates: [],
+            knowledgeUpdates: [],
+            evidenceNotes: [],
+            journalBullets: [],
+            inboxItems: [],
+            staleMemoryNotes: [],
+            blindspotNotes: [],
+          };
+          await svc.home.writeAssistantState({
+            lastDreamAt: nowIso,
+            lastDreamStatus: 'ok',
+            lastDreamSummary: smartSummary,
+            ...(gate.isNightly && gate.nightlyDateKey ? { lastNightlyDate: gate.nightlyDateKey, lastNightlyAt: nowIso } : {}),
+            recentDreams: [smartRecord, ...(state.recentDreams ?? [])].slice(0, 5),
+          }).catch(() => {});
+          return {
+            ok: true,
+            skipped: false,
+            trigger,
+            mode: gate.mode,
+            summary: smartSummary,
+            workspaceResults,
+            smartRepoSync: smartRecord.smartRepoSync,
+            record: smartRecord,
           };
         }
-      }
-
-      let customAgentTaskNoDelta = null;
-      const customTaskRes = await this.runCustomAgentTaskTick({
-        force,
-        isNightly: gate.isNightly,
-        dateKey: customTaskDateKey,
-        cooldownMs: customTaskCooldownMs,
-      }).catch((err) => ({
-        ok: false,
-        skipped: false,
-        dispatched: false,
-        error: String(err?.message ?? err).slice(0, 200),
-      }));
-      if (customTaskRes?.dispatched) {
-        customAgentTaskNoDelta = {
-          dispatched: true,
-          sessionId: customTaskRes.sessionId,
-          title: customTaskRes.title || null,
-          error: null,
-        };
-      }
-
-      if (smartRepoSyncNoDelta || customAgentTaskNoDelta) {
-        const noDeltaParts = [];
-        if (smartRepoSyncNoDelta) noDeltaParts.push(`已拉起 Git 智能同步（${smartRepoSyncNoDelta.repoCount} 个仓库）`);
-        if (customAgentTaskNoDelta) noDeltaParts.push('已拉起自定义后台任务');
-        const noDeltaSummary = noDeltaParts.join('、');
-        const noDeltaRecord = {
-          id: `dream-${nowMs}`,
-          at: nowIso,
-          trigger,
-          mode: gate.mode,
-          modelUsed: resolvedDreamModel?.label ?? (slot ? `${slot.provider}/${slot.model}` : null),
-          durationMs: Math.max(0, Date.now() - startedMs),
-          summary: noDeltaSummary,
-          sessionCount: 0,
-          memoryDocCount: 0,
-          workspaces: smartRepoSyncNoDelta ? smartRepoSyncNoDelta.repos.slice(0, 8) : [],
-          workspaceResults: workspaceResults.filter((r) => r.status !== 'no_delta' && r.status !== 'memory_not_enabled' && r.status !== 'disabled_by_policy').slice(0, 12),
-          personalGitSync: null,
-          smartRepoSync: smartRepoSyncNoDelta,
-          customAgentTask: customAgentTaskNoDelta,
-          activeUpdates: [],
-          knowledgeUpdates: [],
-          evidenceNotes: [],
-          journalBullets: [],
-          inboxItems: [],
-          staleMemoryNotes: [],
-          blindspotNotes: [],
-        };
-        await svc.home.writeAssistantState({
-          lastDreamAt: nowIso,
-          lastDreamStatus: 'ok',
-          lastDreamSummary: noDeltaSummary,
-          ...(gate.isNightly && gate.nightlyDateKey ? { lastNightlyDate: gate.nightlyDateKey, lastNightlyAt: nowIso } : {}),
-          recentDreams: [noDeltaRecord, ...(state.recentDreams ?? [])].slice(0, 5),
-        }).catch(() => {});
-        return {
-          ok: true,
-          skipped: false,
-          trigger,
-          mode: gate.mode,
-          summary: noDeltaSummary,
-          workspaceResults,
-          smartRepoSync: smartRepoSyncNoDelta,
-          customAgentTask: customAgentTaskNoDelta,
-          record: noDeltaRecord,
-        };
       }
       return {
         ok: true,
@@ -1512,32 +1447,6 @@ export class AssistantDreamer {
       }
     }
 
-    // 层 2：自定义后台例行任务（dream-agent-task.md），异常独立捕获绝不阻断标准记忆整理
-    let customAgentTask = null;
-    try {
-      const customRes = await this.runCustomAgentTaskTick({
-        force,
-        isNightly: gate.isNightly,
-        dateKey: customTaskDateKey,
-        cooldownMs: customTaskCooldownMs,
-      });
-      if (customRes?.dispatched) {
-        customAgentTask = {
-          dispatched: true,
-          sessionId: customRes.sessionId,
-          title: customRes.title || null,
-          error: null,
-        };
-      }
-    } catch (err) {
-      customAgentTask = {
-        dispatched: false,
-        sessionId: null,
-        title: null,
-        error: String(err?.message ?? err).slice(0, 200),
-      };
-    }
-
     const nextSessionCursor = Math.max(state.lastProcessedSessionAt, Number(sessionRes.maxUpdatedAtMs || 0));
     const nextMemCursor = Math.max(state.lastProcessedMemoryMtimeMs, Number(memRes.maxMemoryMtimeMs || 0));
     const memDocCount = (memRes.memoryDeltaCount || 0) + (memRes.episodeDeltaCount || 0);
@@ -1546,7 +1455,6 @@ export class AssistantDreamer {
     if (updatedWorkspaces.length > 0) summaryParts.push(`更新 ${updatedWorkspaces.length} 个项目记忆`);
     if (syncedPendingWorkspaces.length > 0) summaryParts.push(`补推 ${syncedPendingWorkspaces.length} 个项目同步`);
     if (smartRepoSync?.dispatched) summaryParts.push(`拉起 ${smartRepoSync.repoCount} 个仓库智能同步`);
-    if (customAgentTask?.dispatched) summaryParts.push('拉起自定义后台任务');
     if (appliedActiveSummaries.length > 0) summaryParts.push(`更新 ${appliedActiveSummaries.length} 件活跃事项`);
     if (appliedKnowledgeSummaries.length > 0) summaryParts.push(`刷新 ${appliedKnowledgeSummaries.length} 份知识卡片`);
     if (appliedEvidenceNotes.length > 0) summaryParts.push(`新增 ${appliedEvidenceNotes.length} 条进展记录`);
@@ -1579,7 +1487,6 @@ export class AssistantDreamer {
       workspaceResults: workspaceResults.filter((r) => r.status !== 'no_delta' && r.status !== 'memory_not_enabled' && r.status !== 'disabled_by_policy').slice(0, 12),
       personalGitSync,
       smartRepoSync,
-      customAgentTask,
       activeUpdates: appliedActiveSummaries.slice(0, 6),
       knowledgeUpdates: appliedKnowledgeSummaries.slice(0, 5),
       evidenceNotes: appliedEvidenceNotes.slice(0, 5),
@@ -1698,7 +1605,6 @@ export class AssistantDreamer {
       workspaceResults,
       personalGitSync,
       smartRepoSync,
-      customAgentTask,
       activeUpdatedCount: appliedActiveSummaries.length,
       knowledgeUpdatedCount: appliedKnowledgeSummaries.length,
       evidenceAppended: appliedEvidenceNotes.length,
@@ -1790,93 +1696,6 @@ export class AssistantDreamer {
       repoCount: items.length,
       repos: items.map((i) => i.name),
       items,
-    };
-  }
-
-  /**
-   * 层 2：执行用户自定义后台例行任务（assistant/.memory/dream-agent-task.md）。
-   * - schedule === 'off' 或文件去除空白/注释后为空时 0 消耗跳过；
-   * - 拥有完整个人助理会话工具权限，按频次自动拉起并重命名会话；
-   * - 记录 lastCustomAgentTaskDate 与 lastCustomAgentTaskAt 防止同一晚/冷却期内重复触发。
-   */
-  async runCustomAgentTaskTick({
-    force = false,
-    isNightly = false,
-    dateKey = null,
-    cooldownMs = null,
-  } = {}) {
-    const svc = this.#service;
-    const settings = await svc.home.readSettings();
-    const ma = settings.memoryAutomation ?? {};
-    const schedule = ma.customAgentTask?.schedule ?? 'nightly_only';
-    if (schedule === 'off') {
-      return { ok: true, skipped: true, dispatched: false, reason: 'disabled' };
-    }
-
-    const assistantDir = svc.home.effectiveAssistantPath(settings);
-    const { customAgentTaskPrompt } = await readCustomDreamPrompts(assistantDir);
-    const effectiveBody = extractEffectivePromptBody(customAgentTaskPrompt, { maxChars: DREAM_AGENT_TASK_MAX_CHARS });
-    if (!effectiveBody) {
-      return { ok: true, skipped: true, dispatched: false, reason: 'empty_task' };
-    }
-
-    const nowDate = svc.now();
-    const nowMs = nowDate.getTime();
-    const nowIso = nowDate.toISOString();
-    const ymd = formatDateYmd(nowDate);
-    const effectiveDateKey = dateKey || ymd;
-    const state = await svc.home.readAssistantState();
-
-    if (!force) {
-      if (schedule === 'nightly_only') {
-        if (!isNightly) {
-          return { ok: true, skipped: true, dispatched: false, reason: 'not_nightly' };
-        }
-        if (state.lastCustomAgentTaskDate === effectiveDateKey) {
-          return { ok: true, skipped: true, dispatched: false, reason: 'already_ran_today' };
-        }
-      } else if (schedule === 'every_dream') {
-        if (isNightly && state.lastCustomAgentTaskDate === effectiveDateKey) {
-          return { ok: true, skipped: true, dispatched: false, reason: 'already_ran_today' };
-        }
-        if (!isNightly && state.lastCustomAgentTaskAt) {
-          const prevMs = Date.parse(state.lastCustomAgentTaskAt);
-          const effectiveCooldownMs = Number.isFinite(Number(cooldownMs))
-            ? Math.max(0, Number(cooldownMs))
-            : (Number(ma.schedule?.cooldownMinutes) || 180) * MINUTE_MS;
-          if (!Number.isNaN(prevMs) && (nowMs - prevMs) < effectiveCooldownMs) {
-            return { ok: true, skipped: true, dispatched: false, reason: 'cooldown' };
-          }
-        }
-      }
-    }
-
-    const title = `🌙 自定义例行任务（${ymd}）`;
-    const prompt = buildCustomAgentTaskPrompt(effectiveBody, { dateStr: ymd });
-    const launched = await svc.launchSession({
-      useAssistant: true,
-      text: prompt,
-      draftOnly: false,
-    });
-    const sessionId = launched?.sessionId ?? null;
-    if (sessionId && svc.sessions && typeof svc.sessions.rename === 'function') {
-      await svc.sessions.rename({ sessionId, title }).catch(() => {});
-    }
-
-    await svc.home.writeAssistantState({
-      lastCustomAgentTaskDate: effectiveDateKey,
-      lastCustomAgentTaskAt: nowIso,
-      lastCustomAgentTaskSessionId: sessionId,
-    }).catch(() => {});
-
-    return {
-      ok: true,
-      skipped: false,
-      dispatched: Boolean(sessionId),
-      sessionId,
-      title,
-      workspaceId: launched?.workspaceId ?? null,
-      workspaceName: launched?.workspaceName ?? '',
     };
   }
 

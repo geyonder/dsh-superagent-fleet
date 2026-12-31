@@ -11,14 +11,12 @@ import {
   parseDreamJsonOutput,
   extractEffectivePromptBody,
   buildDreamSystemPrompt,
-  buildCustomAgentTaskPrompt,
   detectHardNudgeSignals,
   filterFreshHardNudgeSignals,
   isCadenceDue,
   parsePendingPrepItems,
   markInboxItemPrepared,
 } from '../../host/assistant-dreamer.js';
-import { normalizeMemoryAutomation } from '../../host/home.js';
 
 test('isWithinQuietHours: 支持跨午夜与同日区间并拒绝非法值', () => {
   const mkDate = (h, m) => new Date(2026, 11, 16, h, m, 0);
@@ -228,18 +226,4 @@ test('extractEffectivePromptBody & buildDreamSystemPrompt: 注释/空白过滤�
   const huge = '规'.repeat(DREAM_CUSTOM_MAX_CHARS + 500);
   const clamped = extractEffectivePromptBody(huge, { maxChars: DREAM_CUSTOM_MAX_CHARS });
   assert.equal(clamped.length, DREAM_CUSTOM_MAX_CHARS);
-
-  const taskPrompt = buildCustomAgentTaskPrompt('运行 collect-my-edits.mjs 并汇报新增记录', { dateStr: '2026-12-31' });
-  assert.match(taskPrompt, /2026-12-31/);
-  assert.match(taskPrompt, /collect-my-edits\.mjs/);
-  assert.match(taskPrompt, /严禁提交或泄露任何密钥/);
-});
-
-test('normalizeMemoryAutomation: customAgentTask.schedule 默认 nightly_only 且过滤非法值', () => {
-  const def = normalizeMemoryAutomation({});
-  assert.equal(def.customAgentTask.schedule, 'nightly_only');
-
-  assert.equal(normalizeMemoryAutomation({ customAgentTask: { schedule: 'off' } }).customAgentTask.schedule, 'off');
-  assert.equal(normalizeMemoryAutomation({ customAgentTask: { schedule: 'every_dream' } }).customAgentTask.schedule, 'every_dream');
-  assert.equal(normalizeMemoryAutomation({ customAgentTask: { schedule: 'invalid_val' } }).customAgentTask.schedule, 'nightly_only');
 });

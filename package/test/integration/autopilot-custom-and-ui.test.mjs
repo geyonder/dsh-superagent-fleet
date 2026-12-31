@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
@@ -15,32 +15,17 @@ function localDate(year, month, day, hour, minute = 0) {
   return new Date(year, month - 1, day, hour, minute, 0);
 }
 
-function createMockRuntime({ initialSessions = [], failLaunch = false } = {}) {
-  const launchedPrompts = [];
-  const renamedTitles = [];
+function createMockRuntime() {
   const seenSystemPrompts = [];
-  let seq = 1;
 
   const sessionQueryService = {
-    async listSessions() {
-      return initialSessions.map((s) => ({
-        header: { id: s.sessionId, cwd: s.cwd, title: s.title, createdAt: s.updatedAtMs, updatedAt: s.updatedAtMs },
-        live: true,
-        persisted: true,
-      }));
-    },
-    async filterSessions() {
-      return [];
-    },
+    async listSessions() { return []; },
+    async filterSessions() { return []; },
     async readTitleSnapshots(ids) {
       return ids.map((id) => ({ status: 'fulfilled', sessionId: id, value: { session: { id } } }));
     },
     async readSurface(sessionId) {
-      const hit = initialSessions.find((s) => s.sessionId === sessionId);
-      return {
-        session: { id: sessionId, cwd: hit?.cwd ?? null, title: hit?.title ?? null },
-        events: hit?.events ?? [],
-      };
+      return { session: { id: sessionId, cwd: null, title: null }, events: [] };
     },
   };
 
@@ -62,22 +47,8 @@ function createMockRuntime({ initialSessions = [], failLaunch = false } = {}) {
       },
     },
     sessionController: {
-      async list() { return initialSessions; },
+      async list() { return []; },
       async runtimeOf() { return { runtime: 'idle' }; },
-      async create({ cwd, workspaceId }) {
-        if (failLaunch) throw new Error('MOCK_LAUNCH_BOOM');
-        const id = `sess-custom-${seq++}`;
-        return { sessionId: id, cwd, workspaceId };
-      },
-      async prompt(payload) {
-        const text = payload?.content?.[0]?.text ?? '';
-        launchedPrompts.push({ sessionId: payload?.sessionId ?? null, text });
-        return { ok: true };
-      },
-      async rename({ sessionId, title }) {
-        renamedTitles.push({ sessionId, title });
-        return { ok: true, title };
-      },
     },
   };
 
@@ -104,10 +75,10 @@ function createMockRuntime({ initialSessions = [], failLaunch = false } = {}) {
     },
   };
 
-  return { ctx, llm, launchedPrompts, renamedTitles, seenSystemPrompts };
+  return { ctx, llm, seenSystemPrompts };
 }
 
-test('HTTP /assistant/dream-prompts：只读标准 Prompt、保存双文件、密钥拦截、长度校验与清空删除', async () => {
+test('HTTP /assistant/dream-prompts：只读标准 Prompt、保存 dream-custom.md、密钥拦截、长度校验与清空删除', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'fleet-dream-prompts-'));
   try {
     const controlRoot = path.join(root, 'control');
@@ -131,12 +102,11 @@ test('HTTP /assistant/dream-prompts：只读标准 Prompt、保存双文件、�
     const postRoute = routes.find((r) => r.method === 'POST' && r.path === '/api/superagent-fleet/assistant/dream-prompts');
     assert.ok(getRoute && postRoute);
 
-    // 1. 初始读取返回内置标准 Prompt 且自定义内容为空
+    // 1. 初始读取返回内置标准 Prompt 且自定义偏好为空
     const r0 = await (await getRoute.run({}, {}, { url: 'http://localhost/api/superagent-fleet/assistant/dream-prompts' })).json();
     assert.equal(r0.ok, true);
     assert.equal(r0.data.standardSystemPrompt, STANDARD_DREAM_SYSTEM_PROMPT);
     assert.equal(r0.data.customMemoryPrompt, '');
-    assert.equal(r0.data.customAgentTaskPrompt, '');
 
     // 2. 含密钥的内容必须被拦截并返回 400 SECRET_DETECTED
     const secretResp = await postRoute.run({
@@ -154,14 +124,12 @@ test('HTTP /assistant/dream-prompts：只读标准 Prompt、保存双文件、�
     assert.equal(tooLongResp.status, 400);
     assert.equal((await tooLongResp.json()).code, 'INVALID_INPUT');
 
-    // 4. 正常保存写入 assistant/.memory/dream-custom.md 与 dream-agent-task.md
+    // 4. 正常保存写入 assistant/.memory/dream-custom.md
     const saveJson = await (await postRoute.run({
       customMemoryPrompt: '重点跟踪续费与域名到期日。',
-      customAgentTaskPrompt: '请运行 node scripts/collect-my-edits.mjs 并汇报今天的新增记录。',
     }, {}, { url: 'http://localhost/api/superagent-fleet/assistant/dream-prompts' })).json();
     assert.equal(saveJson.ok, true);
     assert.match(await readFile(path.join(assistantDir, '.memory', 'dream-custom.md'), 'utf8'), /重点跟踪续费/);
-    assert.match(await readFile(path.join(assistantDir, '.memory', 'dream-agent-task.md'), 'utf8'), /collect-my-edits\.mjs/);
 
     // 5. 清空内容会删除对应文件，不留空文件噪音
     const clearJson = await (await postRoute.run({
@@ -169,7 +137,6 @@ test('HTTP /assistant/dream-prompts：只读标准 Prompt、保存双文件、�
     }, {}, { url: 'http://localhost/api/superagent-fleet/assistant/dream-prompts' })).json();
     assert.equal(clearJson.ok, true);
     assert.equal(existsSync(path.join(assistantDir, '.memory', 'dream-custom.md')), false);
-    assert.equal(existsSync(path.join(assistantDir, '.memory', 'dream-agent-task.md')), true);
 
     await service.closeRecallIndex();
   } finally {
@@ -177,7 +144,7 @@ test('HTTP /assistant/dream-prompts：只读标准 Prompt、保存双文件、�
   }
 });
 
-test('双层自定义闭环：dream-custom.md 拼接生效 + dream-agent-task.md 0 消耗护栏、no_delta 夜间放行、防重与异常隔离', async () => {
+test('dream-custom.md 整理偏好注入实际 systemPrompt 且不破坏 JSON 输出与记忆落盘', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'fleet-dream-custom-e2e-'));
   try {
     const controlRoot = path.join(root, 'control');
@@ -185,7 +152,6 @@ test('双层自定义闭环：dream-custom.md 拼接生效 + dream-agent-task.md
     const assistantDir = path.join(globalMemoryRoot, 'assistant');
     await mkdir(path.join(assistantDir, '.memory'), { recursive: true });
 
-    let fakeNow = localDate(2026, 12, 31, 2, 10); // 夜间窗口 02:10
     const runtime = createMockRuntime();
     const reg = createFakeWorkspaceRegistry([]);
     const service = new SuperagentFleetService({
@@ -193,142 +159,64 @@ test('双层自定义闭环：dream-custom.md 拼接生效 + dream-agent-task.md
       workspaceRegistry: reg,
       sessions: new SessionAdapter(runtime.ctx),
       getLlm: () => runtime.llm,
-      now: () => fakeNow,
-    });
-    await service.confirmBootstrap({ controlRoot, globalMemoryRoot, userConfirmed: true });
-    await service.updateSettings({
-      memoryAutomation: {
-        enabled: true,
-        schedule: {
-          daytimeIdleEnabled: true,
-          idleMinutes: 25,
-          cooldownMinutes: 180,
-          nightlyEnabled: true,
-          nightlyTriggerMode: 'scheduled',
-          nightlyTime: '02:00',
-          catchUpOnWake: true,
-          quietHours: '23:00-08:00',
-        },
-        budget: { skipIfNoDelta: true },
-        customAgentTask: { schedule: 'nightly_only' },
-      },
-    });
-
-    // 场景 A：dream-agent-task.md 仅含注释/空白 -> 0 消耗跳过，不创建会话
-    await writeFile(path.join(assistantDir, '.memory', 'dream-agent-task.md'), '<!-- 暂不启用 -->\n   \n', 'utf8');
-    const skipEmpty = await service.runAssistantDream({ force: false, trigger: 'auto' });
-    assert.equal(skipEmpty.ok, true);
-    assert.equal(skipEmpty.skipped, true);
-    assert.equal(skipEmpty.reason, 'no_delta');
-    assert.equal(runtime.launchedPrompts.length, 0);
-
-    // 场景 B：有任务但 schedule === 'off' -> 0 消耗跳过
-    await writeFile(path.join(assistantDir, '.memory', 'dream-agent-task.md'), '运行 collect-my-edits.mjs 并顺手提交。', 'utf8');
-    await service.updateSettings({
-      memoryAutomation: {
-        enabled: true,
-        budget: { skipIfNoDelta: true },
-        customAgentTask: { schedule: 'off' },
-      },
-    });
-    const skipOff = await service.runAssistantDream({ force: false, trigger: 'auto' });
-    assert.equal(skipOff.skipped, true);
-    assert.equal(runtime.launchedPrompts.length, 0);
-
-    // 场景 C：schedule === 'nightly_only'，虽无对话增量（no_delta），夜间窗口仍拉起一次个人助理会话
-    await service.updateSettings({
-      memoryAutomation: {
-        enabled: true,
-        schedule: {
-          nightlyEnabled: true,
-          nightlyTriggerMode: 'scheduled',
-          nightlyTime: '02:00',
-          quietHours: '23:00-08:00',
-        },
-        budget: { skipIfNoDelta: true },
-        customAgentTask: { schedule: 'nightly_only' },
-      },
-    });
-    const nightlyRes = await service.runAssistantDream({ force: false, trigger: 'auto' });
-    assert.equal(nightlyRes.ok, true);
-    assert.equal(nightlyRes.skipped, false);
-    assert.equal(nightlyRes.customAgentTask?.dispatched, true);
-    assert.ok(nightlyRes.customAgentTask?.sessionId);
-    assert.equal(runtime.launchedPrompts.length, 1);
-    assert.match(runtime.launchedPrompts[0].text, /collect-my-edits\.mjs/);
-    assert.equal(runtime.renamedTitles.at(-1)?.title, '🌙 自定义例行任务（2026-12-31）');
-
-    const stAfterNight = await service.home.readAssistantState();
-    assert.equal(stAfterNight.lastCustomAgentTaskDate, '2026-12-31');
-    assert.equal(stAfterNight.recentDreams[0]?.customAgentTask?.dispatched, true);
-    assert.equal(stAfterNight.recentDreams[0]?.customAgentTask?.sessionId, nightlyRes.customAgentTask.sessionId);
-
-    // 场景 D：同一晚再次触发，不再重复拉起自定义任务
-    fakeNow = localDate(2026, 12, 31, 2, 30);
-    const sameNightAgain = await service.runAssistantDream({ force: false, trigger: 'auto' });
-    assert.equal(sameNightAgain.skipped, true);
-    assert.equal(runtime.launchedPrompts.length, 1);
-
-    // 场景 E：层 1 dream-custom.md 拼接到实际 systemPrompt + 层 2 抛错绝不阻塞标准记忆整理
-    await service.saveAssistantDreamPrompts({
-      customMemoryPrompt: '财务续费事项务必保留精确到期日。',
-      customAgentTaskPrompt: '运行 collect-my-edits.mjs 并汇报。',
-    });
-    const failingRuntime = createMockRuntime({ failLaunch: true });
-    const failingService = new SuperagentFleetService({
-      controlRoot,
-      workspaceRegistry: reg,
-      sessions: new SessionAdapter(failingRuntime.ctx),
-      getLlm: () => failingRuntime.llm,
       now: () => localDate(2026, 12, 31, 14, 0),
     });
-    const manualRes = await failingService.runAssistantDream({ force: true, ignoreDelta: true, trigger: 'manual' });
+    await service.confirmBootstrap({ controlRoot, globalMemoryRoot, userConfirmed: true });
+    await service.saveAssistantDreamPrompts({
+      customMemoryPrompt: '财务续费事项务必保留精确到期日。',
+    });
+
+    const manualRes = await service.runAssistantDream({ force: true, ignoreDelta: true, trigger: 'manual' });
     assert.equal(manualRes.ok, true);
     assert.equal(manualRes.skipped, false);
     assert.equal(manualRes.activeUpdatedCount, 1);
-    assert.equal(failingRuntime.seenSystemPrompts.length, 1);
-    assert.match(failingRuntime.seenSystemPrompts[0], /## 用户自定义整理偏好/);
-    assert.match(failingRuntime.seenSystemPrompts[0], /财务续费事项务必保留精确到期日/);
-    // 自定义任务虽抛出 MOCK_LAUNCH_BOOM，但已被隔离记录且未阻塞记忆写入
-    assert.equal(manualRes.customAgentTask?.dispatched, false);
-    assert.match(String(manualRes.customAgentTask?.error ?? ''), /MOCK_LAUNCH_BOOM/);
+    assert.equal(runtime.seenSystemPrompts.length, 1);
+    assert.match(runtime.seenSystemPrompts[0], /## 用户自定义整理偏好/);
+    assert.match(runtime.seenSystemPrompts[0], /财务续费事项务必保留精确到期日/);
+
     const activeMd = await readFile(path.join(assistantDir, '.memory', 'active.md'), 'utf8');
     assert.match(activeMd, /确认年度续费清单/);
 
     await service.closeRecallIndex();
-    await failingService.closeRecallIndex();
   } finally {
     await rm(root, { recursive: true, force: true });
   }
 });
 
-test('前端 UI 契约：更名文案、个人定制区、底部吸底保存条与 iPhone 移动端溢出防线', async () => {
+test('前端 UI 减法重构契约：2 区块解耦、去重去黑话、底部吸底保存条与 iPhone 移动端溢出防线', async () => {
   const repoRoot = path.resolve(import.meta.dirname, '../../..');
   const zh = JSON.parse(await readFile(path.join(repoRoot, 'package/locale/zh.json'), 'utf8'));
   const en = JSON.parse(await readFile(path.join(repoRoot, 'package/locale/en.json'), 'utf8'));
   const clientSrc = await readFile(path.join(repoRoot, 'package/client.js'), 'utf8');
 
-  // 1. 板块更名与文案统一
-  assert.equal(zh.assistantProactivityLabel, '🌙 后台值守与例行任务');
-  assert.equal(en.assistantProactivityLabel, '🌙 Background Autopilot & Routines');
-  assert.equal(zh.assistantProactivityDreamNowBtn, '立即运行一轮');
+  // 1. 清晰双区块命名与去黑话文案
+  assert.equal(zh.assistantProactivityLabel, '🌙 后台记忆整理与同步');
+  assert.equal(en.assistantProactivityLabel, '🌙 Background Memory & Sync');
+  assert.equal(zh.assistantProactivityDreamNowBtn, '立即整理一次');
   assert.equal(en.assistantProactivityDreamNowBtn, 'Run now');
+  assert.equal(zh.notifSectionTitle, '🔔 提醒与通知');
+  assert.equal(en.notifSectionTitle, '🔔 Reminders & Notifications');
 
-  // 2. 个人定制区与只读标准 Prompt 弹窗
+  // 2. 整理规则与偏好（仅保留只读标准 Prompt + dream-custom.md，不与 DSH 原生定时重造轮子）
   for (const tid of [
+    'fleet-mem-auto-schedule',
+    'fleet-mem-auto-scopes',
     'fleet-dream-custom-section',
     'fleet-dream-view-standard-btn',
     'fleet-dream-standard-prompt-modal',
     'fleet-dream-custom-memory-toggle',
     'fleet-dream-custom-memory-input',
-    'fleet-dream-custom-task-toggle',
-    'fleet-dream-custom-task-input',
-    'fleet-dream-custom-task-schedule-',
-    'fleet-dream-history-custom-task-open',
+    'fleet-notif-quiet-hours',
+    'fleet-notif-quiet-hours-input',
   ]) {
     assert.ok(clientSrc.includes(tid), `missing data-testid: ${tid}`);
   }
-  assert.match(clientSrc, /assistant\/dream-prompts/);
+  // 确认已彻底移除：? 问号按钮、自定义定时任务重复表单、重复的到期提醒与定期复盘 UI
+  assert.doesNotMatch(clientSrc, /fleet-assistant-proactivity-help-btn/);
+  assert.doesNotMatch(clientSrc, /fleet-dream-custom-task-/);
+  assert.doesNotMatch(clientSrc, /fleet-dream-history-custom-task-open/);
+  assert.doesNotMatch(clientSrc, /t\(['"]assistantProactivityCadenceLabel['"]\)/);
+  assert.doesNotMatch(clientSrc, /t\(['"]assistantProactivityNudgeLabel['"]\)/);
 
   // 3. 移除两处分散小保存按钮，改为底部悬浮未保存条
   assert.doesNotMatch(clientSrc, /testid:\s*['"]fleet-routing-save['"]/);
