@@ -2,6 +2,18 @@
 
 All notable releases of **Superagent Fleet** (`dsh-superagent-fleet`) are documented in this file.
 
+## [0.16.1] - 2026-12-31
+
+### Added
+- **Autonomous Memory Archiving & Two-Stage Nightly Consolidation (`host/workspace-dreamer.js`, `host/assistant-dreamer.js`)**: Removed the confirmation friction on converged discussions — agents now auto-archive `.memory/` and `episodes/` with a 1-line receipt. Added product-level `memoryAutomation` settings (3 presets: Saver / Balanced / Multi-device, dedicated consolidation model + optional nightly strong-model override, quiet hours decoupled from nightly runs, wake catch-up, token budget guardrails, and per-workspace policy overrides) executing Stage A (project `.memory/`) → Stage B (personal assistant & `global-memory`).
+- **Safe Multi-Device Git Memory Sync (`host/git-memory-sync.js`)**: Added `off` / `commit` / `sync` modes with secret scanning, `episodes/` push exclusion for public repos, conflict-free auto-rebase on diverged clean repos (aborting immediately on real conflicts), `commit_memory` isolation via `git commit --only` on dirty business repos, and one-click rollback (`POST /api/superagent-fleet/assistant/dream/rollback`).
+- **AI Smart Git Repo Sync Toggle (`POST /api/superagent-fleet/git/smart-sync`)**: Added `memoryAutomation.gitSync.smartRepoSyncEnabled` so a 0-token scan detecting uncommitted changes, upstream commits, or diverged branches can launch an assistant session to inspect real diffs and handle code + `.memory/` together (never force-pushing, keeping secret guards and normal DSH approvals intact).
+- **Unified 3-Segment `UnifiedModelPicker`**: Consolidated 6 model and profile selectors across Settings and Launchpad into a single searchable picker grouping strategies, saved Model Profiles, and all concrete models (with full zh/en localization).
+
+### Fixed
+- **Stale `.git/REBASE_HEAD` Misdetection**: `detectInProgressGitOp` now checks `.git/rebase-merge` / `.git/rebase-apply` directories instead of stale standalone `REBASE_HEAD` files.
+- **Dream JSON Parsing & History UX**: Fixed `[object Object]` rendering and duplicate date prefixes when consolidation models return object items; localized Git sync status codes and clarified review prompts and pending confirmation counts.
+
 ## [0.16.0] - 2026-12-28
 
 ### Breaking Changes

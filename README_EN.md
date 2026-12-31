@@ -5,7 +5,7 @@
 [中文文档](README.md)
 
 [![CI](https://github.com/geyonder/dsh-superagent-fleet/actions/workflows/ci.yml/badge.svg)](https://github.com/geyonder/dsh-superagent-fleet/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-v0.16.0-blue)](#quick-start)
+[![Version](https://img.shields.io/badge/version-v0.16.1-blue)](#quick-start)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](https://github.com/geyonder/dsh-superagent-fleet/blob/main/LICENSE)
 [![DSH](https://img.shields.io/badge/DSH-0.4.0%2B-success)](#quick-start)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-brightgreen)](#quick-start)

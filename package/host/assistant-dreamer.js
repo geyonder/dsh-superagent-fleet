@@ -18,6 +18,16 @@ import {
 } from './assistant-memory.js';
 import { resolveEffectiveSessionModel } from './service.js';
 import { newRequestId } from './service-shared.js';
+import { detectSecret } from './home.js';
+import { WorkspaceDreamer, resolveDreamModelSlot } from './workspace-dreamer.js';
+import {
+  buildSmartGitSyncPrompt,
+  defaultGitSyncRunner,
+  finalizeGitSyncAfterWrite,
+  inspectGitRepoHealth,
+  prepareGitSyncBeforeWrite,
+  scanWorkspacesGitSyncNeeds,
+} from './git-memory-sync.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
@@ -214,6 +224,58 @@ function extractFirstJsonObject(text) {
   return null;
 }
 
+function coerceDreamTextItem(item) {
+  if (item == null) return '';
+  if (typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean') {
+    return String(item);
+  }
+  if (typeof item === 'object' && !Array.isArray(item)) {
+    const prefix = typeof item.project === 'string' && item.project.trim()
+      ? `${item.project.trim()}：`
+      : (typeof item.workspace === 'string' && item.workspace.trim() ? `${item.workspace.trim()}：` : '');
+    const main = item.text ?? item.content ?? item.note ?? item.summary ?? item.message ?? item.description ?? item.detail ?? item.reason ?? item.title ?? '';
+    const mainStr = typeof main === 'string' ? main.trim() : '';
+    if (mainStr) {
+      if (prefix && !mainStr.startsWith(prefix) && !mainStr.includes(prefix.slice(0, -1))) {
+        return `${prefix}${mainStr}`;
+      }
+      return mainStr;
+    }
+    const vals = Object.values(item)
+      .filter((v) => typeof v === 'string' && v.trim())
+      .map((v) => v.trim());
+    if (vals.length > 0) return vals.join('：');
+  }
+  return '';
+}
+
+async function collectSafeGlobalMemoryStagePaths(globalMemoryRoot, { gitRunner = defaultGitSyncRunner } = {}) {
+  const root = path.resolve(globalMemoryRoot);
+  const health = await inspectGitRepoHealth(root, { gitRunner });
+  if (!health.isGitRepo) return [];
+  const safe = [];
+  const seen = new Set();
+  for (const raw of health.dirtyPaths ?? []) {
+    const rel = String(raw ?? '').replace(/\\/g, '/').replace(/^\.\/+/, '').trim();
+    if (!rel || rel.includes('..') || seen.has(rel)) continue;
+    const allowed = rel === '.gitignore'
+      || rel === 'README.md'
+      || rel.startsWith('assistant/.memory/')
+      || rel.startsWith('assistant/artifacts/')
+      || rel.startsWith('experts/');
+    if (!allowed) continue;
+    seen.add(rel);
+    const abs = path.resolve(root, rel);
+    if (!abs.startsWith(root + path.sep) || !existsSync(abs)) continue;
+    try {
+      const content = await readFile(abs, 'utf8');
+      if (detectSecret(content)) continue;
+      safe.push(rel);
+    } catch { /* skip unreadable */ }
+  }
+  return safe;
+}
+
 /**
  * 容错解析静默做梦 LLM 输出并强制条数上限。
  */
@@ -236,8 +298,8 @@ export function parseDreamJsonOutput(rawText) {
     if (!Array.isArray(arr)) return [];
     const out = [];
     for (const item of arr) {
-      const s = String(item ?? '').replace(/\s+/g, ' ').trim();
-      if (!s) continue;
+      const s = coerceDreamTextItem(item).replace(/\s+/g, ' ').trim();
+      if (!s || s === '[object Object]') continue;
       out.push(s.length > maxLen ? `${s.slice(0, maxLen - 1)}…` : s);
       if (out.length >= limit) break;
     }
@@ -421,6 +483,153 @@ function formatDateYmd(date) {
   return `${y}-${m}-${day}`;
 }
 
+function parseHHMMToMinutes(timeStr, fallbackMin = 120) {
+  if (typeof timeStr !== 'string') return fallbackMin;
+  const m = timeStr.trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return fallbackMin;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h < 0 || h > 23 || min < 0 || min > 59) return fallbackMin;
+  return h * 60 + min;
+}
+
+/**
+ * 为跨午夜免打扰时段计算统一的“当晚日期键”，保证 23:30 和次日 01:00 属于同一晚，每晚最多执行 1 次。
+ */
+export function computeNightKey(nowDate, quietHoursStr) {
+  const d = nowDate instanceof Date ? nowDate : new Date(nowDate);
+  if (typeof quietHoursStr === 'string' && quietHoursStr.trim()) {
+    const m = quietHoursStr.trim().match(/^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$/);
+    if (m) {
+      const startMin = Number(m[1]) * 60 + Number(m[2]);
+      const endMin = Number(m[3]) * 60 + Number(m[4]);
+      const curMin = d.getHours() * 60 + d.getMinutes();
+      if (startMin > endMin && curMin < endMin) {
+        return formatDateYmd(new Date(d.getTime() - DAY_MS));
+      }
+    }
+  }
+  return formatDateYmd(d);
+}
+
+/**
+ * 0-Token 调度闸门（彻底解耦“免打扰”与“夜间静默整理”）：
+ * - quietHours 只拦弹窗/通知/主动发声，不拦夜间深度整理；
+ * - 夜间深度整理支持 scheduled（固定时间窗口 + 可选唤醒补跑）与 quiet_idle（进免打扰且空闲即跑，每晚最多 1 次）；
+ * - 白天空闲轻整理可独立开关，受 idleMinutes 与 cooldownMinutes 控制。
+ */
+export function evaluateDreamScheduleGate({
+  memoryAutomation,
+  state,
+  nowDate,
+  lastUserActivityAtMs,
+  trigger = 'auto',
+  force = false,
+} = {}) {
+  const d = nowDate instanceof Date ? nowDate : new Date(nowDate);
+  const nowMs = d.getTime();
+  const ma = memoryAutomation ?? {};
+  const sched = ma.schedule ?? {};
+  const inQuietHours = isWithinQuietHours(d, sched.quietHours ?? '23:00-08:00');
+  const todayKey = formatDateYmd(d);
+  const nightKey = computeNightKey(d, sched.quietHours ?? '23:00-08:00');
+
+  if (force) {
+    const isNightly = trigger === 'nightly' || trigger === 'manual';
+    return {
+      shouldRun: true,
+      mode: trigger === 'nightly' ? 'nightly' : (trigger === 'manual' ? 'manual' : 'idle'),
+      isNightly,
+      inQuietHours,
+      nightlyDateKey: trigger === 'nightly' ? (sched.nightlyTriggerMode === 'quiet_idle' ? nightKey : todayKey) : null,
+    };
+  }
+
+  if (!ma.enabled) {
+    return { shouldRun: false, reason: 'disabled', inQuietHours };
+  }
+
+  const idleMs = Math.max(0, nowMs - (Number.isFinite(Number(lastUserActivityAtMs)) ? Number(lastUserActivityAtMs) : nowMs));
+  const needIdleMs = (Number(sched.idleMinutes) || 25) * MINUTE_MS;
+
+  // 1. 夜间深度整理判断（优先于 quiet_hours 拦截！）
+  if (sched.nightlyEnabled !== false) {
+    const mode = sched.nightlyTriggerMode === 'quiet_idle' ? 'quiet_idle' : 'scheduled';
+    if (mode === 'quiet_idle') {
+      if (inQuietHours && idleMs >= needIdleMs && state?.lastNightlyDate !== nightKey) {
+        return {
+          shouldRun: true,
+          mode: 'nightly',
+          isNightly: true,
+          inQuietHours,
+          nightlyDateKey: nightKey,
+        };
+      }
+    } else {
+      // scheduled 模式：固定时间窗口（目标时间起 120 分钟内）直接允许运行；
+      // 若开启 catchUpOnWake，在非免打扰时段且已过目标时间且用户空闲时补跑 1 次。
+      const targetMin = parseHHMMToMinutes(sched.nightlyTime, 120);
+      const curMin = d.getHours() * 60 + d.getMinutes();
+      const alreadyRanToday = state?.lastNightlyDate === todayKey;
+      if (!alreadyRanToday && curMin >= targetMin) {
+        const withinScheduledWindow = (curMin - targetMin) < 120;
+        if (withinScheduledWindow) {
+          return {
+            shouldRun: true,
+            mode: 'nightly',
+            isNightly: true,
+            inQuietHours,
+            nightlyDateKey: todayKey,
+          };
+        }
+        if (sched.catchUpOnWake !== false && !inQuietHours && idleMs >= needIdleMs && state?.lastDreamAt) {
+          return {
+            shouldRun: true,
+            mode: 'nightly_catchup',
+            isNightly: true,
+            inQuietHours,
+            nightlyDateKey: todayKey,
+          };
+        }
+      }
+    }
+  }
+
+  // 2. 免打扰时段（非夜间整理窗口，或当晚已整理完毕）
+  if (inQuietHours) {
+    return { shouldRun: false, reason: 'quiet_hours', inQuietHours };
+  }
+
+  // 3. 白天空闲轻整理
+  if (sched.daytimeIdleEnabled === false) {
+    return { shouldRun: false, reason: 'daytime_disabled', inQuietHours };
+  }
+
+  if (state?.lastDreamAt) {
+    const lastMs = Date.parse(state.lastDreamAt);
+    const cooldownMs = (Number(sched.cooldownMinutes) || 180) * MINUTE_MS;
+    if (!Number.isNaN(lastMs) && (nowMs - lastMs) < cooldownMs) {
+      return { shouldRun: false, reason: 'cooldown', inQuietHours };
+    }
+  }
+
+  if (trigger === 'idle' || trigger === 'auto') {
+    const lastDreamMs = state?.lastDreamAt ? Date.parse(state.lastDreamAt) : Number.NaN;
+    const crossWindowFallback = !Number.isNaN(lastDreamMs) && (nowMs - lastDreamMs) >= 6 * HOUR_MS;
+    if (idleMs < needIdleMs && !crossWindowFallback) {
+      return { shouldRun: false, reason: 'user_active', inQuietHours };
+    }
+  }
+
+  return {
+    shouldRun: true,
+    mode: 'idle',
+    isNightly: false,
+    inQuietHours,
+    nightlyDateKey: null,
+  };
+}
+
 async function appendJournalBullets(assistantDir, date, bullets) {
   if (!Array.isArray(bullets) || bullets.length === 0) return { appended: 0, file: null };
   const ym = formatYearMonth(date);
@@ -596,9 +805,15 @@ function mergeBlindspotCandidates(existing, incoming, nowIso) {
 export class AssistantDreamer {
   #service;
   #inFlight = null;
+  #workspaceDreamer;
 
   constructor(service) {
     this.#service = service;
+    this.#workspaceDreamer = new WorkspaceDreamer(service);
+  }
+
+  get workspaceDreamer() {
+    return this.#workspaceDreamer;
   }
 
   async runTick(opts = {}) {
@@ -609,16 +824,61 @@ export class AssistantDreamer {
     return this.#inFlight;
   }
 
-  async #doRunTick({ force = false, ignoreDelta = false, trigger = 'auto', allowNudge = null } = {}) {
+  async #doRunTick({
+    force = false,
+    ignoreDelta = false,
+    forceWorkspaces = false,
+    trigger = 'auto',
+    allowNudge = null,
+    gitRunner = defaultGitSyncRunner,
+  } = {}) {
     const svc = this.#service;
+    const startedMs = Date.now();
     const settings = await svc.home.readSettings();
+    const ma = settings.memoryAutomation ?? {
+      enabled: settings.assistant?.proactivity?.enabled === true,
+      model: { mode: 'follow_assistant', profileId: null, slot: null, nightlyOverride: null },
+      schedule: {
+        daytimeIdleEnabled: true,
+        idleMinutes: settings.assistant?.proactivity?.idleMinutes ?? 25,
+        cooldownMinutes: settings.assistant?.proactivity?.cooldownMinutes ?? 180,
+        nightlyEnabled: true,
+        nightlyTriggerMode: 'scheduled',
+        nightlyTime: '02:00',
+        catchUpOnWake: true,
+        quietHours: settings.assistant?.proactivity?.quietHours ?? '23:00-08:00',
+      },
+      scopes: {
+        assistantMemory: true,
+        workspaceMemory: true,
+        autoArchiveEpisodes: true,
+        allowDecisionsAppend: false,
+        inboxPrep: true,
+        periodicReview: settings.assistant?.proactivity?.cadence ?? 'off',
+        nudgeEnabled: settings.assistant?.proactivity?.nudgeEnabled !== false,
+      },
+      budget: {
+        skipIfNoDelta: true,
+        maxWorkspacesPerRun: 5,
+        maxSessionsPerRun: 15,
+        minSessionTurnsForEpisode: 3,
+      },
+      gitSync: {
+        personalMemoryMode: 'commit',
+        workspaceDefaultMode: 'commit',
+        dirtyRepoPolicy: 'commit_memory',
+        excludeEpisodesOnPush: false,
+        commitMessagePrefix: 'chore(memory):',
+      },
+      workspacePolicies: {},
+    };
     const pro = settings.assistant?.proactivity ?? {
-      enabled: false,
-      quietHours: '23:00-08:00',
-      idleMinutes: 25,
-      cooldownMinutes: 180,
-      nudgeEnabled: true,
-      cadence: 'off',
+      enabled: ma.enabled,
+      quietHours: ma.schedule?.quietHours ?? '23:00-08:00',
+      idleMinutes: ma.schedule?.idleMinutes ?? 25,
+      cooldownMinutes: ma.schedule?.cooldownMinutes ?? 180,
+      nudgeEnabled: ma.scopes?.nudgeEnabled !== false,
+      cadence: ma.scopes?.periodicReview ?? 'off',
     };
 
     const nowDate = svc.now();
@@ -626,35 +886,31 @@ export class AssistantDreamer {
     const nowIso = nowDate.toISOString();
     const state = await svc.home.readAssistantState();
 
-    // 1. 0-Token 闸门
-    if (!force) {
-      if (!pro.enabled) {
-        return { ok: true, skipped: true, reason: 'disabled' };
-      }
-      if (isWithinQuietHours(nowDate, pro.quietHours)) {
-        return { ok: true, skipped: true, reason: 'quiet_hours' };
-      }
-      if (state.lastDreamAt) {
-        const lastMs = Date.parse(state.lastDreamAt);
-        if (!Number.isNaN(lastMs) && (nowMs - lastMs) < (pro.cooldownMinutes || 180) * MINUTE_MS) {
-          return { ok: true, skipped: true, reason: 'cooldown' };
-        }
-      }
-      if (trigger === 'idle' || trigger === 'auto') {
-        const idleMs = nowMs - (typeof svc.getLastUserActivityAtMs === 'function' ? svc.getLastUserActivityAtMs() : nowMs);
-        const needIdleMs = (pro.idleMinutes || 25) * MINUTE_MS;
-        const lastDreamMs = state.lastDreamAt ? Date.parse(state.lastDreamAt) : Number.NaN;
-        const crossWindowFallback = !Number.isNaN(lastDreamMs) && (nowMs - lastDreamMs) >= 6 * HOUR_MS;
-        if (idleMs < needIdleMs && !crossWindowFallback) {
-          return { ok: true, skipped: true, reason: 'user_active' };
-        }
-      }
+    // 1. 0-Token 调度闸门（解耦 quietHours 与夜间整理）
+    const lastActivityMs = typeof svc.getLastUserActivityAtMs === 'function' ? svc.getLastUserActivityAtMs() : nowMs;
+    const gate = evaluateDreamScheduleGate({
+      memoryAutomation: ma,
+      state,
+      nowDate,
+      lastUserActivityAtMs: lastActivityMs,
+      trigger,
+      force,
+    });
+    if (!gate.shouldRun) {
+      return { ok: true, skipped: true, reason: gate.reason };
     }
 
-    // 2. 双水位增量采集（0-Token）
+    // 2. 预采集面板项目与全局路径
+    const home = await svc.panelHome().catch(() => null);
+    const pulseProjects = (home?.projects ?? []).filter((p) => p.adopted);
+    const pulseFingerprint = computePulseFingerprint(pulseProjects);
+    const pulseChanged = pulseProjects.length > 0 && pulseFingerprint !== state.lastPulseFingerprint;
+    const cadenceDue = isCadenceDue({ cadence: pro.cadence, lastCadenceAt: state.lastCadenceAt, nowDate });
+
+    const maxSess = Math.min(40, Math.max(3, Number(ma.budget?.maxSessionsPerRun) || 15));
     const sessionRes = await svc.recallAssistantMemory({
       mode: 'user_signals_since_cursor',
-      limit: 20,
+      limit: maxSess,
       advanceCursor: false,
     }).catch(() => ({
       newSessionCount: 0,
@@ -663,7 +919,7 @@ export class AssistantDreamer {
     }));
 
     const recallIndex = typeof svc.getRecallIndex === 'function' ? svc.getRecallIndex() : null;
-    const memRes = recallIndex
+    let memRes = recallIndex
       ? await recallIndex.collectMemoryDeltasSinceCursor({
         cursorMtimeMs: state.lastProcessedMemoryMtimeMs,
         maxMemoryDocs: 6,
@@ -683,38 +939,147 @@ export class AssistantDreamer {
         episodeItems: [],
       };
 
-    const home = await svc.panelHome().catch(() => null);
-    const pulseProjects = (home?.projects ?? []).filter((p) => p.adopted);
-    const pulseFingerprint = computePulseFingerprint(pulseProjects);
-    const pulseChanged = pulseProjects.length > 0 && pulseFingerprint !== state.lastPulseFingerprint;
-    const cadenceDue = isCadenceDue({ cadence: pro.cadence, lastCadenceAt: state.lastCadenceAt, nowDate });
+    // 3. 解析后台整理专用模型（独立可配：auxiliary / follow_assistant / profile / custom + nightlyOverride）
+    const resolvedDreamModel = await resolveDreamModelSlot({
+      settings,
+      isNightly: gate.isNightly,
+      getAuxiliaryModel: typeof svc.getAuxiliaryModel === 'function' ? () => svc.getAuxiliaryModel() : null,
+      sessions: svc.sessions,
+    });
+    const slot = resolvedDreamModel?.slot ?? null;
+    const llm = typeof svc.getLlm === 'function' ? svc.getLlm() : null;
 
-    const hasDelta = (sessionRes.newSessionCount || 0) > 0
-      || (memRes.memoryDeltaCount || 0) > 0
-      || (memRes.episodeDeltaCount || 0) > 0
-      || pulseChanged;
+    // 4. 阶段 A：业务项目 .memory/ 后台自动整理（内置每仓 0-Token 增量探测与 Git 安全状态机）
+    let workspaceResults = [];
+    const wantWorkspaceStage = ma.scopes?.workspaceMemory !== false && pulseProjects.length > 0;
+    if (wantWorkspaceStage && llm && slot?.provider && slot?.model) {
+      workspaceResults = await this.#workspaceDreamer.consolidateEligibleWorkspaces({
+        workspaces: pulseProjects,
+        memoryAutomation: ma,
+        slot,
+        llm,
+        nowDate,
+        ignoreDelta: Boolean(forceWorkspaces),
+        gitRunner,
+      });
+    }
+    const updatedWorkspaces = workspaceResults.filter((r) => r.status === 'updated');
+    const syncedPendingWorkspaces = workspaceResults.filter((r) => r.status === 'synced_pending');
 
-    if (!hasDelta && !cadenceDue && !ignoreDelta) {
-      return { ok: true, skipped: true, reason: 'no_delta' };
+    // 若阶段 A 更新了任意项目记忆，先刷新索引，确保阶段 B 个人助理立刻读到最新项目记忆！
+    if (updatedWorkspaces.length > 0 && recallIndex && typeof recallIndex.syncSources === 'function') {
+      await recallIndex.syncSources().catch(() => {});
+      memRes = await recallIndex.collectMemoryDeltasSinceCursor({
+        cursorMtimeMs: state.lastProcessedMemoryMtimeMs,
+        maxMemoryDocs: 6,
+        maxEpisodes: 6,
+      }).catch(() => memRes);
     }
 
-    // 3. 后台整理继续优先选用思考能力更强的模型（即使日常对话已放开自动选档案）
-    const resolvedModel = resolveEffectiveSessionModel({
-      modelRouting: settings.modelRouting,
-      isAssistant: true,
-      assistantSettings: settings.assistant,
-      preferThinkingFallback: true,
-    });
-    let slot = resolvedModel?.slot ?? null;
-    if ((!slot || !slot.provider || !slot.model) && svc.sessions && typeof svc.sessions.modelCatalog === 'function') {
-      const cat = await svc.sessions.modelCatalog().catch(() => null);
-      if (cat?.default?.provider && cat?.default?.model) {
-        slot = cat.default;
+    const wantAssistantStage = ma.scopes?.assistantMemory !== false;
+    const assistantDir = svc.home.effectiveAssistantPath(settings);
+    const globalMemoryRoot = svc.home.effectiveGlobalMemoryRoot(settings);
+    const personalGitMode = ma.gitSync?.personalMemoryMode ?? 'commit';
+    let personalPrep = null;
+    let personalGitSync = null;
+    if (wantAssistantStage) {
+      await svc.home.ensureSkeleton();
+      await migrateLegacyAssistantMemoryIfNeeded(assistantDir, { now: nowDate }).catch(() => {});
+      personalPrep = await prepareGitSyncBeforeWrite(globalMemoryRoot, {
+        mode: personalGitMode,
+        dirtyRepoPolicy: ma.gitSync?.dirtyRepoPolicy ?? 'commit_memory',
+        isMemoryOnlyRepo: true,
+        gitRunner,
+      });
+      if (personalPrep.pulled && recallIndex && typeof recallIndex.syncSources === 'function') {
+        await recallIndex.syncSources().catch(() => {});
       }
     }
 
-    const llm = typeof svc.getLlm === 'function' ? svc.getLlm() : null;
-    if (!llm || !slot?.provider || !slot?.model) {
+    const hasPendingPersonalSync = Boolean(
+      wantAssistantStage
+      && personalPrep?.isGitRepo
+      && (
+        (personalPrep.allowCommit
+          && (personalGitMode === 'commit' || personalGitMode === 'sync')
+          && (personalPrep.health?.dirtyPaths?.length ?? 0) > 0)
+        || (personalGitMode === 'sync'
+          && personalPrep.allowPush
+          && ((personalPrep.ahead || 0) > 0 || Boolean(personalPrep.rebased)))
+      ),
+    );
+
+    const hasAssistantDelta = (sessionRes.newSessionCount || 0) > 0
+      || (memRes.memoryDeltaCount || 0) > 0
+      || (memRes.episodeDeltaCount || 0) > 0
+      || pulseChanged
+      || updatedWorkspaces.length > 0;
+
+    const skipByNoDelta = ma.budget?.skipIfNoDelta !== false && !ignoreDelta;
+    if (!hasAssistantDelta && !cadenceDue && updatedWorkspaces.length === 0 && syncedPendingWorkspaces.length === 0 && !hasPendingPersonalSync && skipByNoDelta) {
+      if (ma.gitSync?.smartRepoSyncEnabled === true && (force || !gate.inQuietHours)) {
+        const smartRes = await this.runSmartGitSyncTick({ force, gitRunner }).catch(() => null);
+        if (smartRes?.dispatched) {
+          const smartSummary = `已拉起 Git 智能同步（${smartRes.repoCount} 个仓库）`;
+          const smartRecord = {
+            id: `dream-${nowMs}`,
+            at: nowIso,
+            trigger,
+            mode: gate.mode,
+            modelUsed: resolvedDreamModel?.label ?? (slot ? `${slot.provider}/${slot.model}` : null),
+            durationMs: Math.max(0, Date.now() - startedMs),
+            summary: smartSummary,
+            sessionCount: 0,
+            memoryDocCount: 0,
+            workspaces: smartRes.repos.slice(0, 8),
+            workspaceResults: workspaceResults.filter((r) => r.status !== 'no_delta' && r.status !== 'memory_not_enabled' && r.status !== 'disabled_by_policy').slice(0, 12),
+            personalGitSync: null,
+            smartRepoSync: {
+              dispatched: true,
+              sessionId: smartRes.sessionId,
+              repoCount: smartRes.repoCount,
+              repos: smartRes.repos,
+            },
+            activeUpdates: [],
+            knowledgeUpdates: [],
+            evidenceNotes: [],
+            journalBullets: [],
+            inboxItems: [],
+            staleMemoryNotes: [],
+            blindspotNotes: [],
+          };
+          await svc.home.writeAssistantState({
+            lastDreamAt: nowIso,
+            lastDreamStatus: 'ok',
+            lastDreamSummary: smartSummary,
+            recentDreams: [smartRecord, ...(state.recentDreams ?? [])].slice(0, 5),
+          }).catch(() => {});
+          return {
+            ok: true,
+            skipped: false,
+            trigger,
+            mode: gate.mode,
+            summary: smartSummary,
+            workspaceResults,
+            smartRepoSync: smartRecord.smartRepoSync,
+            record: smartRecord,
+          };
+        }
+      }
+      return {
+        ok: true,
+        skipped: true,
+        reason: 'no_delta',
+        mode: gate.mode,
+        workspaceResults,
+      };
+    }
+
+    const needAssistantLlm = wantAssistantStage
+      && (hasAssistantDelta || cadenceDue || ignoreDelta)
+      && (personalPrep ? personalPrep.allowWrite !== false : true);
+
+    if (needAssistantLlm && (!llm || !slot?.provider || !slot?.model)) {
       await svc.home.writeAssistantState({
         lastDreamAt: nowIso,
         lastDreamStatus: 'error:llm_unavailable',
@@ -728,9 +1093,8 @@ export class AssistantDreamer {
       };
     }
 
-    const assistantDir = svc.home.effectiveAssistantPath(settings);
-    await svc.home.ensureSkeleton();
-    await migrateLegacyAssistantMemoryIfNeeded(assistantDir, { now: nowDate }).catch(() => {});
+    // 5. 阶段 B：个人助理 4 层记忆整理 + 个人知识库（global-memory）安全 Git 同步
+
     const coreRaw = await readFile(path.join(assistantDir, '.memory', 'core.md'), 'utf8').catch(() => '');
     const activeRaw = await readFile(path.join(assistantDir, '.memory', 'active.md'), 'utf8').catch(() => '');
     const ownedActive = isOwnedAssistantLayerFile(activeRaw);
@@ -783,10 +1147,10 @@ export class AssistantDreamer {
       '2. 所有文字必须使用自然直白的日常语言，绝不使用内部术语或文件名代号。',
       '3. 严格基于本轮新增增量（sessionSignals / memoryDeltas / episodeDeltas）提炼新事实；若某字段无新内容或已被现状覆盖，必须输出空数组 []，绝不对旧状态换词复读。',
       '4. activeUpdates（0–5 项）：围绕用户正在推进的事更新进度、补齐新出现的明确事项或截止日期；若新增对话中提到明确时间节点或相对日期（如“明天上午”“下周三前”“月底续费”），请对照 inputPayload.now 换算为精确 YYYY-MM-DD 填入 due 字段；只有在本轮新增记录中有明确完成/取消证据时，才输出 op:"complete" 或 op:"cancel" 并附 reason（有对应既有事项时务必复用其 entryId）。字段：{ op: "upsert"|"complete"|"cancel", entryId?: string, title: string, status?: "active"|"waiting"|"delegated"|"paused", due?: "YYYY-MM-DD", project?: string, owner?: string, confidence?: "fact"|"observation"|"hypothesis", reason?: string }。',
-      '5. knowledgeUpdates（0–4 项）：提炼值得长期沉淀的新人物背景、专题结论或环境信息写入按需知识地图（严禁修改用户核心原则与底线）。若发现旧说法已被推翻，可带 supersedesText。字段：{ category: "people"|"topics"|"artifacts", slug?: string, title: string, summary?: string, content: string, confidence?: "fact"|"observation"|"hypothesis", expiresAt?: "YYYY-MM-DD", supersedesText?: string, reason?: string }。',
+      '5. knowledgeUpdates（0–4 项）：提炼值得长期沉淀的新人物背景、专题结论或环境信息写入按需知识地图（严禁修改用户核心原则与底线）。category 严格区分：people=人物，topics=技术专题/排障结论/长期经验，artifacts=仅限确实落盘保存的正式文档/报告成品（普通结论勿归入 artifacts）。若发现旧说法已被推翻，可带 supersedesText。字段：{ category: "people"|"topics"|"artifacts", slug?: string, title: string, summary?: string, content: string, confidence?: "fact"|"observation"|"hypothesis", expiresAt?: "YYYY-MM-DD", supersedesText?: string, reason?: string }。',
       '6. evidenceNotes（0–5 条，每条 ≤ 140 字）：记录值得留档的新进展、决策结论或踩坑教训（不要重复 recentEvidence 已有内容，不要写对账提醒）。',
       '7. blindspotCandidates（0–3 项，每项含 key/pattern/evidence）：仅当新增记录中出现新的独立习惯/踩坑证据时上报，语义一致时必须复用 existingBlindspots 的既有 key。',
-      '8. staleMemoryNotes（0–5 条，每条 ≤ 120 字）：列出当前仍成立的项目记忆滞后提醒（覆盖式当前快照，已对齐的不要再列）。',
+      '8. staleMemoryNotes（0–5 条，每条 ≤ 120 字）：仅列出当前仍成立且未被本轮自动修复的项目记忆滞后提醒；凡已列在 inputPayload.justUpdatedWorkspaces 中的项目本轮刚刚更新完毕，绝不要再重复报滞后。',
       '9. nudge：{ shouldNudge: boolean, severity: "low"|"high", title: string, summary: string, reason: string }；只有确有紧急期限风险或重大断线才给 high。',
     ].join('\n');
 
@@ -820,7 +1184,11 @@ export class AssistantDreamer {
       recentJournal: redactedRecentEvidence,
       existingInbox: await Promise.all(existingInbox.map((line) => svc.redactText(line, { maxChars: 140 }))),
       existingBlindspots,
-      previousStaleNotes: (state.latestStaleNotes ?? []).slice(0, 5),
+      justUpdatedWorkspaces: updatedWorkspaces.map((w) => w.workspaceName).filter(Boolean),
+      previousStaleNotes: (state.latestStaleNotes ?? [])
+        .map((n) => coerceDreamTextItem(n).trim())
+        .filter((n) => n && n !== '[object Object]')
+        .slice(0, 5),
       pulseProjects: pulseProjects.slice(0, 12).map((p) => ({
         id: p.id,
         title: p.title,
@@ -833,29 +1201,44 @@ export class AssistantDreamer {
       episodeDeltas: episodeSlices,
     };
 
-    let parsed;
-    try {
-      const res = await callRouterModel(llm, {
-        provider: slot.provider,
-        model: slot.model,
-        system: systemPrompt,
-        input: JSON.stringify(inputPayload, null, 2),
-        maxTokens: null,
-        timeoutMs: 90_000,
-      });
-      parsed = parseDreamJsonOutput(res.text);
-    } catch (err) {
-      await svc.home.writeAssistantState({
-        lastDreamAt: nowIso,
-        lastDreamStatus: `error:${err?.routerCode || 'dream_failed'}`,
-        lastDreamSummary: String(err?.message ?? err).slice(0, 160),
-      });
-      return {
-        ok: false,
-        skipped: false,
-        code: err?.routerCode || 'DREAM_FAILED',
-        message: String(err?.message ?? err),
-      };
+    const runAssistantLlm = needAssistantLlm;
+
+    let parsed = {
+      activeUpdates: [],
+      knowledgeUpdates: [],
+      evidenceNotes: [],
+      journalBullets: [],
+      inboxItems: [],
+      blindspotCandidates: [],
+      staleMemoryNotes: (state.latestStaleNotes ?? [])
+        .map((n) => coerceDreamTextItem(n).trim())
+        .filter((n) => n && n !== '[object Object]'),
+      nudge: null,
+    };
+    if (runAssistantLlm) {
+      try {
+        const res = await callRouterModel(llm, {
+          provider: slot.provider,
+          model: slot.model,
+          system: systemPrompt,
+          input: JSON.stringify(inputPayload, null, 2),
+          maxTokens: null,
+          timeoutMs: 90_000,
+        });
+        parsed = parseDreamJsonOutput(res.text);
+      } catch (err) {
+        await svc.home.writeAssistantState({
+          lastDreamAt: nowIso,
+          lastDreamStatus: `error:${err?.routerCode || 'dream_failed'}`,
+          lastDreamSummary: String(err?.message ?? err).slice(0, 160),
+        });
+        return {
+          ok: false,
+          skipped: false,
+          code: err?.routerCode || 'DREAM_FAILED',
+          message: String(err?.message ?? err),
+        };
+      }
     }
 
     // 4. 目标驱动 4 层记忆受控落盘（统一走 AssistantMemoryStore callerRole:'background'，自动守住核心原则保护、遗忘墓碑与密钥检测）
@@ -864,7 +1247,7 @@ export class AssistantDreamer {
     const appliedEvidenceNotes = [];
     const recentEvNorm = new Set(recentEvidence.map((x) => x.toLowerCase()));
 
-    if (svc.assistantMemory) {
+    if (runAssistantLlm && svc.assistantMemory) {
       for (const act of parsed.activeUpdates) {
         try {
           if (act.op === 'complete' || act.op === 'cancel') {
@@ -970,15 +1353,59 @@ export class AssistantDreamer {
     }
 
     // 兼容旧格式 journalBullets / inboxItems（若模型或测试仍返回旧字段，平滑写入且不重复）
-    const journalRes = await appendJournalBullets(assistantDir, nowDate, parsed.journalBullets);
-    const inboxRes = await svc.appendAssistantPausedIdeas(parsed.inboxItems, { source: 'dream' });
+    const journalRes = runAssistantLlm
+      ? await appendJournalBullets(assistantDir, nowDate, parsed.journalBullets)
+      : { appended: 0, addedItems: [], file: null };
+    const inboxRes = runAssistantLlm
+      ? await svc.appendAssistantPausedIdeas(parsed.inboxItems, { source: 'dream' })
+      : { appended: 0, addedItems: [] };
     const nextCandidates = mergeBlindspotCandidates(state.blindspotCandidates, parsed.blindspotCandidates, nowIso);
+
+    // 个人知识库（global-memory）安全 Git 同步收尾（全仓逐文件密钥安检，绝不因历史未提交记忆卡死）
+    if (wantAssistantStage && personalPrep && personalPrep.isGitRepo) {
+      const stageRelPaths = await collectSafeGlobalMemoryStagePaths(globalMemoryRoot, { gitRunner });
+      personalGitSync = await finalizeGitSyncAfterWrite(globalMemoryRoot, {
+        prep: personalPrep,
+        pathsToStage: stageRelPaths,
+        excludeEpisodesOnPush: false,
+        commitMessagePrefix: ma.gitSync?.commitMessagePrefix || 'chore(memory):',
+        summary: `personal memory (${formatDateYmd(nowDate)})`,
+        gitRunner,
+      });
+    } else if (wantAssistantStage && personalPrep) {
+      personalGitSync = {
+        mode: personalGitMode,
+        status: personalPrep.action || 'non_git',
+        pulled: false,
+        committed: false,
+        pushed: false,
+        commitHash: null,
+        reason: personalPrep.reason || null,
+      };
+    }
+
+    // 若开启「Git 仓库智能同步（由 AI 综合处理）」，在记忆整理后顺手扫描所有已接管仓的未提交/远端提交/分叉，拉起助理会话综合处理
+    let smartRepoSync = null;
+    if (ma.gitSync?.smartRepoSyncEnabled === true && (force || !gate.inQuietHours)) {
+      const smartRes = await this.runSmartGitSyncTick({ force, gitRunner }).catch(() => null);
+      if (smartRes?.dispatched) {
+        smartRepoSync = {
+          dispatched: true,
+          sessionId: smartRes.sessionId,
+          repoCount: smartRes.repoCount,
+          repos: smartRes.repos,
+        };
+      }
+    }
 
     const nextSessionCursor = Math.max(state.lastProcessedSessionAt, Number(sessionRes.maxUpdatedAtMs || 0));
     const nextMemCursor = Math.max(state.lastProcessedMemoryMtimeMs, Number(memRes.maxMemoryMtimeMs || 0));
     const memDocCount = (memRes.memoryDeltaCount || 0) + (memRes.episodeDeltaCount || 0);
     const staleCount = parsed.staleMemoryNotes.length;
     const summaryParts = [];
+    if (updatedWorkspaces.length > 0) summaryParts.push(`更新 ${updatedWorkspaces.length} 个项目记忆`);
+    if (syncedPendingWorkspaces.length > 0) summaryParts.push(`补推 ${syncedPendingWorkspaces.length} 个项目同步`);
+    if (smartRepoSync?.dispatched) summaryParts.push(`拉起 ${smartRepoSync.repoCount} 个仓库智能同步`);
     if (appliedActiveSummaries.length > 0) summaryParts.push(`更新 ${appliedActiveSummaries.length} 件活跃事项`);
     if (appliedKnowledgeSummaries.length > 0) summaryParts.push(`刷新 ${appliedKnowledgeSummaries.length} 份知识卡片`);
     if (appliedEvidenceNotes.length > 0) summaryParts.push(`新增 ${appliedEvidenceNotes.length} 条进展记录`);
@@ -989,20 +1416,28 @@ export class AssistantDreamer {
     const summaryText = `${actionSummary}（参考 ${sessionRes.newSessionCount || 0} 场对话、${memDocCount} 份项目记忆）`;
 
     const refWorkspaces = [...new Set([
+      ...updatedWorkspaces.map((w) => w.workspaceName).filter(Boolean),
       ...(sessionRes.signals ?? []).map((s) => s?.workspaceName).filter(Boolean),
       ...(memRes.memoryItems ?? []).map((m) => m?.workspaceName).filter(Boolean),
       ...(memRes.episodeItems ?? []).map((e) => e?.workspaceName).filter(Boolean),
     ])].slice(0, 8);
     const addedJournalBullets = Array.isArray(journalRes.addedItems) ? journalRes.addedItems : [];
     const addedInboxItems = Array.isArray(inboxRes.addedItems) ? inboxRes.addedItems : [];
+    const durationMs = Math.max(0, Date.now() - startedMs);
     const dreamRecord = {
       id: `dream-${nowMs}`,
       at: nowIso,
       trigger,
+      mode: gate.mode,
+      modelUsed: resolvedDreamModel?.label ?? (slot ? `${slot.provider}/${slot.model}` : null),
+      durationMs,
       summary: summaryText,
       sessionCount: sessionRes.newSessionCount || 0,
       memoryDocCount: memDocCount,
       workspaces: refWorkspaces,
+      workspaceResults: workspaceResults.filter((r) => r.status !== 'no_delta' && r.status !== 'memory_not_enabled' && r.status !== 'disabled_by_policy').slice(0, 12),
+      personalGitSync,
+      smartRepoSync,
       activeUpdates: appliedActiveSummaries.slice(0, 6),
       knowledgeUpdates: appliedKnowledgeSummaries.slice(0, 5),
       evidenceNotes: appliedEvidenceNotes.slice(0, 5),
@@ -1020,6 +1455,8 @@ export class AssistantDreamer {
       lastDreamAt: nowIso,
       lastDreamStatus: 'ok',
       lastDreamSummary: summaryText,
+      ...(gate.isNightly && gate.nightlyDateKey ? { lastNightlyDate: gate.nightlyDateKey, lastNightlyAt: nowIso } : {}),
+      ...(personalGitSync ? { lastPersonalGitSync: personalGitSync } : {}),
       recentDreams: nextRecentDreams,
       latestStaleNotes: parsed.staleMemoryNotes,
       blindspotCandidates: nextCandidates,
@@ -1032,12 +1469,12 @@ export class AssistantDreamer {
     // 重新读取最新的 active.md 供下方期限提醒检测使用
     const latestActiveRaw = await readFile(path.join(assistantDir, '.memory', 'active.md'), 'utf8').catch(() => activeRaw);
 
-    // 5. 第二层：到期事项改由 0-Token 独立提醒引擎推送（不再默认自动新建 AI 对话烧 Token）；
-    //    仅当显式开启周期复盘（weekly/daily）或显式传入 allowNudge: true 时才创建主动会话。
+    // 5. 第二层：到期事项改由 0-Token 独立提醒引擎推送（遵守免打扰，夜间整理绝不发声打扰睡觉）；
     if (svc.assistantNotifier && typeof svc.assistantNotifier.scanDueItems === 'function') {
-      await svc.assistantNotifier.scanDueItems({ trigger, force: false }).catch(() => {});
+      await svc.assistantNotifier.scanDueItems({ trigger: gate.inQuietHours ? 'auto' : trigger, force: false }).catch(() => {});
     }
 
+    const allowNoisyOutput = !gate.inQuietHours || force;
     const explicitSessionNudge = allowNudge === true;
     const effectiveAllowCadence = allowNudge !== null ? Boolean(allowNudge) : !force;
     const hardSignals = detectHardNudgeSignals({
@@ -1053,11 +1490,12 @@ export class AssistantDreamer {
       ? (!Number.isNaN(Date.parse(state.lastNudgeAt)) && (nowMs - Date.parse(state.lastNudgeAt)) < DAY_MS)
       : false;
     const llmHighNudge = parsed.nudge?.shouldNudge === true && parsed.nudge?.severity === 'high';
-    const shouldSendNudge = explicitSessionNudge
+    const shouldSendNudge = allowNoisyOutput
+      && explicitSessionNudge
       && pro.nudgeEnabled !== false
       && !nudgeCoolingDown
       && (freshHardSignals.length > 0 || llmHighNudge);
-    const shouldSendCadence = effectiveAllowCadence && cadenceDue;
+    const shouldSendCadence = allowNoisyOutput && effectiveAllowCadence && cadenceDue;
 
     let nudgeSessionId = null;
     if (shouldSendNudge || shouldSendCadence) {
@@ -1099,7 +1537,7 @@ export class AssistantDreamer {
     }
 
     let prepSessionId = null;
-    if (!force && !nudgeSessionId) {
+    if (!force && !nudgeSessionId && !gate.inQuietHours && ma.scopes?.inboxPrep !== false) {
       const prepRes = await this.runInboxPrepTick({ force: false }).catch(() => null);
       if (prepRes && !prepRes.skipped && prepRes.sessionId) {
         prepSessionId = prepRes.sessionId;
@@ -1110,7 +1548,14 @@ export class AssistantDreamer {
       ok: true,
       skipped: false,
       trigger,
+      mode: gate.mode,
+      modelUsed: dreamRecord.modelUsed,
+      durationMs,
       summary: summaryText,
+      workspaceUpdatedCount: updatedWorkspaces.length,
+      workspaceResults,
+      personalGitSync,
+      smartRepoSync,
       activeUpdatedCount: appliedActiveSummaries.length,
       knowledgeUpdatedCount: appliedKnowledgeSummaries.length,
       evidenceAppended: appliedEvidenceNotes.length,
@@ -1126,9 +1571,89 @@ export class AssistantDreamer {
     };
   }
 
+  /**
+   * 0-Token 扫描所有已接管项目与个人知识库的 Git 状态（未提交 / 远端新提交 / 分叉），
+   * 存在待处理项时拉起一个正常个人助理会话由 AI 综合判断并一体化同步（代码 + 文档 + .memory/）。
+   */
+  async runSmartGitSyncTick({ force = false, gitRunner = defaultGitSyncRunner } = {}) {
+    const svc = this.#service;
+    const settings = await svc.home.readSettings();
+    const ma = settings.memoryAutomation ?? {};
+    const nowDate = svc.now();
+    const nowMs = nowDate.getTime();
+    const nowIso = nowDate.toISOString();
+    const state = await svc.home.readAssistantState();
+
+    if (!force) {
+      if (ma.gitSync?.smartRepoSyncEnabled !== true) {
+        return { ok: true, skipped: true, reason: 'disabled', items: [] };
+      }
+      const quietHours = ma.schedule?.quietHours ?? settings.assistant?.proactivity?.quietHours ?? '23:00-08:00';
+      if (isWithinQuietHours(nowDate, quietHours)) {
+        return { ok: true, skipped: true, reason: 'quiet_hours', items: [] };
+      }
+    }
+
+    const home = await svc.panelHome().catch(() => null);
+    const adopted = (home?.projects ?? []).filter((p) => p && p.adopted && p.path);
+    const targets = adopted.map((p) => ({ id: p.id, title: p.title, path: p.path }));
+    const globalMemoryRoot = svc.home.effectiveGlobalMemoryRoot(settings);
+    if (globalMemoryRoot && existsSync(path.join(globalMemoryRoot, '.git'))) {
+      targets.push({ id: '__global_memory__', title: 'global-memory', path: globalMemoryRoot });
+    }
+
+    const { items, fingerprint } = await scanWorkspacesGitSyncNeeds(targets, {
+      fetchRemote: true,
+      gitRunner,
+    });
+    if (items.length === 0) {
+      return { ok: true, skipped: true, reason: 'all_repos_synced', items: [] };
+    }
+
+    if (!force && state.lastSmartSyncFingerprint && state.lastSmartSyncFingerprint === fingerprint && state.lastSmartSyncAt) {
+      const prevMs = Date.parse(state.lastSmartSyncAt);
+      if (!Number.isNaN(prevMs) && (nowMs - prevMs) < 6 * HOUR_MS) {
+        return { ok: true, skipped: true, reason: 'cooldown', items };
+      }
+    }
+
+    const prompt = buildSmartGitSyncPrompt(items);
+    const launched = await svc.launchSession({
+      useAssistant: true,
+      text: prompt,
+      draftOnly: false,
+    });
+    const sessionId = launched?.sessionId ?? null;
+    if (sessionId && svc.sessions && typeof svc.sessions.rename === 'function') {
+      await svc.sessions.rename({
+        sessionId,
+        title: `🔄 Git 智能同步（${items.length} 个仓库）`,
+      }).catch(() => {});
+    }
+
+    await svc.home.writeAssistantState({
+      lastSmartSyncAt: nowIso,
+      lastSmartSyncFingerprint: fingerprint,
+      lastSmartSyncSessionId: sessionId,
+    }).catch(() => {});
+
+    return {
+      ok: true,
+      skipped: false,
+      dispatched: Boolean(sessionId),
+      sessionId,
+      workspaceId: launched?.workspaceId ?? null,
+      workspaceName: launched?.workspaceName ?? '',
+      repoCount: items.length,
+      repos: items.map((i) => i.name),
+      items,
+    };
+  }
+
   async runInboxPrepTick({ force = false } = {}) {
     const svc = this.#service;
     const settings = await svc.home.readSettings();
+    const ma = settings.memoryAutomation ?? null;
     const pro = settings.assistant?.proactivity ?? { enabled: false, quietHours: '23:00-08:00' };
     const nowDate = svc.now();
     const nowMs = nowDate.getTime();
@@ -1142,7 +1667,7 @@ export class AssistantDreamer {
     }
 
     if (!force) {
-      if (!pro.enabled) {
+      if (!pro.enabled || ma?.scopes?.inboxPrep === false) {
         return { ok: true, skipped: true, reason: 'disabled' };
       }
       if (isWithinQuietHours(nowDate, pro.quietHours)) {

@@ -101,6 +101,29 @@ test('parseDreamJsonOutput: 容错提取并强制条数上限', () => {
   assert.equal(parsed.nudge.severity, 'high');
 });
 
+test('parseDreamJsonOutput: 兼容模型返回对象形式的 evidenceNotes / staleMemoryNotes，不产生 [object Object]', () => {
+  const raw = JSON.stringify({
+    evidenceNotes: [
+      { project: 'dsh-superagent-fleet', note: '修复自动变基与脏仓隔离提交' },
+      { summary: '个人知识库补齐同步' },
+      '[object Object]',
+    ],
+    staleMemoryNotes: [
+      { project: 'video_aiflow', reason: '远端有分叉待同步' },
+      { title: 'blog_aiflow 待确认' },
+    ],
+  });
+  const parsed = parseDreamJsonOutput(raw);
+  assert.deepEqual(parsed.evidenceNotes, [
+    'dsh-superagent-fleet：修复自动变基与脏仓隔离提交',
+    '个人知识库补齐同步',
+  ]);
+  assert.deepEqual(parsed.staleMemoryNotes, [
+    'video_aiflow：远端有分叉待同步',
+    'blog_aiflow 待确认',
+  ]);
+});
+
 test('detectHardNudgeSignals & filterFreshHardNudgeSignals: 仅检测 active.md 真实到期期限并按指纹 7 天去重', () => {
   const nowMs = new Date(2026, 11, 16, 12, 0, 0).getTime();
   const activeText = [

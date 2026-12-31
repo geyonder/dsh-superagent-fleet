@@ -1,6 +1,6 @@
-# 命令、工具、接口与开发手册（`v0.16.0`）
+# 命令、工具、接口与开发手册（`v0.16.1`）
 
-本文汇总 **DSH轻舰队（Superagent Fleet `v0.16.0` · DSH `0.4.0+` 原生版）** 的 2 条斜杠命令、25 个模型工具、63 条 HTTP 接口、控制目录存储结构、插件包核心架构、常见问题排查以及本地测试命令。
+本文汇总 **DSH轻舰队（Superagent Fleet `v0.16.1` · DSH `0.4.0+` 原生版）** 的 2 条斜杠命令、25 个模型工具、65 条 HTTP 接口、控制目录存储结构、插件包核心架构、常见问题排查以及本地测试命令。
 
 ---
 
@@ -42,7 +42,7 @@
 
 ---
 
-## 3. HTTP 接口总览（`/api/superagent-fleet/*`，共 63 条）
+## 3. HTTP 接口总览（`/api/superagent-fleet/*`，共 65 条）
 
 | 分组 | 方法与路径 | 用途 |
 | --- | --- | --- |
@@ -51,7 +51,7 @@
 | **初始化与工作区** | `GET /bootstrap/preview`、`POST /bootstrap/confirm`、`POST /bootstrap`、`GET /discovered`、`POST /workspaces/adopt-preview`、`POST /workspaces/adopt`、`POST /workspaces/unadopt`、`POST /workspaces/routing` | 首次路径确认与初始化、工作区发现、接管/取消接管与工作区路由配置更新 |
 | **项目记忆与名片** | `POST /workspaces/memory-preview`、`POST /workspaces/memory-init`、`POST /workspaces/profile-refresh`、`POST /workspace/dream` | `.memory/` 预览与开启、从 README 刷新名片、工作区受控 `chore(memory)` 整理 |
 | **设置** | `GET /settings`、`POST /settings` | 读写 `defaultHomeScreen`、`routingRules`、`modelRouting`、`assistant`（思考模型 `model`、`recall`、`proactivity` 静默整理/免打扰/节拍器与 `notifications` 桌面通知/三类提醒/可选 Webhook）、`ignoredWorkspacePaths`、`sensitivePaths` |
-| **个人助理 4 层记忆、整理、委托与提醒** | `GET /assistant/status`、`GET /assistant/memory`、`POST /assistant/memory/write`、`POST /assistant/memory/forget`、`GET /assistant/memory/forgotten`、`POST /assistant/memory/unforget`、`POST /assistant/recall`、`POST /assistant/dream`、`POST /assistant/prep`、`GET /assistant/delegations`、`POST /assistant/delegate`、`GET /assistant/notifications`、`POST /assistant/notifications/{scan,action,test}` | 读取助理状态与 `recentDreams`；读写、保存成品、全链路遗忘与查看/解除遗忘墓碑；统一召回；目标驱动静默整理；查询/触发只读跨项目委托；查询、0-Token 巡检、处理（推迟/完成/忽略）与测试 Web 桌面通知/Webhook 提醒 |
+| **个人助理 4 层记忆、整理、委托与提醒** | `GET /assistant/status`、`GET /assistant/memory`、`POST /assistant/memory/write`、`POST /assistant/memory/forget`、`GET /assistant/memory/forgotten`、`POST /assistant/memory/unforget`、`POST /assistant/recall`、`POST /assistant/dream`、`POST /assistant/dream/rollback`、`POST /git/smart-sync`、`POST /assistant/prep`、`GET /assistant/delegations`、`POST /assistant/delegate`、`GET /assistant/notifications`、`POST /assistant/notifications/{scan,action,test}` | 读取助理状态与 `recentDreams`；读写、保存成品、全链路遗忘与查看/解除遗忘墓碑；统一召回；目标驱动静默整理与一键回退；AI 智能 Git 仓库同步；查询/触发只读跨项目委托；查询、0-Token 巡检、处理（推迟/完成/忽略）与测试 Web 桌面通知/Webhook 提醒 |
 | **目录型 Bot 与记忆** | `GET /fleet-bots`、`GET /fleet-bot/read`、`POST /fleet-bots/create`、`POST /fleet-bot/update`、`GET /fleet-bot/memory`、`GET /fleet-bot/context`、`POST /fleet-bot/memory/{add,revoke,unrevoke,update,delete}` | Bot CRUD、L0/单文档按需只读、名片更新、记忆只读预览、条目增删改与撤回/恢复 |
 | **提案、整理与文档收编** | `GET /fleet-bot/memory-patches`、`POST /fleet-bot/memory-patch/{apply,reject}`、`POST /fleet-bot/dream`、`POST /fleet-bot/ingest` | 记忆提案审批、专家目录记忆整理、零散 Markdown 文档收编 |
 | **Bot 直聊与建 Bot 提案** | `GET /fleet-bot/chat`、`POST /fleet-bot/chat/ensure`、`GET /fleet-bot/create-proposals`、`POST /fleet-bot/create/{confirm,reject}` | 打开专家或项目直聊会话、建 Bot 提案确认与拒绝 |
@@ -74,7 +74,7 @@
 
 ---
 
-## 5. 插件包核心架构（`v0.16.0`，源码维护者视角）
+## 5. 插件包核心架构（`v0.16.1`，源码维护者视角）
 
 | 文件 | 职责 |
 | --- | --- |
@@ -83,7 +83,9 @@
 | `host/assistant-memory.js` | 个人助理 4 层记忆引擎：`core.md` / `active.md` / `{people,topics,artifacts}/` / `evidence/YYYY-MM.md` 读写、`saveArtifact` 成品落盘与目录登记、旧 4 文件无损迁移与回退读、核心原则保护、新旧取代、到期字段、`AssistantForgottenStore` 遗忘墓碑拦截（含后台防复活与成品联动清理）与 `<= 2400` 字符瘦身首轮底牌 |
 | `host/assistant-delegation.js` | 跨项目只读委托与结果回收引擎：`AssistantDelegationManager`（已接管项目校验、纯文件/搜索只读白名单与敏感路径守卫、并发与超时硬限、DSH `0.3.0` `ctx.subagents` 同步/异步执行、脱敏成品落盘、`active.md` 状态回收与异步完成通知触发） |
 | `host/assistant-notifier.js` | 统一 0-Token Web 提醒与可选 Webhook 推送引擎：`AssistantNotifier`（独立 `active.md` 到期巡检解耦 `no_delta`、异步只读委托完成提醒、跨项目会话 `waiting`/`done` 状态跳变观测、去重指纹、一键推迟改写 `active.md`/标为完成归档/忽略，以及自动识别 Bark/ntfy/飞书/企微/钉钉/通用 JSON 的零依赖 `fetch` Webhook 脱敏推送） |
-| `host/assistant-dreamer.js` | 目标驱动后台静默整理引擎：`isWithinQuietHours`、`sliceEpisodeForDream`（双段式 `≤ 2KB` 抽金切片）、`computePulseFingerprint`、`parseDreamJsonOutput`、`detectHardNudgeSignals`（仅盯 `active.md` 真实期限）、`isCadenceDue`、`parsePendingPrepItems`、`AssistantDreamer`（0-Token 双水位闸门 + `prepareCall` 目标驱动提纯 + 经 `AssistantMemoryStore(callerRole:'background')` 受控更新活跃事项/知识地图/证据） |
+| `host/assistant-dreamer.js` | 目标驱动后台静默整理与两阶段调度引擎：`isWithinQuietHours`、`sliceEpisodeForDream`（双段式 `≤ 2KB` 抽金切片）、`computePulseFingerprint`、`parseDreamJsonOutput`、`detectHardNudgeSignals`（仅盯 `active.md` 真实期限）、`isCadenceDue`、`parsePendingPrepItems`、`AssistantDreamer`（白天空闲/夜间深度/唤醒补跑、阶段 A 项目记忆 → 阶段 B 个人助理、`runSmartGitSyncTick` 与回退） |
+| `host/workspace-dreamer.js` | 项目 `.memory/` 自动整理引擎：跨会话增量提取、安全写回 `NOW.md` / `decisions.md` / `episodes/` 与对象条目序列化去重 |
+| `host/git-memory-sync.js` | 多设备 Git 记忆安全同步引擎：`off`/`commit`/`sync` 模式、密钥拦截、`episodes/` 推远端排除、分叉无冲突自动变基（冲突即 abort）、业务脏仓 `--only` 隔离提交、回滚与 `scanWorkspacesGitSyncNeeds` / `buildSmartGitSyncPrompt` |
 | `host/recall-index.js` | 统一跨源情景回忆引擎：`FleetRecallIndex`（`ctx.sessionQuery` 冷读 + 懒加载 `node:sqlite` FTS5 CJK Bigram/`LIKE` 兜底、索引 `.memory/` 与 `artifacts/` 成品、去重已迁移旧文件与遗忘清理、`search` / `buildBootstrapDigest` / `buildUserSignalsSinceCursor` / `collectMemoryDeltasSinceCursor`） |
 | `host/bot-mentions.js` | `@Bot` 召唤协议：`formatBotMention`、`parseBotMentions`、`SessionBotGrantStore` 与 `createBotPreStepHandler` |
 | `host/llm-router.js` | 快速模型路由引擎：`resolveLlm`、`callRouterModel`、`buildRouterSystemPrompt`（二元路由：具体项目 vs 个人助理）、`parseRouterOutput`、`RouteCache`（LRU/TTL/single-flight）、`RouteLog`（纠偏日志） |
@@ -94,7 +96,7 @@
 | `host/service-shared.js` | 错误类型、原子写、运行时阻塞提问提取、全局辅助函数 |
 | `host/workspace-memory.js` | `.memory/PROTOCOL.md`、引导指针、`renderBotL0Pointer`、`readBotDirectoryDoc`、`.memory/NOW.md` 摘要解析与 `chore(memory)` 整理 |
 | `host/home.js` / `templates.js` | `FleetHome`（`settings.json`、`assistant-state.json`、`AGENTS.md` v16、助理规则 v6）、默认模板骨架 |
-| `host/routes.js` / `commands.js` / `tools.js` | `/api/superagent-fleet/*` 63 条路由、2 条斜杠命令、25 个模型工具 |
+| `host/routes.js` / `commands.js` / `tools.js` | `/api/superagent-fleet/*` 65 条路由、2 条斜杠命令、25 个模型工具 |
 | `client.js` + `locale/{zh,en}.json` | 单文件无构建前端面板（二元 `OmniLauncher`、单行轻提醒条、浏览器原生 `Notification` API 与标签页未读标题、模型档案画廊、个人助理思考模型/后台静默整理/桌面通知与可选 Webhook 设置、`@` 置顶级联菜单、`conversation.hero.options` 空白页徽标与三处严格对齐词典） |
 
 ### 架构约束
@@ -121,10 +123,10 @@
 > 插件代码在 `package/`，无第三方运行时依赖；`package/client.js` 为单文件无构建，词典键位须与 `package/locale/{zh,en}.json` 保持同步。Node 24 下务必进入 `package/` 目录执行 `npm test`（不要直接向 `node --test` 传裸目录名）。
 
 ```bash
-# 1. 插件单元与集成测试（当前 154 项）
+# 1. 插件单元与集成测试（当前 179 项）
 cd package && npm test
 
-# 2. DSH 底层接口回归探针（当前 31 项，含无值守 approval/policy='never' 与只读委托探针）
+# 2. DSH 底层接口回归探针（当前 34 项，含 DSH 0.4.0 能力与只读委托探针）
 node --test spikes/assistant-bg/*.test.mjs spikes/registry/registry.test.mjs spikes/projection/*.test.mjs spikes/session/session-api.test.mjs
 
 # 3. 打包静态契约与无依赖宿主冒烟

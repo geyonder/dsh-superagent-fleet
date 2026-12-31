@@ -20,14 +20,18 @@ import {
   AGENTS_DOC_VERSION,
   ASSISTANT_AGENTS_DOC_VERSION,
   LEGACY_TIER_TO_PROFILE,
+  MEMORY_AUTOMATION_PRESETS,
   PROFILE_TO_LEGACY_TIER,
   detectSecret,
   normalizeAssistantSettings,
+  normalizeMemoryAutomation,
   normalizeRoutingRules,
   normalizeModelRouting,
   normalizeModelSlot,
   normalizeTagList,
+  syncProactivityFromMemoryAutomation,
 } from './home.js';
+import { rollbackGitMemoryCommit } from './git-memory-sync.js';
 import { RedactionRules } from './redaction.js';
 import {
   routerAgentsDoc,
@@ -730,6 +734,7 @@ export class SuperagentFleetService {
   async listDiscoveredWorkspaces() {
     const settings = await this.home.readSettings();
     const bots = await this.home.listBots().catch(() => []);
+    const wsConsolidation = await this.home.readWorkspaceConsolidationState().catch(() => ({ workspaces: {} }));
     const projectBotByWsId = new Map();
     const botById = new Map();
     for (const b of bots) {
@@ -752,6 +757,12 @@ export class SuperagentFleetService {
         const wsRouting = settings.modelRouting?.workspaceRouting?.[ws.id] ?? null;
         const wsTier = settings.modelRouting?.workspaceTiers?.[ws.id] ?? null;
         const wsModel = settings.modelRouting?.workspaceModels?.[ws.id] ?? null;
+        const memPol = settings.memoryAutomation?.workspacePolicies?.[ws.id] ?? {
+          automation: 'inherit',
+          gitSyncMode: 'inherit',
+          excludeEpisodesOnPush: 'inherit',
+        };
+        const consState = wsConsolidation.workspaces?.[ws.id] ?? null;
         items.push({
           id: ws.id,
           path: wsPath,
@@ -770,6 +781,8 @@ export class SuperagentFleetService {
           routingTopics: Array.isArray(wsRouting?.topics) ? wsRouting.topics : [],
           routingTier: wsTier,
           routingModel: wsModel,
+          memoryPolicy: memPol,
+          consolidationState: consState,
         });
       }
     }
@@ -1118,7 +1131,7 @@ export class SuperagentFleetService {
     };
   }
 
-  async updateWorkspaceRouting({ workspaceId, routingProfile, aliases, topics, tier, workspaceModel } = {}) {
+  async updateWorkspaceRouting({ workspaceId, routingProfile, aliases, topics, tier, workspaceModel, memoryPolicy } = {}) {
     if (typeof workspaceId !== 'string' || workspaceId === '') {
       throw new FleetServiceError('INVALID_INPUT', 'workspaceId is required');
     }
@@ -1220,7 +1233,31 @@ export class SuperagentFleetService {
       }
     }
 
-    const saved = await this.home.writeSettings({ ...current, modelRouting: nextMr });
+    let nextMemoryAutomation = current.memoryAutomation;
+    if (memoryPolicy !== undefined) {
+      const nextPolicies = { ...(current.memoryAutomation?.workspacePolicies ?? {}) };
+      if (memoryPolicy === null) {
+        delete nextPolicies[workspaceId];
+      } else if (typeof memoryPolicy === 'object' && !Array.isArray(memoryPolicy)) {
+        nextPolicies[workspaceId] = {
+          ...(nextPolicies[workspaceId] ?? {}),
+          ...memoryPolicy,
+        };
+      } else {
+        throw new FleetServiceError('INVALID_INPUT', 'memoryPolicy must be an object or null');
+      }
+      nextMemoryAutomation = normalizeMemoryAutomation(
+        { ...(current.memoryAutomation ?? {}), workspacePolicies: nextPolicies },
+        current.assistant?.proactivity,
+        nextMr.profiles,
+      );
+    }
+
+    const saved = await this.home.writeSettings({
+      ...current,
+      modelRouting: nextMr,
+      memoryAutomation: nextMemoryAutomation,
+    });
     this.#routeCache.clear();
     await this.refreshRouterDirectoryCache();
     return {
@@ -1231,6 +1268,11 @@ export class SuperagentFleetService {
       topics: nextTopics,
       tier: saved.modelRouting.workspaceTiers[workspaceId] ?? null,
       workspaceModel: saved.modelRouting.workspaceModels[workspaceId] ?? null,
+      memoryPolicy: saved.memoryAutomation?.workspacePolicies?.[workspaceId] ?? {
+        automation: 'inherit',
+        gitSyncMode: 'inherit',
+        excludeEpisodesOnPush: 'inherit',
+      },
     };
   }
 
@@ -1252,7 +1294,7 @@ export class SuperagentFleetService {
     };
   }
 
-  async updateSettings({ defaultHomeScreen, adoptedWorkspaces, ignoredWorkspacePaths, sensitivePaths, routingRules, modelRouting, assistant } = {}) {
+  async updateSettings({ defaultHomeScreen, adoptedWorkspaces, ignoredWorkspacePaths, sensitivePaths, routingRules, modelRouting, assistant, memoryAutomation } = {}) {
     const current = await this.home.readSettings();
     const next = { ...current };
     if (defaultHomeScreen !== undefined) {
@@ -1290,6 +1332,7 @@ export class SuperagentFleetService {
       }
       next.modelRouting = normalizeModelRouting(modelRouting);
       next.assistant = normalizeAssistantSettings(next.assistant, next.modelRouting.profiles);
+      next.memoryAutomation = normalizeMemoryAutomation(next.memoryAutomation, next.assistant.proactivity, next.modelRouting.profiles);
       routingChanged = true;
     }
     if (assistant !== undefined) {
@@ -1304,6 +1347,50 @@ export class SuperagentFleetService {
         ...(assistant.notifications !== undefined ? { notifications: { ...(current.assistant?.notifications ?? {}), ...(assistant.notifications ?? {}) } } : {}),
       };
       next.assistant = normalizeAssistantSettings(mergedAssistant, next.modelRouting.profiles);
+      // 若调用方仅传了旧版 assistant.proactivity 而未传 memoryAutomation，则同步镜像到 memoryAutomation
+      if (assistant.proactivity !== undefined && memoryAutomation === undefined) {
+        const curMa = next.memoryAutomation ?? current.memoryAutomation ?? {};
+        const proPatch = assistant.proactivity;
+        next.memoryAutomation = normalizeMemoryAutomation({
+          ...curMa,
+          ...(proPatch.enabled !== undefined ? { enabled: proPatch.enabled === true } : {}),
+          schedule: {
+            ...(curMa.schedule ?? {}),
+            ...(proPatch.quietHours !== undefined ? { quietHours: proPatch.quietHours } : {}),
+            ...(proPatch.idleMinutes !== undefined ? { idleMinutes: proPatch.idleMinutes } : {}),
+            ...(proPatch.cooldownMinutes !== undefined ? { cooldownMinutes: proPatch.cooldownMinutes } : {}),
+          },
+          scopes: {
+            ...(curMa.scopes ?? {}),
+            ...(proPatch.cadence !== undefined ? { periodicReview: proPatch.cadence } : {}),
+            ...(proPatch.nudgeEnabled !== undefined ? { nudgeEnabled: proPatch.nudgeEnabled !== false } : {}),
+          },
+        }, next.assistant.proactivity, next.modelRouting.profiles);
+      }
+      routingChanged = true;
+    }
+    if (memoryAutomation !== undefined) {
+      if (typeof memoryAutomation !== 'object' || memoryAutomation === null || Array.isArray(memoryAutomation)) {
+        throw new FleetServiceError('INVALID_INPUT', 'memoryAutomation must be an object');
+      }
+      const curMa = next.memoryAutomation ?? current.memoryAutomation ?? {};
+      const mergedMa = {
+        ...curMa,
+        ...memoryAutomation,
+        ...(memoryAutomation.model !== undefined ? { model: { ...(curMa.model ?? {}), ...(memoryAutomation.model ?? {}) } } : {}),
+        ...(memoryAutomation.schedule !== undefined ? { schedule: { ...(curMa.schedule ?? {}), ...(memoryAutomation.schedule ?? {}) } } : {}),
+        ...(memoryAutomation.scopes !== undefined ? { scopes: { ...(curMa.scopes ?? {}), ...(memoryAutomation.scopes ?? {}) } } : {}),
+        ...(memoryAutomation.budget !== undefined ? { budget: { ...(curMa.budget ?? {}), ...(memoryAutomation.budget ?? {}) } } : {}),
+        ...(memoryAutomation.gitSync !== undefined ? { gitSync: { ...(curMa.gitSync ?? {}), ...(memoryAutomation.gitSync ?? {}) } } : {}),
+        ...(memoryAutomation.workspacePolicies !== undefined
+          ? { workspacePolicies: { ...(curMa.workspacePolicies ?? {}), ...(memoryAutomation.workspacePolicies ?? {}) } }
+          : {}),
+      };
+      next.memoryAutomation = normalizeMemoryAutomation(mergedMa, next.assistant?.proactivity, next.modelRouting.profiles);
+      next.assistant = {
+        ...next.assistant,
+        proactivity: syncProactivityFromMemoryAutomation(next.assistant?.proactivity, next.memoryAutomation),
+      };
       routingChanged = true;
     }
     const saved = await this.home.writeSettings(next);
@@ -3343,6 +3430,7 @@ export class SuperagentFleetService {
     const assistantPath = this.home.effectiveAssistantPath(settings);
     const isColdStart = await this.inspectAssistantColdStart(assistantPath);
     const state = await this.home.readAssistantState();
+    const wsConsolidation = await this.home.readWorkspaceConsolidationState().catch(() => ({ workspaces: {} }));
     const pendingPrepCount = await countAssistantPendingPrepItems(assistantPath);
     return {
       ok: true,
@@ -3352,8 +3440,11 @@ export class SuperagentFleetService {
       agentsDocCurrent: ASSISTANT_AGENTS_DOC_VERSION,
       recall: settings.assistant?.recall ?? { includeSandbox: true },
       proactivity: settings.assistant?.proactivity ?? { enabled: false },
+      memoryAutomation: settings.memoryAutomation ?? null,
+      presets: MEMORY_AUTOMATION_PRESETS,
       pendingPrepCount,
       state,
+      workspaceConsolidation: wsConsolidation.workspaces ?? {},
     };
   }
 
@@ -3506,6 +3597,52 @@ export class SuperagentFleetService {
 
   async runAssistantDream(opts = {}) {
     return this.#assistantDreamer.runTick(opts);
+  }
+
+  async runSmartGitSync(opts = {}) {
+    return this.#assistantDreamer.runSmartGitSyncTick(opts);
+  }
+
+  async rollbackMemoryConsolidation({ target = 'workspace', workspaceId = null, commitHash = null, backupId = null, gitRunner } = {}) {
+    const settings = await this.home.readSettings();
+    const prefix = settings.memoryAutomation?.gitSync?.commitMessagePrefix || 'chore(memory):';
+    if (target === 'personal') {
+      const globalMemoryRoot = this.home.effectiveGlobalMemoryRoot(settings);
+      const res = await rollbackGitMemoryCommit(globalMemoryRoot, {
+        commitHash,
+        allowedPrefix: prefix,
+        ...(gitRunner ? { gitRunner } : {}),
+      });
+      if (!res.ok) {
+        throw new FleetServiceError('INVALID_INPUT', res.message || res.code || 'rollback failed');
+      }
+      await this.refreshAssistantBriefingCache().catch(() => {});
+      await this.#recallIndex.syncSources().catch(() => {});
+      return { ok: true, target: 'personal', ...res };
+    }
+
+    const wsId = typeof workspaceId === 'string' ? workspaceId.trim() : '';
+    if (!wsId) {
+      throw new FleetServiceError('INVALID_INPUT', 'workspaceId is required for workspace memory rollback');
+    }
+    const discovered = await this.listDiscoveredWorkspaces();
+    const ws = discovered.find((w) => w.id === wsId);
+    if (!ws || !ws.path) {
+      throw new FleetServiceError('WORKSPACE_NOT_FOUND', `workspace not found: ${wsId}`);
+    }
+    const res = await this.#assistantDreamer.workspaceDreamer.rollbackWorkspaceConsolidation({
+      workspaceId: ws.id,
+      workspacePath: ws.path,
+      commitHash,
+      backupId,
+      commitMessagePrefix: prefix,
+      ...(gitRunner ? { gitRunner } : {}),
+    });
+    if (!res.ok) {
+      throw new FleetServiceError('INVALID_INPUT', res.message || res.code || 'rollback failed');
+    }
+    await this.#recallIndex.syncSources().catch(() => {});
+    return { ok: true, target: 'workspace', workspaceId: ws.id, ...res };
   }
 
   async runAssistantInboxPrep(opts = {}) {

@@ -476,6 +476,291 @@ export function normalizeAssistantSettings(raw, profiles = []) {
   return { model, recall, proactivity, notifications };
 }
 
+export const MEMORY_AUTOMATION_PRESETS = Object.freeze({
+  saver: Object.freeze({
+    enabled: false,
+    model: Object.freeze({ mode: 'auxiliary', profileId: null, slot: null, nightlyOverride: null }),
+    schedule: Object.freeze({
+      daytimeIdleEnabled: false,
+      idleMinutes: 30,
+      cooldownMinutes: 240,
+      nightlyEnabled: false,
+      nightlyTriggerMode: 'scheduled',
+      nightlyTime: '02:00',
+      catchUpOnWake: false,
+      quietHours: '23:00-08:00',
+    }),
+    scopes: Object.freeze({
+      assistantMemory: true,
+      workspaceMemory: true,
+      autoArchiveEpisodes: false,
+      allowDecisionsAppend: false,
+      inboxPrep: false,
+      periodicReview: 'off',
+      nudgeEnabled: true,
+    }),
+    budget: Object.freeze({
+      skipIfNoDelta: true,
+      maxWorkspacesPerRun: 3,
+      maxSessionsPerRun: 10,
+      minSessionTurnsForEpisode: 3,
+    }),
+    gitSync: Object.freeze({
+      smartRepoSyncEnabled: false,
+      personalMemoryMode: 'commit',
+      workspaceDefaultMode: 'commit',
+      dirtyRepoPolicy: 'commit_memory',
+      excludeEpisodesOnPush: false,
+      commitMessagePrefix: 'chore(memory):',
+    }),
+  }),
+  balanced: Object.freeze({
+    enabled: true,
+    model: Object.freeze({ mode: 'follow_assistant', profileId: null, slot: null, nightlyOverride: null }),
+    schedule: Object.freeze({
+      daytimeIdleEnabled: true,
+      idleMinutes: 25,
+      cooldownMinutes: 180,
+      nightlyEnabled: true,
+      nightlyTriggerMode: 'scheduled',
+      nightlyTime: '02:00',
+      catchUpOnWake: true,
+      quietHours: '23:00-08:00',
+    }),
+    scopes: Object.freeze({
+      assistantMemory: true,
+      workspaceMemory: true,
+      autoArchiveEpisodes: true,
+      allowDecisionsAppend: false,
+      inboxPrep: true,
+      periodicReview: 'off',
+      nudgeEnabled: true,
+    }),
+    budget: Object.freeze({
+      skipIfNoDelta: true,
+      maxWorkspacesPerRun: 5,
+      maxSessionsPerRun: 15,
+      minSessionTurnsForEpisode: 3,
+    }),
+    gitSync: Object.freeze({
+      smartRepoSyncEnabled: false,
+      personalMemoryMode: 'commit',
+      workspaceDefaultMode: 'commit',
+      dirtyRepoPolicy: 'commit_memory',
+      excludeEpisodesOnPush: false,
+      commitMessagePrefix: 'chore(memory):',
+    }),
+  }),
+  multi_device: Object.freeze({
+    enabled: true,
+    model: Object.freeze({ mode: 'follow_assistant', profileId: null, slot: null, nightlyOverride: null }),
+    schedule: Object.freeze({
+      daytimeIdleEnabled: true,
+      idleMinutes: 25,
+      cooldownMinutes: 180,
+      nightlyEnabled: true,
+      nightlyTriggerMode: 'quiet_idle',
+      nightlyTime: '02:00',
+      catchUpOnWake: true,
+      quietHours: '23:00-08:00',
+    }),
+    scopes: Object.freeze({
+      assistantMemory: true,
+      workspaceMemory: true,
+      autoArchiveEpisodes: true,
+      allowDecisionsAppend: false,
+      inboxPrep: true,
+      periodicReview: 'off',
+      nudgeEnabled: true,
+    }),
+    budget: Object.freeze({
+      skipIfNoDelta: true,
+      maxWorkspacesPerRun: 8,
+      maxSessionsPerRun: 20,
+      minSessionTurnsForEpisode: 3,
+    }),
+    gitSync: Object.freeze({
+      smartRepoSyncEnabled: true,
+      personalMemoryMode: 'sync',
+      workspaceDefaultMode: 'sync',
+      dirtyRepoPolicy: 'commit_memory',
+      excludeEpisodesOnPush: false,
+      commitMessagePrefix: 'chore(memory):',
+    }),
+  }),
+});
+
+function normalizeTimeHHMM(raw, fallback = '02:00') {
+  if (typeof raw !== 'string') return fallback;
+  const m = raw.trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return fallback;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h < 0 || h > 23 || min < 0 || min > 59) return fallback;
+  return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+}
+
+function normalizeQuietHours(raw, fallback = '23:00-08:00') {
+  if (typeof raw !== 'string') return fallback;
+  const qh = raw.trim();
+  if (qh === '') return '';
+  if (/^\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}$/.test(qh)) {
+    return qh.replace(/\s+/g, '').slice(0, 32);
+  }
+  return fallback;
+}
+
+function normalizeAutomationModelSpec(raw, profiles = [], defaultMode = 'follow_assistant') {
+  const obj = isRecord(raw) ? raw : {};
+  const rawMode = typeof obj.mode === 'string' ? obj.mode.trim() : '';
+  if (rawMode === 'auxiliary') {
+    return { mode: 'auxiliary', profileId: null, slot: null };
+  }
+  if (rawMode === 'profile') {
+    const profileId = typeof obj.profileId === 'string' ? obj.profileId.trim() : '';
+    if (profileId && profiles.some((p) => p.id === profileId)) {
+      return { mode: 'profile', profileId, slot: null };
+    }
+  }
+  if (rawMode === 'custom') {
+    const slot = normalizeModelSlot(obj.slot ?? obj.model ?? obj);
+    if (slot) {
+      return { mode: 'custom', profileId: null, slot };
+    }
+  }
+  if (rawMode === 'follow_assistant') {
+    return { mode: 'follow_assistant', profileId: null, slot: null };
+  }
+  return { mode: defaultMode, profileId: null, slot: null };
+}
+
+export function normalizeMemoryAutomation(raw, legacyProactivity = null, profiles = []) {
+  const obj = isRecord(raw) ? raw : {};
+  const legacy = isRecord(legacyProactivity) ? legacyProactivity : {};
+  const hasExplicit = isRecord(raw) && Object.keys(raw).length > 0;
+
+  const enabled = typeof obj.enabled === 'boolean'
+    ? obj.enabled
+    : (legacy.enabled === true);
+
+  const modelRaw = isRecord(obj.model) ? obj.model : {};
+  const baseModel = normalizeAutomationModelSpec(modelRaw, profiles, 'follow_assistant');
+  const nightlyOverride = isRecord(modelRaw.nightlyOverride)
+    ? normalizeAutomationModelSpec(modelRaw.nightlyOverride, profiles, 'follow_assistant')
+    : null;
+  const model = {
+    ...baseModel,
+    nightlyOverride: nightlyOverride && nightlyOverride.mode !== 'follow_assistant'
+      ? nightlyOverride
+      : (isRecord(modelRaw.nightlyOverride) && modelRaw.nightlyOverride.mode === 'follow_assistant'
+        ? nightlyOverride
+        : null),
+  };
+
+  const schedRaw = isRecord(obj.schedule) ? obj.schedule : {};
+  const rawIdle = Number(schedRaw.idleMinutes ?? legacy.idleMinutes);
+  const idleMinutes = Number.isFinite(rawIdle) ? Math.min(240, Math.max(5, Math.round(rawIdle))) : 25;
+  const rawCooldown = Number(schedRaw.cooldownMinutes ?? legacy.cooldownMinutes);
+  const cooldownMinutes = Number.isFinite(rawCooldown) ? Math.min(1440, Math.max(15, Math.round(rawCooldown))) : 180;
+  const quietHours = schedRaw.quietHours !== undefined
+    ? normalizeQuietHours(schedRaw.quietHours, '23:00-08:00')
+    : normalizeQuietHours(legacy.quietHours, '23:00-08:00');
+  const nightlyTriggerMode = schedRaw.nightlyTriggerMode === 'quiet_idle' ? 'quiet_idle' : 'scheduled';
+  const schedule = {
+    daytimeIdleEnabled: schedRaw.daytimeIdleEnabled !== false,
+    idleMinutes,
+    cooldownMinutes,
+    nightlyEnabled: schedRaw.nightlyEnabled !== false,
+    nightlyTriggerMode,
+    nightlyTime: normalizeTimeHHMM(schedRaw.nightlyTime, '02:00'),
+    catchUpOnWake: schedRaw.catchUpOnWake !== false,
+    quietHours,
+  };
+
+  const scopesRaw = isRecord(obj.scopes) ? obj.scopes : {};
+  const rawCadence = scopesRaw.periodicReview ?? legacy.cadence;
+  const periodicReview = ['off', 'weekly', 'daily'].includes(rawCadence) ? rawCadence : 'off';
+  const scopes = {
+    assistantMemory: scopesRaw.assistantMemory !== false,
+    workspaceMemory: scopesRaw.workspaceMemory !== false,
+    autoArchiveEpisodes: scopesRaw.autoArchiveEpisodes !== false,
+    allowDecisionsAppend: scopesRaw.allowDecisionsAppend === true,
+    inboxPrep: scopesRaw.inboxPrep !== false,
+    periodicReview,
+    nudgeEnabled: scopesRaw.nudgeEnabled !== undefined
+      ? scopesRaw.nudgeEnabled !== false
+      : legacy.nudgeEnabled !== false,
+  };
+
+  const budgetRaw = isRecord(obj.budget) ? obj.budget : {};
+  const clampInt = (val, min, max, fallback) => {
+    const n = Number(val);
+    return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : fallback;
+  };
+  const budget = {
+    skipIfNoDelta: budgetRaw.skipIfNoDelta !== false,
+    maxWorkspacesPerRun: clampInt(budgetRaw.maxWorkspacesPerRun, 1, 20, 5),
+    maxSessionsPerRun: clampInt(budgetRaw.maxSessionsPerRun, 3, 40, 15),
+    minSessionTurnsForEpisode: clampInt(budgetRaw.minSessionTurnsForEpisode, 2, 20, 3),
+  };
+
+  const gitRaw = isRecord(obj.gitSync) ? obj.gitSync : {};
+  const validGitMode = (m, fb) => (['off', 'commit', 'sync'].includes(m) ? m : fb);
+  const rawPrefix = typeof gitRaw.commitMessagePrefix === 'string' && gitRaw.commitMessagePrefix.trim()
+    ? gitRaw.commitMessagePrefix.replace(/[\r\n]+/g, ' ').trim().slice(0, 48)
+    : 'chore(memory):';
+  const gitSync = {
+    smartRepoSyncEnabled: gitRaw.smartRepoSyncEnabled === true,
+    personalMemoryMode: validGitMode(gitRaw.personalMemoryMode, 'commit'),
+    workspaceDefaultMode: validGitMode(gitRaw.workspaceDefaultMode, 'commit'),
+    dirtyRepoPolicy: ['commit_memory', 'write_no_commit', 'skip'].includes(gitRaw.dirtyRepoPolicy)
+      ? gitRaw.dirtyRepoPolicy
+      : 'commit_memory',
+    excludeEpisodesOnPush: gitRaw.excludeEpisodesOnPush === true,
+    commitMessagePrefix: rawPrefix,
+  };
+
+  const wpRaw = isRecord(obj.workspacePolicies) ? obj.workspacePolicies : {};
+  const workspacePolicies = {};
+  for (const [wsId, pol] of Object.entries(wpRaw)) {
+    const key = String(wsId ?? '').trim();
+    if (!key || !isRecord(pol)) continue;
+    const automation = ['inherit', 'enabled', 'disabled'].includes(pol.automation) ? pol.automation : 'inherit';
+    const gitSyncMode = ['inherit', 'off', 'commit', 'sync'].includes(pol.gitSyncMode) ? pol.gitSyncMode : 'inherit';
+    const excludeEpisodesOnPush = pol.excludeEpisodesOnPush === true
+      ? true
+      : (pol.excludeEpisodesOnPush === false ? false : 'inherit');
+    if (automation === 'inherit' && gitSyncMode === 'inherit' && excludeEpisodesOnPush === 'inherit') continue;
+    workspacePolicies[key] = { automation, gitSyncMode, excludeEpisodesOnPush };
+  }
+
+  return {
+    enabled,
+    presetHint: !hasExplicit ? null : (['saver', 'balanced', 'multi_device'].includes(obj.presetHint) ? obj.presetHint : null),
+    model,
+    schedule,
+    scopes,
+    budget,
+    gitSync,
+    workspacePolicies,
+  };
+}
+
+export function syncProactivityFromMemoryAutomation(proactivity, memoryAutomation) {
+  const pro = isRecord(proactivity) ? proactivity : {};
+  const ma = isRecord(memoryAutomation) ? memoryAutomation : null;
+  if (!ma) return pro;
+  return {
+    ...pro,
+    enabled: ma.enabled === true,
+    quietHours: ma.schedule?.quietHours ?? pro.quietHours ?? '23:00-08:00',
+    idleMinutes: ma.schedule?.idleMinutes ?? pro.idleMinutes ?? 25,
+    cooldownMinutes: ma.schedule?.cooldownMinutes ?? pro.cooldownMinutes ?? 180,
+    nudgeEnabled: ma.scopes?.nudgeEnabled !== false,
+    cadence: ma.scopes?.periodicReview ?? pro.cadence ?? 'off',
+  };
+}
+
 function expandTilde(p) {
   if (typeof p !== 'string') return '';
   if (p === '~') return os.homedir();
@@ -616,6 +901,8 @@ export class FleetHome {
     const value = await readJson(this.settingsFile);
     if (!isRecord(value)) {
       const modelRouting = normalizeModelRouting(null);
+      const assistant = normalizeAssistantSettings(null, modelRouting.profiles);
+      const memoryAutomation = normalizeMemoryAutomation(null, assistant.proactivity, modelRouting.profiles);
       return {
         version: SETTINGS_VERSION,
         initializedConfirmed: false,
@@ -630,10 +917,14 @@ export class FleetHome {
         sensitivePaths: ['~/.ssh', '.credentials.yaml', '.env'],
         routingRules: [],
         modelRouting,
-        assistant: normalizeAssistantSettings(null, modelRouting.profiles),
+        assistant,
+        memoryAutomation,
       };
     }
     const modelRouting = normalizeModelRouting(value.modelRouting);
+    const assistant = normalizeAssistantSettings(value.assistant, modelRouting.profiles);
+    const memoryAutomation = normalizeMemoryAutomation(value.memoryAutomation, assistant.proactivity, modelRouting.profiles);
+    assistant.proactivity = syncProactivityFromMemoryAutomation(assistant.proactivity, memoryAutomation);
     return {
       version: SETTINGS_VERSION,
       initializedConfirmed: value.initializedConfirmed === true,
@@ -655,7 +946,8 @@ export class FleetHome {
         : ['~/.ssh', '.credentials.yaml', '.env'],
       routingRules: normalizeRoutingRules(value.routingRules),
       modelRouting,
-      assistant: normalizeAssistantSettings(value.assistant, modelRouting.profiles),
+      assistant,
+      memoryAutomation,
     };
   }
 
@@ -803,14 +1095,54 @@ export class FleetHome {
         if (!isRecord(item)) continue;
         const at = typeof item.at === 'string' && item.at.trim() ? item.at.trim() : null;
         if (!at) continue;
+        const wsResults = Array.isArray(item.workspaceResults)
+          ? item.workspaceResults
+            .filter((w) => isRecord(w) && typeof w.workspaceId === 'string')
+            .slice(0, 12)
+            .map((w) => ({
+              workspaceId: String(w.workspaceId).slice(0, 96),
+              workspaceName: typeof w.workspaceName === 'string' ? w.workspaceName.slice(0, 120) : '',
+              status: typeof w.status === 'string' ? w.status.slice(0, 40) : 'updated',
+              written: cleanStrList(w.written, 8, 120),
+              episodeFile: typeof w.episodeFile === 'string' ? w.episodeFile.slice(0, 160) : null,
+              gitStatus: typeof w.gitStatus === 'string' ? w.gitStatus.slice(0, 40) : null,
+              commitHash: typeof w.commitHash === 'string' ? w.commitHash.slice(0, 40) : null,
+              pulled: w.pulled === true,
+              pushed: w.pushed === true,
+              backupId: typeof w.backupId === 'string' ? w.backupId.slice(0, 80) : null,
+              reason: typeof w.reason === 'string' ? w.reason.slice(0, 200) : null,
+            }))
+          : [];
+        const personalGitSync = isRecord(item.personalGitSync)
+          ? {
+            mode: typeof item.personalGitSync.mode === 'string' ? item.personalGitSync.mode.slice(0, 16) : null,
+            status: typeof item.personalGitSync.status === 'string' ? item.personalGitSync.status.slice(0, 40) : null,
+            pulled: item.personalGitSync.pulled === true,
+            committed: item.personalGitSync.committed === true,
+            pushed: item.personalGitSync.pushed === true,
+            commitHash: typeof item.personalGitSync.commitHash === 'string' ? item.personalGitSync.commitHash.slice(0, 40) : null,
+            reason: typeof item.personalGitSync.reason === 'string' ? item.personalGitSync.reason.slice(0, 200) : null,
+          }
+          : null;
         out.push({
           id: typeof item.id === 'string' && item.id.trim() ? item.id.trim().slice(0, 64) : `dream-${at}`,
           at,
           trigger: typeof item.trigger === 'string' ? item.trigger.slice(0, 24) : 'auto',
+          mode: typeof item.mode === 'string' ? item.mode.slice(0, 24) : 'idle',
+          modelUsed: typeof item.modelUsed === 'string' ? item.modelUsed.slice(0, 120) : null,
+          durationMs: Number.isFinite(Number(item.durationMs)) ? Math.max(0, Math.round(Number(item.durationMs))) : null,
           summary: typeof item.summary === 'string' ? item.summary.slice(0, 240) : '',
           sessionCount: Number.isFinite(Number(item.sessionCount)) ? Math.max(0, Math.round(Number(item.sessionCount))) : 0,
           memoryDocCount: Number.isFinite(Number(item.memoryDocCount)) ? Math.max(0, Math.round(Number(item.memoryDocCount))) : 0,
           workspaces: cleanStrList(item.workspaces, 8, 80),
+          workspaceResults: wsResults,
+          personalGitSync,
+          smartRepoSync: isRecord(item.smartRepoSync) ? {
+            dispatched: Boolean(item.smartRepoSync.dispatched),
+            sessionId: typeof item.smartRepoSync.sessionId === 'string' ? item.smartRepoSync.sessionId.slice(0, 96) : null,
+            repoCount: Number.isFinite(Number(item.smartRepoSync.repoCount)) ? Math.max(0, Number(item.smartRepoSync.repoCount)) : 0,
+            repos: cleanStrList(item.smartRepoSync.repos, 12, 80),
+          } : null,
           journalBullets: cleanStrList(item.journalBullets, 5, 360),
           inboxItems: cleanStrList(item.inboxItems, 3, 360),
           activeUpdates: cleanStrList(item.activeUpdates, 6, 360),
@@ -884,6 +1216,9 @@ export class FleetHome {
       lastDreamAt: null,
       lastDreamStatus: null,
       lastDreamSummary: null,
+      lastNightlyDate: null,
+      lastNightlyAt: null,
+      lastPersonalGitSync: null,
       recentDreams: [],
       recentDelegations: [],
       latestStaleNotes: [],
@@ -896,6 +1231,9 @@ export class FleetHome {
       lastPrepAt: null,
       lastPrepSessionId: null,
       lastPrepTask: null,
+      lastSmartSyncAt: null,
+      lastSmartSyncFingerprint: null,
+      lastSmartSyncSessionId: null,
       blindspotCandidates: [],
       signalWatermark: {},
     };
@@ -915,6 +1253,9 @@ export class FleetHome {
         lastDreamAt: typeof parsed.lastDreamAt === 'string' ? parsed.lastDreamAt : null,
         lastDreamStatus: typeof parsed.lastDreamStatus === 'string' ? parsed.lastDreamStatus : null,
         lastDreamSummary: typeof parsed.lastDreamSummary === 'string' ? parsed.lastDreamSummary : null,
+        lastNightlyDate: typeof parsed.lastNightlyDate === 'string' ? parsed.lastNightlyDate : null,
+        lastNightlyAt: typeof parsed.lastNightlyAt === 'string' ? parsed.lastNightlyAt : null,
+        lastPersonalGitSync: isRecord(parsed.lastPersonalGitSync) ? parsed.lastPersonalGitSync : null,
         recentDreams: normalizeRecentDreams(parsed.recentDreams),
         recentDelegations: normalizeRecentDelegations(parsed.recentDelegations, []),
         latestStaleNotes: normalizeStaleNotes(parsed.latestStaleNotes, []),
@@ -927,6 +1268,9 @@ export class FleetHome {
         lastPrepAt: typeof parsed.lastPrepAt === 'string' ? parsed.lastPrepAt : null,
         lastPrepSessionId: typeof parsed.lastPrepSessionId === 'string' ? parsed.lastPrepSessionId : null,
         lastPrepTask: typeof parsed.lastPrepTask === 'string' ? parsed.lastPrepTask : null,
+        lastSmartSyncAt: typeof parsed.lastSmartSyncAt === 'string' ? parsed.lastSmartSyncAt : null,
+        lastSmartSyncFingerprint: typeof parsed.lastSmartSyncFingerprint === 'string' ? parsed.lastSmartSyncFingerprint : null,
+        lastSmartSyncSessionId: typeof parsed.lastSmartSyncSessionId === 'string' ? parsed.lastSmartSyncSessionId : null,
         blindspotCandidates: normalizeCandidates(parsed.blindspotCandidates),
         signalWatermark: isRecord(parsed.signalWatermark) ? parsed.signalWatermark : {},
       };
@@ -988,14 +1332,54 @@ export class FleetHome {
         if (!isRecord(item)) continue;
         const at = typeof item.at === 'string' && item.at.trim() ? item.at.trim() : null;
         if (!at) continue;
+        const wsResults = Array.isArray(item.workspaceResults)
+          ? item.workspaceResults
+            .filter((w) => isRecord(w) && typeof w.workspaceId === 'string')
+            .slice(0, 12)
+            .map((w) => ({
+              workspaceId: String(w.workspaceId).slice(0, 96),
+              workspaceName: typeof w.workspaceName === 'string' ? w.workspaceName.slice(0, 120) : '',
+              status: typeof w.status === 'string' ? w.status.slice(0, 40) : 'updated',
+              written: cleanStrList(w.written, 8, 120),
+              episodeFile: typeof w.episodeFile === 'string' ? w.episodeFile.slice(0, 160) : null,
+              gitStatus: typeof w.gitStatus === 'string' ? w.gitStatus.slice(0, 40) : null,
+              commitHash: typeof w.commitHash === 'string' ? w.commitHash.slice(0, 40) : null,
+              pulled: w.pulled === true,
+              pushed: w.pushed === true,
+              backupId: typeof w.backupId === 'string' ? w.backupId.slice(0, 80) : null,
+              reason: typeof w.reason === 'string' ? w.reason.slice(0, 200) : null,
+            }))
+          : [];
+        const personalGitSync = isRecord(item.personalGitSync)
+          ? {
+            mode: typeof item.personalGitSync.mode === 'string' ? item.personalGitSync.mode.slice(0, 16) : null,
+            status: typeof item.personalGitSync.status === 'string' ? item.personalGitSync.status.slice(0, 40) : null,
+            pulled: item.personalGitSync.pulled === true,
+            committed: item.personalGitSync.committed === true,
+            pushed: item.personalGitSync.pushed === true,
+            commitHash: typeof item.personalGitSync.commitHash === 'string' ? item.personalGitSync.commitHash.slice(0, 40) : null,
+            reason: typeof item.personalGitSync.reason === 'string' ? item.personalGitSync.reason.slice(0, 200) : null,
+          }
+          : null;
         out.push({
           id: typeof item.id === 'string' && item.id.trim() ? item.id.trim().slice(0, 64) : `dream-${at}`,
           at,
           trigger: typeof item.trigger === 'string' ? item.trigger.slice(0, 24) : 'auto',
+          mode: typeof item.mode === 'string' ? item.mode.slice(0, 24) : 'idle',
+          modelUsed: typeof item.modelUsed === 'string' ? item.modelUsed.slice(0, 120) : null,
+          durationMs: Number.isFinite(Number(item.durationMs)) ? Math.max(0, Math.round(Number(item.durationMs))) : null,
           summary: typeof item.summary === 'string' ? item.summary.slice(0, 240) : '',
           sessionCount: Number.isFinite(Number(item.sessionCount)) ? Math.max(0, Math.round(Number(item.sessionCount))) : 0,
           memoryDocCount: Number.isFinite(Number(item.memoryDocCount)) ? Math.max(0, Math.round(Number(item.memoryDocCount))) : 0,
           workspaces: cleanStrList(item.workspaces, 8, 80),
+          workspaceResults: wsResults,
+          personalGitSync,
+          smartRepoSync: isRecord(item.smartRepoSync) ? {
+            dispatched: Boolean(item.smartRepoSync.dispatched),
+            sessionId: typeof item.smartRepoSync.sessionId === 'string' ? item.smartRepoSync.sessionId.slice(0, 96) : null,
+            repoCount: Number.isFinite(Number(item.smartRepoSync.repoCount)) ? Math.max(0, Number(item.smartRepoSync.repoCount)) : 0,
+            repos: cleanStrList(item.smartRepoSync.repos, 12, 80),
+          } : null,
           journalBullets: cleanStrList(item.journalBullets, 5, 360),
           inboxItems: cleanStrList(item.inboxItems, 3, 360),
           activeUpdates: cleanStrList(item.activeUpdates, 6, 360),
@@ -1082,6 +1466,15 @@ export class FleetHome {
       ...(patch.lastDreamSummary !== undefined
         ? { lastDreamSummary: typeof patch.lastDreamSummary === 'string' ? patch.lastDreamSummary : null }
         : {}),
+      ...(patch.lastNightlyDate !== undefined
+        ? { lastNightlyDate: typeof patch.lastNightlyDate === 'string' ? patch.lastNightlyDate : null }
+        : {}),
+      ...(patch.lastNightlyAt !== undefined
+        ? { lastNightlyAt: typeof patch.lastNightlyAt === 'string' ? patch.lastNightlyAt : null }
+        : {}),
+      ...(patch.lastPersonalGitSync !== undefined
+        ? { lastPersonalGitSync: isRecord(patch.lastPersonalGitSync) ? patch.lastPersonalGitSync : null }
+        : {}),
       ...(patch.recentDreams !== undefined
         ? { recentDreams: normalizeRecentDreams(patch.recentDreams) }
         : {}),
@@ -1118,6 +1511,15 @@ export class FleetHome {
       ...(patch.lastPrepTask !== undefined
         ? { lastPrepTask: typeof patch.lastPrepTask === 'string' ? patch.lastPrepTask : null }
         : {}),
+      ...(patch.lastSmartSyncAt !== undefined
+        ? { lastSmartSyncAt: typeof patch.lastSmartSyncAt === 'string' ? patch.lastSmartSyncAt : null }
+        : {}),
+      ...(patch.lastSmartSyncFingerprint !== undefined
+        ? { lastSmartSyncFingerprint: typeof patch.lastSmartSyncFingerprint === 'string' ? patch.lastSmartSyncFingerprint : null }
+        : {}),
+      ...(patch.lastSmartSyncSessionId !== undefined
+        ? { lastSmartSyncSessionId: typeof patch.lastSmartSyncSessionId === 'string' ? patch.lastSmartSyncSessionId : null }
+        : {}),
       ...(patch.blindspotCandidates !== undefined
         ? { blindspotCandidates: normalizeCandidates(patch.blindspotCandidates) }
         : {}),
@@ -1129,6 +1531,78 @@ export class FleetHome {
     await mkdir(path.dirname(file), { recursive: true });
     await writeJsonAtomic(file, next);
     return next;
+  }
+
+  workspaceConsolidationStatePath() {
+    return path.join(this.root, '.fleet', 'workspace-consolidation-state.json');
+  }
+
+  async readWorkspaceConsolidationState() {
+    try {
+      const parsed = await readJson(this.workspaceConsolidationStatePath());
+      if (!isRecord(parsed)) return { version: 1, workspaces: {} };
+      const workspaces = {};
+      if (isRecord(parsed.workspaces)) {
+        for (const [wsId, rec] of Object.entries(parsed.workspaces)) {
+          if (!wsId || !isRecord(rec)) continue;
+          workspaces[wsId] = {
+            lastCommitSha: typeof rec.lastCommitSha === 'string' ? rec.lastCommitSha.slice(0, 64) : null,
+            lastSessionUpdatedAt: Number.isFinite(Number(rec.lastSessionUpdatedAt)) ? Math.max(0, Number(rec.lastSessionUpdatedAt)) : 0,
+            lastMemoryMtimeMs: Number.isFinite(Number(rec.lastMemoryMtimeMs)) ? Math.max(0, Number(rec.lastMemoryMtimeMs)) : 0,
+            lastConsolidatedAt: typeof rec.lastConsolidatedAt === 'string' ? rec.lastConsolidatedAt : null,
+            lastGitSyncStatus: typeof rec.lastGitSyncStatus === 'string' ? rec.lastGitSyncStatus.slice(0, 48) : null,
+            lastCommitHash: typeof rec.lastCommitHash === 'string' ? rec.lastCommitHash.slice(0, 48) : null,
+            lastBackupId: typeof rec.lastBackupId === 'string' ? rec.lastBackupId.slice(0, 80) : null,
+            lastError: typeof rec.lastError === 'string' ? rec.lastError.slice(0, 240) : null,
+          };
+        }
+      }
+      return { version: 1, workspaces };
+    } catch {
+      return { version: 1, workspaces: {} };
+    }
+  }
+
+  async writeWorkspaceConsolidationState(wsId, patch = {}) {
+    const id = String(wsId ?? '').trim();
+    if (!id) return null;
+    const current = await this.readWorkspaceConsolidationState();
+    const prev = current.workspaces[id] ?? {
+      lastCommitSha: null,
+      lastSessionUpdatedAt: 0,
+      lastMemoryMtimeMs: 0,
+      lastConsolidatedAt: null,
+      lastGitSyncStatus: null,
+      lastCommitHash: null,
+      lastBackupId: null,
+      lastError: null,
+    };
+    const nextRec = {
+      ...prev,
+      ...(patch.lastCommitSha !== undefined ? { lastCommitSha: typeof patch.lastCommitSha === 'string' ? patch.lastCommitSha.slice(0, 64) : null } : {}),
+      ...(patch.lastSessionUpdatedAt !== undefined && Number.isFinite(Number(patch.lastSessionUpdatedAt))
+        ? { lastSessionUpdatedAt: Math.max(0, Number(patch.lastSessionUpdatedAt)) }
+        : {}),
+      ...(patch.lastMemoryMtimeMs !== undefined && Number.isFinite(Number(patch.lastMemoryMtimeMs))
+        ? { lastMemoryMtimeMs: Math.max(0, Number(patch.lastMemoryMtimeMs)) }
+        : {}),
+      ...(patch.lastConsolidatedAt !== undefined ? { lastConsolidatedAt: typeof patch.lastConsolidatedAt === 'string' ? patch.lastConsolidatedAt : null } : {}),
+      ...(patch.lastGitSyncStatus !== undefined ? { lastGitSyncStatus: typeof patch.lastGitSyncStatus === 'string' ? patch.lastGitSyncStatus.slice(0, 48) : null } : {}),
+      ...(patch.lastCommitHash !== undefined ? { lastCommitHash: typeof patch.lastCommitHash === 'string' ? patch.lastCommitHash.slice(0, 48) : null } : {}),
+      ...(patch.lastBackupId !== undefined ? { lastBackupId: typeof patch.lastBackupId === 'string' ? patch.lastBackupId.slice(0, 80) : null } : {}),
+      ...(patch.lastError !== undefined ? { lastError: typeof patch.lastError === 'string' ? patch.lastError.slice(0, 240) : null } : {}),
+    };
+    const next = {
+      version: 1,
+      workspaces: {
+        ...current.workspaces,
+        [id]: nextRec,
+      },
+    };
+    const file = this.workspaceConsolidationStatePath();
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeJsonAtomic(file, next);
+    return nextRec;
   }
 
   async writeSettings(settings) {

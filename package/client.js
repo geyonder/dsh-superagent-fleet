@@ -2042,6 +2042,345 @@ window.__ModuleLoader__.load({
       ]);
     }
 
+    // ---- 统一模型选择器（策略 / 模型档案 / 全部具体模型三段同框，消灭胶囊+下拉框割裂感）----
+    function UnifiedModelPickerModal({
+      t,
+      title,
+      catalog,
+      profiles = [],
+      strategies = [],
+      profileAsSlot = false,
+      value,
+      onSelect,
+      onClose,
+    }) {
+      const [query, setQuery] = React.useState('');
+      const [draftSlot, setDraftSlot] = React.useState(() => (
+        value?.kind === 'model' && value.slot?.provider && value.slot?.model
+          ? {
+            provider: value.slot.provider,
+            model: value.slot.model,
+            ...(value.slot.reasoningEffort ? { reasoningEffort: value.slot.reasoningEffort } : {}),
+          }
+          : null
+      ));
+
+      const q = query.trim().toLowerCase();
+      const filteredStrategies = React.useMemo(() => {
+        const list = Array.isArray(strategies) ? strategies : [];
+        if (!q) return list;
+        return list.filter((s) => `${s.label || ''} ${s.desc || ''} ${s.key || ''}`.toLowerCase().includes(q));
+      }, [strategies, q]);
+
+      const filteredProfiles = React.useMemo(() => {
+        const list = Array.isArray(profiles) ? profiles : [];
+        if (!q) return list;
+        return list.filter((p) => {
+          const hay = `${p.name || ''} ${p.id || ''} ${p.description || ''} ${p.provider || ''} ${p.model || ''}`.toLowerCase();
+          return hay.includes(q);
+        });
+      }, [profiles, q]);
+
+      const groups = Array.isArray(catalog?.groups) ? catalog.groups : [];
+      const filteredGroups = React.useMemo(() => {
+        const out = [];
+        for (const g of groups) {
+          const models = (g.models ?? []).filter((m) => {
+            if (!q) return true;
+            const hay = `${g.provider} ${g.name || ''} ${m.model} ${m.name || ''}`.toLowerCase();
+            return hay.includes(q);
+          });
+          if (models.length > 0) out.push({ ...g, models });
+        }
+        return out;
+      }, [groups, q]);
+
+      const selectedMeta = draftSlot ? findCatalogModel(catalog, draftSlot.provider, draftSlot.model) : null;
+      const selectedEfforts = Array.isArray(selectedMeta?.modelInfo?.efforts)
+        ? selectedMeta.modelInfo.efforts
+        : [];
+      const hasAnySection = filteredStrategies.length > 0 || filteredProfiles.length > 0 || filteredGroups.length > 0;
+
+      return h(ModalDialog, {
+        title: title || t('modelPickerTitle'),
+        small: true,
+        onClose,
+        testid: 'fleet-unified-model-picker-modal',
+        footer: [
+          h(Button, { key: 'cx', onClick: onClose }, t('cancel')),
+          draftSlot ? h(Button, {
+            key: 'ok',
+            primary: true,
+            testid: 'fleet-model-picker-confirm',
+            onClick: () => onSelect?.({ kind: 'model', slot: draftSlot }),
+          }, t('confirm')) : null,
+        ],
+      }, [
+        h('input', {
+          key: 'q',
+          className: 'fleet-input',
+          'data-testid': 'fleet-model-picker-search',
+          style: { marginBottom: 10 },
+          placeholder: t('unifiedPickerSearchPlaceholder'),
+          value: query,
+          autoFocus: true,
+          onChange: (e) => setQuery(e.target.value),
+        }),
+
+        // 选中具体模型时在顶部显示当前草稿与思考深度切换栏
+        draftSlot ? h('div', {
+          key: 'cur',
+          style: {
+            marginBottom: 10,
+            padding: '9px 11px',
+            borderRadius: 9,
+            background: T.bgPlatform,
+            border: `1px solid ${T.borderSelected}`,
+          },
+        }, [
+          h('div', { key: 'row', className: 'fleet-between', style: { gap: 6 } }, [
+            h('div', { key: 'l', className: 'fleet-row', style: { gap: 6 } }, [
+              h('span', { key: 'p', className: 'fleet-mp-provider-tag' }, draftSlot.provider),
+              h('span', { key: 'm', style: { fontWeight: 600, fontSize: 13 } }, selectedMeta?.modelInfo?.name || draftSlot.model),
+            ]),
+            draftSlot.reasoningEffort ? h('span', { key: 'ef', className: 'fleet-mp-effort-pill' }, draftSlot.reasoningEffort) : null,
+          ]),
+          selectedEfforts.length > 0 ? h('div', { key: 'eff', style: { marginTop: 8 } }, [
+            h('div', { key: 'el', className: 'fleet-muted', style: { fontSize: 11.5, marginBottom: 5 } }, t('modelPickerEffortLabel')),
+            h('div', { key: 'eb', className: 'fleet-effort-bar' }, [
+              h('button', {
+                key: '__def',
+                type: 'button',
+                className: 'fleet-effort-chip',
+                'data-active': !draftSlot.reasoningEffort ? 'true' : 'false',
+                onClick: () => setDraftSlot((prev) => (prev ? { provider: prev.provider, model: prev.model } : null)),
+              }, t('modelPickerEffortDefault')),
+              ...selectedEfforts.map((eff) => h('button', {
+                key: eff,
+                type: 'button',
+                className: 'fleet-effort-chip',
+                'data-active': draftSlot.reasoningEffort === eff ? 'true' : 'false',
+                onClick: () => setDraftSlot((prev) => (prev ? { provider: prev.provider, model: prev.model, reasoningEffort: eff } : null)),
+              }, eff)),
+            ]),
+          ]) : null,
+        ]) : null,
+
+        !hasAnySection
+          ? h('div', { key: 'empty', className: 'fleet-empty' }, groups.length === 0 && profiles.length === 0 ? t('modelPickerNoCatalog') : t('modelPickerNoMatch'))
+          : h('div', { key: 'list', className: 'fleet-mp-list' }, [
+            // 一、快捷/智能策略
+            filteredStrategies.length > 0 ? h('div', { key: 'sec-strat' }, [
+              h('div', { key: 'hd', className: 'fleet-mp-group-hd' }, [
+                h('span', { key: 'n' }, t('unifiedPickerSecStrategies')),
+                h('span', { key: 'c' }, String(filteredStrategies.length)),
+              ]),
+              ...filteredStrategies.map((st) => {
+                const isSelected = !draftSlot && value?.kind === 'strategy' && value.key === st.key;
+                return h('div', {
+                  key: st.key,
+                  className: 'fleet-mp-item',
+                  'data-selected': isSelected ? 'true' : 'false',
+                  'data-testid': `fleet-unified-opt-strategy-${st.key}`,
+                  onClick: () => onSelect?.({ kind: 'strategy', key: st.key }),
+                }, [
+                  h('div', { key: 'top', className: 'fleet-between', style: { gap: 8 } }, [
+                    h('div', { key: 'nm', style: { minWidth: 0 } }, [
+                      h('div', { key: 't', style: { fontSize: 13, fontWeight: isSelected ? 600 : 500 } }, `${st.icon ? `${st.icon} ` : ''}${st.label}`),
+                      st.desc ? h('div', { key: 'd', className: 'fleet-muted', style: { fontSize: 11, marginTop: 1 } }, st.desc) : null,
+                    ]),
+                    h('div', { key: 'rt', className: 'fleet-row', style: { gap: 5, flexShrink: 0 } }, [
+                      st.badge ? h('span', { key: 'bg', className: 'fleet-chip' }, st.badge) : null,
+                      isSelected ? h('span', { key: 'ck', style: { color: T.brand, fontWeight: 700, fontSize: 13 } }, '✓') : null,
+                    ]),
+                  ]),
+                ]);
+              }),
+            ]) : null,
+
+            // 二、我的模型档案
+            filteredProfiles.length > 0 ? h('div', { key: 'sec-prof' }, [
+              h('div', { key: 'hd', className: 'fleet-mp-group-hd' }, [
+                h('span', { key: 'n' }, t('unifiedPickerSecProfiles')),
+                h('span', { key: 'c' }, String(filteredProfiles.length)),
+              ]),
+              ...filteredProfiles.map((p) => {
+                const bound = Boolean(p.provider && p.model);
+                const isSelected = !draftSlot && !profileAsSlot && value?.kind === 'profile' && value.profileId === p.id;
+                const pInfo = bound ? formatModelDisplay({ provider: p.provider, model: p.model, reasoningEffort: p.reasoningEffort }, catalog) : null;
+                return h('div', {
+                  key: p.id,
+                  className: 'fleet-mp-item',
+                  'data-selected': isSelected ? 'true' : 'false',
+                  'data-testid': `fleet-unified-opt-profile-${p.id}`,
+                  style: bound ? undefined : { opacity: 0.5, cursor: 'not-allowed' },
+                  onClick: () => {
+                    if (!bound) return;
+                    if (profileAsSlot) {
+                      onSelect?.({
+                        kind: 'model',
+                        slot: {
+                          provider: p.provider,
+                          model: p.model,
+                          ...(p.reasoningEffort ? { reasoningEffort: p.reasoningEffort } : {}),
+                        },
+                      });
+                    } else {
+                      onSelect?.({ kind: 'profile', profileId: p.id });
+                    }
+                  },
+                }, [
+                  h('div', { key: 'top', className: 'fleet-between', style: { gap: 8 } }, [
+                    h('div', { key: 'nm', style: { minWidth: 0 } }, [
+                      h('div', { key: 't', style: { fontSize: 13, fontWeight: isSelected ? 600 : 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+                        `${p.icon || '✨'} ${p.name}`),
+                      h('div', { key: 'd', className: 'fleet-muted', style: { fontSize: 11, marginTop: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+                        bound
+                          ? `${p.provider}/${pInfo?.displayName || p.model}${profileAsSlot ? ` · ${t('unifiedPickerProfileAsSlotHint')}` : ''}`
+                          : t('profileUnboundTag')),
+                    ]),
+                    h('div', { key: 'rt', className: 'fleet-row', style: { gap: 5, flexShrink: 0 } }, [
+                      p.reasoningEffort ? h('span', { key: 'ef', className: 'fleet-mp-effort-pill' }, p.reasoningEffort) : null,
+                      isSelected ? h('span', { key: 'ck', style: { color: T.brand, fontWeight: 700, fontSize: 13 } }, '✓') : null,
+                    ]),
+                  ]),
+                ]);
+              }),
+            ]) : null,
+
+            // 三、全部具体模型（按供应商分组）
+            filteredGroups.length > 0 ? h('div', { key: 'sec-models' }, [
+              h('div', { key: 'sec-hd', className: 'fleet-mp-group-hd' }, [
+                h('span', { key: 'n' }, t('unifiedPickerSecModels')),
+                h('span', { key: 'c' }, String(filteredGroups.reduce((acc, g) => acc + g.models.length, 0))),
+              ]),
+              ...filteredGroups.map((g) => h('div', { key: g.provider }, [
+                h('div', { key: 'hd', className: 'fleet-mp-group-hd', style: { fontSize: 11, opacity: 0.85 } }, [
+                  h('span', { key: 'n' }, g.name && g.name !== g.provider ? `${g.name} (${g.provider})` : g.provider),
+                  h('span', { key: 'c' }, String(g.models.length)),
+                ]),
+                ...g.models.map((m) => {
+                  const isSelected = Boolean(draftSlot && draftSlot.provider === g.provider && draftSlot.model === m.model);
+                  const efforts = Array.isArray(m.efforts) ? m.efforts : [];
+                  return h('div', {
+                    key: m.model,
+                    className: 'fleet-mp-item',
+                    'data-selected': isSelected ? 'true' : 'false',
+                    onClick: () => {
+                      const keepEffort = isSelected && draftSlot?.reasoningEffort && efforts.includes(draftSlot.reasoningEffort)
+                        ? draftSlot.reasoningEffort
+                        : undefined;
+                      const nextSlot = {
+                        provider: g.provider,
+                        model: m.model,
+                        ...(keepEffort ? { reasoningEffort: keepEffort } : {}),
+                      };
+                      // 若该模型无思考深度可选，双击/再点即确认；有思考深度时在顶部栏自由切换后点确认
+                      if (efforts.length === 0) {
+                        onSelect?.({ kind: 'model', slot: nextSlot });
+                      } else {
+                        setDraftSlot(nextSlot);
+                      }
+                    },
+                  }, [
+                    h('div', { key: 'top', className: 'fleet-between', style: { gap: 8 } }, [
+                      h('div', { key: 'nm', style: { minWidth: 0 } }, [
+                        h('div', { key: 't', style: { fontSize: 13, fontWeight: isSelected ? 600 : 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, m.name || m.model),
+                        m.name && m.name !== m.model ? h('div', { key: 'id', className: 'fleet-mono fleet-muted', style: { fontSize: 11 } }, m.model) : null,
+                      ]),
+                      h('div', { key: 'rt', className: 'fleet-row', style: { gap: 5, flexShrink: 0 } }, [
+                        efforts.length > 0 ? h('span', { key: 'ec', className: 'fleet-chip' }, `${efforts.length} ${t('modelPickerEffortsUnit')}`) : null,
+                        isSelected ? h('span', { key: 'ck', style: { color: T.brand, fontWeight: 700, fontSize: 13 } }, '✓') : null,
+                      ]),
+                    ]),
+                  ]);
+                }),
+              ])),
+            ]) : null,
+          ]),
+      ]);
+    }
+
+    function UnifiedModelPickerTrigger({
+      t,
+      catalog,
+      profiles = [],
+      strategies = [],
+      profileAsSlot = false,
+      value,
+      placeholder,
+      disabled,
+      testid,
+      pickerTitle,
+      onChange,
+    }) {
+      const [open, setOpen] = React.useState(false);
+
+      const renderSummary = () => {
+        if (value?.kind === 'profile' && value.profileId) {
+          const prof = (profiles ?? []).find((p) => p.id === value.profileId);
+          if (prof) {
+            const pInfo = prof.provider && prof.model ? formatModelDisplay({ provider: prof.provider, model: prof.model, reasoningEffort: prof.reasoningEffort }, catalog) : null;
+            return h('div', { key: 'val', className: 'fleet-row', style: { gap: 6, minWidth: 0, flexWrap: 'nowrap', overflow: 'hidden' } }, [
+              h('span', { key: 'tag', className: 'fleet-mp-provider-tag' }, t('unifiedPickerTagProfile')),
+              h('span', { key: 'nm', style: { fontWeight: 500, flexShrink: 0 } }, `${prof.icon || '✨'} ${prof.name}`),
+              pInfo ? h('span', { key: 'm', className: 'fleet-muted', style: { fontSize: 11.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `· ${pInfo.displayName}`) : null,
+              prof.reasoningEffort ? h('span', { key: 'e', className: 'fleet-mp-effort-pill' }, prof.reasoningEffort) : null,
+            ]);
+          }
+        }
+        if (value?.kind === 'model' && value.slot?.provider && value.slot?.model) {
+          const info = formatModelDisplay(value.slot, catalog);
+          if (info) {
+            return h('div', { key: 'val', className: 'fleet-row', style: { gap: 6, minWidth: 0, flexWrap: 'nowrap', overflow: 'hidden' } }, [
+              h('span', { key: 'p', className: 'fleet-mp-provider-tag' }, info.provider),
+              h('span', { key: 'm', style: { fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, info.displayName),
+              info.effort ? h('span', { key: 'e', className: 'fleet-mp-effort-pill' }, info.effort) : null,
+            ]);
+          }
+        }
+        if (value?.kind === 'strategy' && value.key) {
+          const st = (strategies ?? []).find((s) => s.key === value.key);
+          if (st) {
+            return h('div', { key: 'val', className: 'fleet-row', style: { gap: 6, minWidth: 0, flexWrap: 'nowrap', overflow: 'hidden' } }, [
+              h('span', { key: 'tag', className: 'fleet-mp-provider-tag' }, t('unifiedPickerTagStrategy')),
+              h('span', { key: 'm', style: { fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `${st.icon ? `${st.icon} ` : ''}${st.label}`),
+            ]);
+          }
+        }
+        return h('span', { key: 'ph', className: 'fleet-muted', style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, placeholder || t('modelPickerPlaceholder'));
+      };
+
+      return h(React.Fragment, null, [
+        h('button', {
+          key: 'btn',
+          type: 'button',
+          className: 'fleet-model-picker-btn',
+          'data-testid': testid,
+          disabled,
+          onClick: () => setOpen(true),
+        }, [
+          renderSummary(),
+          h('span', { key: 'ar', className: 'fleet-muted', style: { flexShrink: 0, fontSize: 11 } }, '▾'),
+        ]),
+        open ? h(UnifiedModelPickerModal, {
+          key: 'modal',
+          t,
+          title: pickerTitle,
+          catalog,
+          profiles,
+          strategies,
+          profileAsSlot,
+          value,
+          onClose: () => setOpen(false),
+          onSelect: (nextVal) => {
+            setOpen(false);
+            onChange?.(nextVal);
+          },
+        }) : null,
+      ]);
+    }
+
     // ---- 模型档案新建/编辑弹窗（含 14 项分类一键预填模板）----
     function ProfileEditorModal({
       t,
@@ -2252,6 +2591,12 @@ window.__ModuleLoader__.load({
       const [modelMode, setModelMode] = React.useState(initWsModel?.mode || 'auto');
       const [pinnedProfileId, setPinnedProfileId] = React.useState(initWsModel?.mode === 'profile' ? (initWsModel.profileId || '') : '');
       const [pinnedModel, setPinnedModel] = React.useState(initWsModel?.mode === 'model' ? (initWsModel.model || null) : null);
+      const initMemPol = target?.memoryPolicy ?? { automation: 'inherit', gitSyncMode: 'inherit', excludeEpisodesOnPush: 'inherit' };
+      const [memAutomation, setMemAutomation] = React.useState(initMemPol.automation || 'inherit');
+      const [memGitSync, setMemGitSync] = React.useState(initMemPol.gitSyncMode || 'inherit');
+      const [memExcludeEp, setMemExcludeEp] = React.useState(
+        initMemPol.excludeEpisodesOnPush === true ? 'true' : (initMemPol.excludeEpisodesOnPush === false ? 'false' : 'inherit'),
+      );
       const [refreshing, setRefreshing] = React.useState(false);
       const [pending, setPending] = React.useState(false);
       const [error, setError] = React.useState(null);
@@ -2295,6 +2640,11 @@ window.__ModuleLoader__.load({
               aliases,
               topics,
               workspaceModel,
+              memoryPolicy: {
+                automation: memAutomation,
+                gitSyncMode: memGitSync,
+                excludeEpisodesOnPush: memExcludeEp === 'true' ? true : (memExcludeEp === 'false' ? false : 'inherit'),
+              },
             },
           });
           showMessage(t('wsRoutingSaved'), 'ok');
@@ -2357,45 +2707,91 @@ window.__ModuleLoader__.load({
         ]),
         h('div', { key: 'f4' }, [
           h('label', { key: 'l', className: 'fleet-kv-label', style: { display: 'block', marginBottom: 6 } }, t('wsRoutingModelPolicyLabel')),
-          h('div', { key: 'seg', className: 'fleet-pill-group', style: { marginBottom: 8 } }, [
-            ['auto', t('wsRoutingModelAuto')],
-            ['profile', t('wsRoutingModelProfile')],
-            ['model', t('wsRoutingModelSpecific')],
-          ].map(([mKey, label]) => h('button', {
-            key: mKey,
-            type: 'button',
-            className: 'fleet-pill',
-            'data-active': modelMode === mKey ? 'true' : 'false',
-            onClick: () => {
-              setModelMode(mKey);
-              if (mKey === 'profile' && !pinnedProfileId && activeProfiles[0]) {
-                setPinnedProfileId(activeProfiles[0].id);
-              }
-            },
-          }, label))),
-          modelMode === 'profile' ? h('select', {
-            key: 'psel',
-            className: 'fleet-select',
-            'data-testid': 'fleet-ws-routing-tier',
-            value: pinnedProfileId,
-            onChange: (e) => setPinnedProfileId(e.target.value),
-          }, [
-            h('option', { key: '__none', value: '' }, t('wsRoutingSelectProfilePlaceholder')),
-            ...allProfiles.map((p) => h('option', {
-              key: p.id,
-              value: p.id,
-              disabled: !p.provider || !p.model,
-            }, `${p.icon || '✨'} ${p.name}${p.model ? ` · ${p.model}` : ` (${t('profileUnboundTag')})`}`)),
-          ]) : null,
-          modelMode === 'model' ? h(ModelPickerTrigger, {
-            key: 'mp',
+          h(UnifiedModelPickerTrigger, {
+            key: 'ump',
             t,
             catalog,
-            value: pinnedModel,
-            placeholder: t('modelPickerPlaceholder'),
+            profiles: allProfiles,
+            strategies: [
+              { key: 'auto', icon: '✨', label: t('wsRoutingModelAuto') },
+            ],
+            value: modelMode === 'profile' && pinnedProfileId
+              ? { kind: 'profile', profileId: pinnedProfileId }
+              : (modelMode === 'model' && pinnedModel?.provider && pinnedModel?.model
+                ? { kind: 'model', slot: pinnedModel }
+                : { kind: 'strategy', key: 'auto' }),
             pickerTitle: t('wsRoutingModelPolicyLabel'),
-            onChange: setPinnedModel,
-          }) : null,
+            placeholder: t('wsRoutingModelAuto'),
+            testid: 'fleet-ws-routing-model-picker',
+            onChange: (next) => {
+              if (!next || next.kind === 'strategy') {
+                setModelMode('auto');
+                setPinnedProfileId('');
+                setPinnedModel(null);
+              } else if (next.kind === 'profile') {
+                setModelMode('profile');
+                setPinnedProfileId(next.profileId);
+                setPinnedModel(null);
+              } else if (next.kind === 'model') {
+                setModelMode('model');
+                setPinnedProfileId('');
+                setPinnedModel(next.slot);
+              }
+            },
+          }),
+        ]),
+        h('div', {
+          key: 'f5',
+          'data-testid': 'fleet-ws-routing-memory-policy',
+          style: { marginTop: 14, paddingTop: 12, borderTop: `1px solid ${T.border1}`, display: 'flex', flexDirection: 'column', gap: 8 },
+        }, [
+          h('label', { key: 'l', className: 'fleet-kv-label' }, t('wsMemPolicyTitle')),
+          h('div', { key: 'auto-row', className: 'fleet-between', style: { gap: 8, flexWrap: 'wrap' } }, [
+            h('span', { key: 'k', className: 'fleet-muted', style: { fontSize: 12 } }, t('wsMemPolicyAutoLabel')),
+            h('div', { key: 'seg', className: 'fleet-pill-group' }, [
+              ['inherit', t('wsMemPolicyInherit')],
+              ['enabled', t('wsMemPolicyEnabled')],
+              ['disabled', t('wsMemPolicyDisabled')],
+            ].map(([val, label]) => h('button', {
+              key: val,
+              type: 'button',
+              className: 'fleet-pill',
+              style: { fontSize: 11.5, padding: '2px 8px' },
+              'data-active': memAutomation === val ? 'true' : 'false',
+              onClick: () => setMemAutomation(val),
+            }, label))),
+          ]),
+          h('div', { key: 'git-row', className: 'fleet-between', style: { gap: 8, flexWrap: 'wrap' } }, [
+            h('span', { key: 'k', className: 'fleet-muted', style: { fontSize: 12 } }, t('wsMemPolicyGitLabel')),
+            h('div', { key: 'seg', className: 'fleet-pill-group' }, [
+              ['inherit', t('wsMemPolicyInherit')],
+              ['off', t('memAutoGitModeOff')],
+              ['commit', t('memAutoGitModeCommit')],
+              ['sync', t('memAutoGitModeSync')],
+            ].map(([val, label]) => h('button', {
+              key: val,
+              type: 'button',
+              className: 'fleet-pill',
+              style: { fontSize: 11.5, padding: '2px 8px' },
+              'data-active': memGitSync === val ? 'true' : 'false',
+              onClick: () => setMemGitSync(val),
+            }, label))),
+          ]),
+          h('div', { key: 'ep-row', className: 'fleet-between', style: { gap: 8, flexWrap: 'wrap' } }, [
+            h('span', { key: 'k', className: 'fleet-muted', style: { fontSize: 12 } }, t('wsMemPolicyExcludeEpLabel')),
+            h('div', { key: 'seg', className: 'fleet-pill-group' }, [
+              ['inherit', t('wsMemPolicyInherit')],
+              ['true', t('wsMemPolicyExclude')],
+              ['false', t('wsMemPolicyInclude')],
+            ].map(([val, label]) => h('button', {
+              key: val,
+              type: 'button',
+              className: 'fleet-pill',
+              style: { fontSize: 11.5, padding: '2px 8px' },
+              'data-active': memExcludeEp === val ? 'true' : 'false',
+              onClick: () => setMemExcludeEp(val),
+            }, label))),
+          ]),
         ]),
       ]);
     }
@@ -3326,10 +3722,13 @@ window.__ModuleLoader__.load({
       const [advancedOpen, setAdvancedOpen] = React.useState(false);
       const [assistantStatus, setAssistantStatus] = React.useState(null);
       const [dreamRunning, setDreamRunning] = React.useState(false);
+      const [smartSyncRunning, setSmartSyncRunning] = React.useState(false);
       const [dreamReviewPending, setDreamReviewPending] = React.useState(false);
       const [proHelpOpen, setProHelpOpen] = React.useState(false);
+      const [dreamAdvancedOpen, setDreamAdvancedOpen] = React.useState(false);
       const [dreamHistoryOpen, setDreamHistoryOpen] = React.useState(false);
       const [dreamHistoryIdx, setDreamHistoryIdx] = React.useState(0);
+      const [rollbackBusyKey, setRollbackBusyKey] = React.useState('');
       const [hardForgetOpen, setHardForgetOpen] = React.useState(false);
       const [forgottenData, setForgottenData] = React.useState(null);
       const [forgetQuery, setForgetQuery] = React.useState('');
@@ -3352,6 +3751,46 @@ window.__ModuleLoader__.load({
           webhookEvents: ['due', 'delegation', 'waiting'],
         },
       });
+      const DEFAULT_MA = {
+        enabled: false,
+        presetHint: null,
+        model: { mode: 'follow_assistant', profileId: null, slot: null, nightlyOverride: null },
+        schedule: {
+          daytimeIdleEnabled: true,
+          idleMinutes: 25,
+          cooldownMinutes: 180,
+          nightlyEnabled: true,
+          nightlyTriggerMode: 'scheduled',
+          nightlyTime: '02:00',
+          catchUpOnWake: true,
+          quietHours: '23:00-08:00',
+        },
+        scopes: {
+          assistantMemory: true,
+          workspaceMemory: true,
+          autoArchiveEpisodes: true,
+          allowDecisionsAppend: false,
+          inboxPrep: true,
+          periodicReview: 'off',
+          nudgeEnabled: true,
+        },
+        budget: {
+          skipIfNoDelta: true,
+          maxWorkspacesPerRun: 5,
+          maxSessionsPerRun: 15,
+          minSessionTurnsForEpisode: 3,
+        },
+        gitSync: {
+          smartRepoSyncEnabled: false,
+          personalMemoryMode: 'commit',
+          workspaceDefaultMode: 'commit',
+          dirtyRepoPolicy: 'commit_memory',
+          excludeEpisodesOnPush: false,
+          commitMessagePrefix: 'chore(memory):',
+        },
+        workspacePolicies: {},
+      };
+      const [maDraft, setMaDraft] = React.useState(DEFAULT_MA);
       const [mrDraft, setMrDraft] = React.useState({
         routerEnabled: true,
         routerModelMode: 'auxiliary',
@@ -3415,7 +3854,9 @@ window.__ModuleLoader__.load({
           webhookEvents: ['due', 'delegation', 'waiting'],
         },
       };
+      const savedMa = settings?.settings?.memoryAutomation ?? DEFAULT_MA;
       const savedAssistantKey = JSON.stringify(savedAssistant);
+      const savedMaKey = JSON.stringify(savedMa);
       const savedMrKey = JSON.stringify(savedMr);
       React.useEffect(() => {
         setSensitiveDraft(savedSensitive);
@@ -3425,12 +3866,14 @@ window.__ModuleLoader__.load({
         setRulesDraft(savedRules);
         setMrDraft(JSON.parse(savedMrKey));
         setAssistantDraft(JSON.parse(savedAssistantKey));
-      }, [savedRules, savedMrKey, savedAssistantKey]);
+        setMaDraft(JSON.parse(savedMaKey));
+      }, [savedRules, savedMrKey, savedAssistantKey, savedMaKey]);
 
       const listsDirty = sensitiveDraft !== savedSensitive || ignoredDraft !== savedIgnored;
       const routingDirty = rulesDraft !== savedRules
         || JSON.stringify(mrDraft) !== savedMrKey
-        || JSON.stringify(assistantDraft) !== savedAssistantKey;
+        || JSON.stringify(assistantDraft) !== savedAssistantKey
+        || JSON.stringify(maDraft) !== savedMaKey;
 
       async function run(fn, okText) {
         setPending(true);
@@ -3456,7 +3899,12 @@ window.__ModuleLoader__.load({
       const saveRouting = () => run(
         () => api('settings', {
           method: 'POST',
-          body: { routingRules: splitLines(rulesDraft), modelRouting: mrDraft, assistant: assistantDraft },
+          body: {
+            routingRules: splitLines(rulesDraft),
+            modelRouting: mrDraft,
+            assistant: assistantDraft,
+            memoryAutomation: maDraft,
+          },
         }),
         t('settingSaved'),
       );
@@ -3472,6 +3920,7 @@ window.__ModuleLoader__.load({
               routingRules: splitLines(rulesDraft),
               modelRouting: nextMr,
               assistant: nextAssistant ?? assistantDraft,
+              memoryAutomation: maDraft,
             },
           }),
           okText,
@@ -3653,7 +4102,7 @@ window.__ModuleLoader__.load({
 
             // 2. 顶部双列核心配置：路由判断模型 + Fleet 兜底默认模型
             h('div', { key: 'top-grid', className: 'fleet-routing-top-grid' }, [
-              // 左盒：路由判断模型（DSH 0.4 默认跟随官方辅助模型）
+              // 左盒：路由判断模型（统一选择器：DSH 辅助模型 / 档案快填 / 任意具体模型）
               h('div', { key: 'rt-box', className: 'fleet-routing-box' }, (() => {
                 const routerMode = mrDraft.routerModelMode === 'custom' ? 'custom' : 'auxiliary';
                 const resolvedAux = routingStatus?.resolvedRouterModel ?? effectiveRouter ?? null;
@@ -3667,37 +4116,35 @@ window.__ModuleLoader__.load({
                   ]),
                   h('div', { key: 'h', className: 'fleet-muted', style: { marginBottom: 8, fontSize: 11.5 } },
                     routerMode === 'auxiliary' ? t('routingRouterAuxHint') : t('routingRouterModelHint')),
-                  h('div', { key: 'seg', className: 'fleet-pill-group', style: { marginBottom: 8 } }, [
-                    ['auxiliary', t('routingRouterModeAux')],
-                    ['custom', t('routingRouterModeCustom')],
-                  ].map(([mKey, label]) => h('button', {
-                    key: mKey,
-                    type: 'button',
-                    className: 'fleet-pill',
-                    'data-testid': `fleet-setting-router-mode-${mKey}`,
-                    style: { fontSize: 11.5, padding: '3px 8px' },
-                    'data-active': routerMode === mKey ? 'true' : 'false',
-                    disabled: pending,
-                    onClick: () => setMrDraft((prev) => ({ ...prev, routerModelMode: mKey })),
-                  }, label))),
-                  routerMode === 'custom' ? h(ModelPickerTrigger, {
-                    key: 'mp',
+                  h(UnifiedModelPickerTrigger, {
+                    key: 'ump',
                     t,
                     catalog,
-                    value: routerSlot,
+                    profiles,
+                    profileAsSlot: true,
+                    strategies: [
+                      {
+                        key: 'auxiliary',
+                        icon: '⚡',
+                        label: t('routingRouterModeAux'),
+                        desc: t('routingRouterAuxHint'),
+                      },
+                    ],
+                    value: routerMode === 'custom' && routerSlot
+                      ? { kind: 'model', slot: routerSlot }
+                      : { kind: 'strategy', key: 'auxiliary' },
                     disabled: pending,
                     testid: 'fleet-setting-router-model',
                     pickerTitle: t('routingRouterModelLabel'),
-                    placeholder: catalog?.default
-                      ? `${t('routingTierUseDefault')} (${catalog.default.model})`
-                      : t('routingTierUseDefault'),
-                    clearLabel: t('routingTierUseDefault'),
-                    onChange: (slot) => setMrDraft((prev) => ({
-                      ...prev,
-                      routerModelMode: slot ? 'custom' : 'auxiliary',
-                      routerModel: slot,
-                    })),
-                  }) : null,
+                    placeholder: t('routingRouterModeAux'),
+                    onChange: (next) => {
+                      if (!next || next.kind === 'strategy') {
+                        setMrDraft((prev) => ({ ...prev, routerModelMode: 'auxiliary' }));
+                      } else if (next.kind === 'model') {
+                        setMrDraft((prev) => ({ ...prev, routerModelMode: 'custom', routerModel: next.slot }));
+                      }
+                    },
+                  }),
                   resolvedAux ? h('div', { key: 'eff', className: 'fleet-muted', style: { marginTop: 6, fontSize: 11.5 } },
                     `${t('routingEffectiveModel')}: ${resolvedAux.provider}/${resolvedAux.model}`) : null,
                   lastDiag && lastDiag.ok === false ? h('div', { key: 'diag', className: 'fleet-muted', style: { marginTop: 3, fontSize: 11.5, color: T.warnLabel } },
@@ -3705,7 +4152,7 @@ window.__ModuleLoader__.load({
                 ];
               })()),
 
-              // 右盒：Fleet 兜底默认模型（彻底消灭 DSH 上一个模型盲盒）
+              // 右盒：Fleet 兜底默认模型（统一选择器：跟随 DSH / 绑定档案 / 任意具体模型）
               h('div', { key: 'def-box', className: 'fleet-routing-box', 'data-testid': 'fleet-setting-default-model' }, [
                 h('div', { key: 'hd', className: 'fleet-between', style: { marginBottom: 2, gap: 6 } }, [
                   h('span', { key: 'l', style: { fontSize: 13, fontWeight: 600 } }, t('defaultModelLabel')),
@@ -3714,75 +4161,38 @@ window.__ModuleLoader__.load({
                     : h(Chip, { key: 'st', tone: 'warn' }, t('defaultModelDshBadge')),
                 ]),
                 h('div', { key: 'h', className: 'fleet-muted', style: { marginBottom: 8, fontSize: 11.5 } }, t('defaultModelHint')),
-                h('div', { key: 'seg', className: 'fleet-pill-group', style: { marginBottom: 8 } }, [
-                  ['profile', t('defaultModelModeProfile')],
-                  ['model', t('defaultModelModeSpecific')],
-                  ['dsh', t('defaultModelModeDsh')],
-                ].map(([mKey, label]) => h('button', {
-                  key: mKey,
-                  type: 'button',
-                  className: 'fleet-pill',
-                  style: { fontSize: 11.5, padding: '3px 8px' },
-                  'data-active': defMode === mKey ? 'true' : 'false',
-                  onClick: () => {
-                    if (mKey === 'dsh') {
-                      setMrDraft((prev) => ({ ...prev, defaultModel: { mode: 'dsh' } }));
-                    } else if (mKey === 'profile') {
-                      const firstActive = activeProfiles[0] ?? null;
-                      setMrDraft((prev) => ({
-                        ...prev,
-                        defaultModel: { mode: 'profile', profileId: firstActive ? firstActive.id : '' },
-                      }));
-                    } else {
-                      setMrDraft((prev) => ({
-                        ...prev,
-                        defaultModel: { mode: 'model', model: prev.defaultModel?.model ?? (catalog?.default ?? null) },
-                      }));
-                    }
-                  },
-                }, label))),
-                defMode === 'profile' ? h('select', {
-                  key: 'psel',
-                  className: 'fleet-select',
-                  'data-testid': 'fleet-default-profile-select',
-                  value: defaultModelCfg.profileId || '',
-                  onChange: (e) => {
-                    const pid = e.target.value;
-                    setMrDraft((prev) => ({
-                      ...prev,
-                      defaultModel: pid ? { mode: 'profile', profileId: pid } : { mode: 'dsh' },
-                    }));
-                  },
-                }, [
-                  h('option', { key: '__none', value: '' }, t('wsRoutingSelectProfilePlaceholder')),
-                  ...profiles.map((p) => h('option', {
-                    key: p.id,
-                    value: p.id,
-                    disabled: !p.provider || !p.model,
-                  }, `${p.icon || '✨'} ${p.name}${p.model ? ` · ${p.model}${p.reasoningEffort ? ` (${p.reasoningEffort})` : ''}` : ` (${t('profileUnboundTag')})`}`)),
-                ]) : null,
-                defMode === 'profile' && !isFallbackLocked ? h('div', {
-                  key: 'prof-dsh-note',
-                  className: 'fleet-muted',
-                  style: { marginTop: 6, fontSize: 11.5, lineHeight: 1.45 },
-                }, activeProfiles.length > 0 ? t('defaultModelDshWarnHasProfiles') : t('defaultModelDshWarnEmpty')) : null,
-                defMode === 'model' ? h(ModelPickerTrigger, {
-                  key: 'dmp',
+                h(UnifiedModelPickerTrigger, {
+                  key: 'ump',
                   t,
                   catalog,
-                  value: defaultModelCfg.model ?? null,
+                  profiles,
+                  strategies: [
+                    { key: 'dsh', icon: '🔧', label: t('defaultModelModeDsh') },
+                  ],
+                  value: defMode === 'profile' && defaultModelCfg.profileId
+                    ? { kind: 'profile', profileId: defaultModelCfg.profileId }
+                    : (defMode === 'model' && defaultModelCfg.model
+                      ? { kind: 'model', slot: defaultModelCfg.model }
+                      : { kind: 'strategy', key: 'dsh' }),
                   disabled: pending,
                   testid: 'fleet-default-model-picker',
                   pickerTitle: t('defaultModelLabel'),
-                  placeholder: t('modelPickerPlaceholder'),
-                  clearLabel: t('defaultModelModeDsh'),
-                  onChange: (slot) => setMrDraft((prev) => ({
-                    ...prev,
-                    defaultModel: slot ? { mode: 'model', model: slot } : { mode: 'dsh' },
-                  })),
-                }) : null,
-                defMode === 'dsh' ? h('div', { key: 'dsh-note', className: 'fleet-muted', style: { fontSize: 11.5, lineHeight: 1.45 } },
-                  activeProfiles.length > 0 ? t('defaultModelDshWarnHasProfiles') : t('defaultModelDshWarnEmpty')) : null,
+                  placeholder: t('defaultModelModeDsh'),
+                  onChange: (next) => {
+                    if (!next || next.kind === 'strategy') {
+                      setMrDraft((prev) => ({ ...prev, defaultModel: { mode: 'dsh' } }));
+                    } else if (next.kind === 'profile') {
+                      setMrDraft((prev) => ({ ...prev, defaultModel: { mode: 'profile', profileId: next.profileId } }));
+                    } else if (next.kind === 'model') {
+                      setMrDraft((prev) => ({ ...prev, defaultModel: { mode: 'model', model: next.slot } }));
+                    }
+                  },
+                }),
+                !isFallbackLocked ? h('div', {
+                  key: 'dsh-note',
+                  className: 'fleet-muted',
+                  style: { marginTop: 6, fontSize: 11.5, lineHeight: 1.45 },
+                }, activeProfiles.length > 0 ? t('defaultModelDshWarnHasProfiles') : t('defaultModelDshWarnEmpty')) : null,
               ]),
             ]),
 
@@ -3792,7 +4202,7 @@ window.__ModuleLoader__.load({
               h('span', { key: 'v' }, t('routingPriorityChain')),
             ]),
 
-            // 2.5 个人助理思考模型（与小路由模型解耦）
+            // 2.5 个人助理思考模型（统一选择器：自动 / 跟随 DSH / 绑定档案 / 任意具体模型）
             (() => {
               const asstModelCfg = assistantDraft?.model ?? { mode: 'auto' };
               const asstMode = asstModelCfg.mode || 'auto';
@@ -3822,95 +4232,128 @@ window.__ModuleLoader__.load({
                   h(Chip, { key: 'st', tone: asstBadgeTone }, asstBadgeText),
                 ]),
                 h('div', { key: 'h', className: 'fleet-muted', style: { marginBottom: 8, fontSize: 11.5 } }, t('assistantModelHint')),
-                h('div', { key: 'seg', className: 'fleet-pill-group', style: { marginBottom: 8 } }, [
-                  ['auto', t('assistantModelModeAuto')],
-                  ['profile', t('assistantModelModeProfile')],
-                  ['model', t('assistantModelModeSpecific')],
-                  ['dsh', t('assistantModelModeDsh')],
-                ].map(([mKey, label]) => h('button', {
-                  key: mKey,
-                  type: 'button',
-                  className: 'fleet-pill',
-                  style: { fontSize: 11.5, padding: '3px 8px' },
-                  'data-active': asstMode === mKey ? 'true' : 'false',
-                  onClick: () => {
-                    if (mKey === 'auto') {
-                      setAssistantDraft((prev) => ({ ...prev, model: { mode: 'auto' } }));
-                    } else if (mKey === 'dsh') {
-                      setAssistantDraft((prev) => ({ ...prev, model: { mode: 'dsh' } }));
-                    } else if (mKey === 'profile') {
-                      const prefer = profiles.find((p) => p.id === 'deep' && p.provider && p.model) ?? activeProfiles[0] ?? null;
-                      setAssistantDraft((prev) => ({ ...prev, model: { mode: 'profile', profileId: prefer ? prefer.id : '' } }));
-                    } else {
-                      setAssistantDraft((prev) => ({
-                        ...prev,
-                        model: { mode: 'model', model: asstModelCfg.model ?? (catalog?.default ?? null) },
-                      }));
-                    }
-                  },
-                }, label))),
-                asstMode === 'profile' ? h('select', {
-                  key: 'asel',
-                  className: 'fleet-select',
-                  'data-testid': 'fleet-assistant-profile-select',
-                  value: asstModelCfg.profileId || '',
-                  onChange: (e) => {
-                    const pid = e.target.value;
-                    setAssistantDraft((prev) => ({ ...prev, model: pid ? { mode: 'profile', profileId: pid } : { mode: 'auto' } }));
-                  },
-                }, [
-                  h('option', { key: '__none', value: '' }, t('wsRoutingSelectProfilePlaceholder')),
-                  ...profiles.map((p) => h('option', {
-                    key: p.id,
-                    value: p.id,
-                    disabled: !p.provider || !p.model,
-                  }, `${p.icon || '✨'} ${p.name}${p.model ? ` · ${p.model}${p.reasoningEffort ? ` (${p.reasoningEffort})` : ''}` : ` (${t('profileUnboundTag')})`}`)),
-                ]) : null,
-                asstMode === 'model' ? h(ModelPickerTrigger, {
-                  key: 'amp',
+                h(UnifiedModelPickerTrigger, {
+                  key: 'ump',
                   t,
                   catalog,
-                  value: asstModelCfg.model ?? null,
+                  profiles,
+                  strategies: [
+                    {
+                      key: 'auto',
+                      icon: '✨',
+                      label: t('assistantModelModeAuto'),
+                      desc: asstAutoProfile
+                        ? `${asstAutoProfile.icon || '🧠'} ${asstAutoProfile.name} (${asstAutoProfile.provider}/${asstAutoProfile.model})`
+                        : t('assistantModelAutoDetail'),
+                    },
+                    { key: 'dsh', icon: '🔧', label: t('assistantModelModeDsh') },
+                  ],
+                  value: asstMode === 'profile' && asstModelCfg.profileId
+                    ? { kind: 'profile', profileId: asstModelCfg.profileId }
+                    : (asstMode === 'model' && asstModelCfg.model
+                      ? { kind: 'model', slot: asstModelCfg.model }
+                      : { kind: 'strategy', key: asstMode === 'dsh' ? 'dsh' : 'auto' }),
                   disabled: pending,
                   testid: 'fleet-assistant-model-picker',
                   pickerTitle: t('assistantModelLabel'),
-                  placeholder: t('modelPickerPlaceholder'),
-                  clearLabel: t('assistantModelModeAuto'),
-                  onChange: (slot) => setAssistantDraft((prev) => ({
-                    ...prev,
-                    model: slot ? { mode: 'model', model: slot } : { mode: 'auto' },
-                  })),
-                }) : null,
-                asstMode === 'auto' ? h('div', { key: 'auto-note', className: 'fleet-muted', style: { fontSize: 11.5, lineHeight: 1.45 } },
+                  placeholder: t('assistantModelModeAuto'),
+                  onChange: (next) => {
+                    if (!next || next.kind === 'strategy') {
+                      setAssistantDraft((prev) => ({ ...prev, model: { mode: next?.key === 'dsh' ? 'dsh' : 'auto' } }));
+                    } else if (next.kind === 'profile') {
+                      setAssistantDraft((prev) => ({ ...prev, model: { mode: 'profile', profileId: next.profileId } }));
+                    } else if (next.kind === 'model') {
+                      setAssistantDraft((prev) => ({ ...prev, model: { mode: 'model', model: next.slot } }));
+                    }
+                  },
+                }),
+                asstMode === 'auto' ? h('div', { key: 'auto-note', className: 'fleet-muted', style: { marginTop: 6, fontSize: 11.5, lineHeight: 1.45 } },
                   asstAutoProfile
                     ? `${t('routingEffectiveModel')}: ${asstAutoProfile.icon || '🧠'} ${asstAutoProfile.name} (${asstAutoProfile.provider}/${asstAutoProfile.model})`
                     : t('assistantModelAutoDetail')) : null,
               ]);
             })(),
 
-            // 2.6 个人助理后台静默做梦与罕见拍肩设置
+            // 2.6 自动记忆整理、专用模型、夜间调度与多设备 Git 同步设置
             (() => {
-              const proCfg = assistantDraft?.proactivity ?? { enabled: false, quietHours: '23:00-08:00', cadence: 'off', nudgeEnabled: true };
-              const proEnabled = proCfg.enabled === true;
-              const proCadence = proCfg.cadence || 'off';
+              const ma = maDraft ?? DEFAULT_MA;
+              const maModel = ma.model ?? DEFAULT_MA.model;
+              const maSched = ma.schedule ?? DEFAULT_MA.schedule;
+              const maScopes = ma.scopes ?? DEFAULT_MA.scopes;
+              const maBudget = ma.budget ?? DEFAULT_MA.budget;
+              const maGit = ma.gitSync ?? DEFAULT_MA.gitSync;
+              const proEnabled = ma.enabled === true;
+              const proCadence = maScopes.periodicReview || 'off';
               const lastDreamSummary = assistantStatus?.state?.lastDreamSummary || '';
               const lastDreamAt = assistantStatus?.state?.lastDreamAt || '';
               const statusLine = lastDreamAt
                 ? `${t('assistantProactivityLastPrefix')}${lastDreamSummary || lastDreamAt}`
                 : t('assistantProactivityNeverDreamed');
-              const updatePro = (patch) => {
-                setAssistantDraft((prev) => ({
-                  ...prev,
-                  proactivity: {
-                    enabled: false,
-                    quietHours: '23:00-08:00',
-                    cadence: 'off',
-                    nudgeEnabled: true,
-                    ...(prev?.proactivity ?? {}),
-                    ...patch,
-                  },
-                }));
+
+              const patchMa = (mutator) => {
+                setMaDraft((prev) => {
+                  const base = prev ?? DEFAULT_MA;
+                  const next = mutator(base);
+                  setAssistantDraft((aPrev) => ({
+                    ...aPrev,
+                    proactivity: {
+                      ...(aPrev?.proactivity ?? {}),
+                      enabled: next.enabled === true,
+                      quietHours: next.schedule?.quietHours ?? '23:00-08:00',
+                      idleMinutes: next.schedule?.idleMinutes ?? 25,
+                      cooldownMinutes: next.schedule?.cooldownMinutes ?? 180,
+                      cadence: next.scopes?.periodicReview ?? 'off',
+                      nudgeEnabled: next.scopes?.nudgeEnabled !== false,
+                    },
+                  }));
+                  return next;
+                });
               };
+              const updateSched = (patch) => patchMa((prev) => ({ ...prev, presetHint: null, schedule: { ...(prev.schedule ?? DEFAULT_MA.schedule), ...patch } }));
+              const updateScopes = (patch) => patchMa((prev) => ({ ...prev, presetHint: null, scopes: { ...(prev.scopes ?? DEFAULT_MA.scopes), ...patch } }));
+              const updateBudget = (patch) => patchMa((prev) => ({ ...prev, presetHint: null, budget: { ...(prev.budget ?? DEFAULT_MA.budget), ...patch } }));
+              const updateGit = (patch) => patchMa((prev) => ({ ...prev, presetHint: null, gitSync: { ...(prev.gitSync ?? DEFAULT_MA.gitSync), ...patch } }));
+              const updateDreamModel = (patch) => patchMa((prev) => ({ ...prev, presetHint: null, model: { ...(prev.model ?? DEFAULT_MA.model), ...patch } }));
+
+              const applyPreset = (presetKey) => {
+                const presets = assistantStatus?.presets ?? null;
+                const localPresets = {
+                  saver: {
+                    enabled: false,
+                    model: { mode: 'auxiliary', profileId: null, slot: null, nightlyOverride: null },
+                    schedule: { ...DEFAULT_MA.schedule, daytimeIdleEnabled: false, nightlyEnabled: false, catchUpOnWake: false },
+                    scopes: { ...DEFAULT_MA.scopes, autoArchiveEpisodes: false, inboxPrep: false },
+                    budget: { ...DEFAULT_MA.budget, maxWorkspacesPerRun: 3, maxSessionsPerRun: 10 },
+                    gitSync: { ...DEFAULT_MA.gitSync, personalMemoryMode: 'commit', workspaceDefaultMode: 'commit' },
+                  },
+                  balanced: {
+                    enabled: true,
+                    model: { mode: 'follow_assistant', profileId: null, slot: null, nightlyOverride: null },
+                    schedule: { ...DEFAULT_MA.schedule, daytimeIdleEnabled: true, nightlyEnabled: true, nightlyTriggerMode: 'scheduled', nightlyTime: '02:00', catchUpOnWake: true },
+                    scopes: { ...DEFAULT_MA.scopes, assistantMemory: true, workspaceMemory: true, autoArchiveEpisodes: true, allowDecisionsAppend: false, inboxPrep: true },
+                    budget: { ...DEFAULT_MA.budget, maxWorkspacesPerRun: 5, maxSessionsPerRun: 15 },
+                    gitSync: { ...DEFAULT_MA.gitSync, personalMemoryMode: 'commit', workspaceDefaultMode: 'commit' },
+                  },
+                  multi_device: {
+                    enabled: true,
+                    model: { mode: 'follow_assistant', profileId: null, slot: null, nightlyOverride: null },
+                    schedule: { ...DEFAULT_MA.schedule, daytimeIdleEnabled: true, nightlyEnabled: true, nightlyTriggerMode: 'quiet_idle', nightlyTime: '02:00', catchUpOnWake: true },
+                    scopes: { ...DEFAULT_MA.scopes, assistantMemory: true, workspaceMemory: true, autoArchiveEpisodes: true, allowDecisionsAppend: false, inboxPrep: true },
+                    budget: { ...DEFAULT_MA.budget, maxWorkspacesPerRun: 8, maxSessionsPerRun: 20 },
+                    gitSync: { ...DEFAULT_MA.gitSync, personalMemoryMode: 'sync', workspaceDefaultMode: 'sync' },
+                  },
+                };
+                const picked = (presets && presets[presetKey]) || localPresets[presetKey];
+                if (!picked) return;
+                patchMa((prev) => ({
+                  ...prev,
+                  ...picked,
+                  presetHint: presetKey,
+                  workspacePolicies: prev.workspacePolicies ?? {},
+                }));
+                showMessage(t('memAutoPresetAppliedToast'), 'info');
+              };
+
               const recentDreams = Array.isArray(assistantStatus?.state?.recentDreams) ? assistantStatus.state.recentDreams : [];
               const safeHistoryIdx = recentDreams.length > 0 ? Math.min(dreamHistoryIdx, recentDreams.length - 1) : 0;
               const selectedDream = recentDreams[safeHistoryIdx] || null;
@@ -3923,6 +4366,44 @@ window.__ModuleLoader__.load({
                 const hh = String(d.getHours()).padStart(2, '0');
                 const mi = String(d.getMinutes()).padStart(2, '0');
                 return `${mm}-${dd} ${hh}:${mi}`;
+              };
+              const fmtGitSyncLabel = (status, reason, commitHash) => {
+                const statusMap = {
+                  synced: t('memAutoGitStatusSynced'),
+                  committed: t('memAutoGitStatusCommitted'),
+                  committed_local_only: t('memAutoGitStatusCommittedLocal'),
+                  committed_push_failed: t('memAutoGitStatusPushFailed'),
+                  push_failed: t('memAutoGitStatusPushFailed'),
+                  dirty_write_only: t('memAutoGitStatusDirtyWriteOnly'),
+                  write_only: t('memAutoGitStatusWriteOnly'),
+                  detached_write_only: t('memAutoGitStatusDetached'),
+                  skipped_git_op: t('memAutoGitStatusSkippedGitOp'),
+                  skipped_dirty: t('memAutoGitStatusSkippedDirty'),
+                  skipped_diverged: t('memAutoGitStatusSkippedDiverged'),
+                  skipped_pull_failed: t('memAutoGitStatusPullFailed'),
+                  pulled_no_changes: t('memAutoGitStatusPulledNoChanges'),
+                  no_changes: t('memAutoGitStatusNoChanges'),
+                };
+                const reasonMap = {
+                  git_rebase_in_progress: t('memAutoGitReasonRebase'),
+                  git_merge_in_progress: t('memAutoGitReasonMerge'),
+                  git_cherry_pick_in_progress: t('memAutoGitReasonCherryPick'),
+                  dirty_repo_no_commit: t('memAutoGitReasonDirtyNoCommit'),
+                  dirty_repo_skipped: t('memAutoGitReasonDirtySkipped'),
+                  dirty_repo_behind_remote: t('memAutoGitReasonDirtyBehind'),
+                  dirty_repo_diverged: t('memAutoGitReasonDirtyDiverged'),
+                  remote_diverged: t('memAutoGitReasonDiverged'),
+                  rebase_conflict: t('memAutoGitReasonRebaseConflict'),
+                  no_upstream_remote: t('memAutoGitReasonNoUpstream'),
+                  fetch_failed: t('memAutoGitReasonFetchFailed'),
+                };
+                const base = statusMap[status] || status || '';
+                const detail = reason && reasonMap[reason] ? reasonMap[reason] : '';
+                const hashPart = commitHash ? ` ${commitHash}` : '';
+                if (detail && detail !== base && (status === 'skipped_git_op' || status === 'committed_local_only' || status === 'skipped_diverged')) {
+                  return `${base}（${detail}）${hashPart}`;
+                }
+                return `${base}${hashPart}`;
               };
               const runDreamNow = async () => {
                 if (dreamRunning) return;
@@ -3944,6 +4425,44 @@ window.__ModuleLoader__.load({
                   showMessage(`${e.code ?? 'DREAM_FAILED'}: ${e.message}`, 'error');
                 } finally {
                   setDreamRunning(false);
+                }
+              };
+              const runSmartSyncNow = async () => {
+                if (smartSyncRunning) return;
+                setSmartSyncRunning(true);
+                try {
+                  const res = await api('git/smart-sync', { method: 'POST', body: { force: true } });
+                  if (res?.skipped) {
+                    const msg = res.reason === 'all_repos_synced'
+                      ? t('memAutoSmartSyncAllClean')
+                      : t('assistantProactivityDreamSkippedToast').replace('{reason}', res.reason || 'skipped');
+                    showMessage(msg, 'info');
+                  } else if (res?.dispatched && res.sessionId) {
+                    showMessage(t('memAutoSmartSyncDispatched').replace('{n}', String(res.repoCount || 1)), 'ok');
+                    navigateToSession(res.sessionId, {
+                      workspaceId: res.workspaceId,
+                      workspaceName: res.workspaceName,
+                      title: `🔄 Git 智能同步（${res.repoCount || 1}）`,
+                    }, showMessage);
+                  }
+                  await load();
+                } catch (e) {
+                  showMessage(`${e.code ?? 'SMART_SYNC_FAILED'}: ${e.message}`, 'error');
+                } finally {
+                  setSmartSyncRunning(false);
+                }
+              };
+              const rollbackConsolidation = async (payload, key) => {
+                if (rollbackBusyKey) return;
+                setRollbackBusyKey(key);
+                try {
+                  await api('assistant/dream/rollback', { method: 'POST', body: payload });
+                  showMessage(t('memAutoRollbackDone'), 'ok');
+                  await load();
+                } catch (e) {
+                  showMessage(`${e.code ?? 'ROLLBACK_FAILED'}: ${e.message}`, 'error');
+                } finally {
+                  setRollbackBusyKey('');
                 }
               };
               const openDreamReviewDraft = async (rec) => {
@@ -3995,13 +4514,14 @@ window.__ModuleLoader__.load({
                   setDreamReviewPending(false);
                 }
               };
+              const dreamModelMode = maModel.mode || 'follow_assistant';
               return h('div', {
                 key: 'asst-pro-box',
                 className: 'fleet-routing-box',
                 'data-testid': 'fleet-setting-assistant-proactivity',
                 style: { marginTop: 12 },
               }, [
-                h('div', { key: 'hd', className: 'fleet-between', style: { marginBottom: proHelpOpen || proEnabled ? 8 : 4, gap: 8 } }, [
+                h('div', { key: 'hd', className: 'fleet-between', style: { marginBottom: 8, gap: 8 } }, [
                   h('div', { key: 'l', className: 'fleet-row', style: { gap: 6 } }, [
                     h('span', { key: 'nm', style: { fontSize: 13, fontWeight: 600 } }, t('assistantProactivityLabel')),
                     h(Chip, { key: 'st', tone: proEnabled ? 'active' : 'neutral' }, proEnabled ? t('assistantProactivityBadgeOn') : t('assistantProactivityBadgeOff')),
@@ -4036,8 +4556,30 @@ window.__ModuleLoader__.load({
                     checked: proEnabled,
                     disabled: pending,
                     label: t('assistantProactivityLabel'),
-                    onChange: (next) => updatePro({ enabled: next }),
+                    onChange: (next) => patchMa((prev) => ({ ...prev, presetHint: null, enabled: next })),
                   }),
+                ]),
+                // 快捷预设行（始终可见，方便零 Token 党 / 均衡 / 多设备党一键切换）
+                h('div', {
+                  key: 'preset-row',
+                  className: 'fleet-between',
+                  'data-testid': 'fleet-mem-auto-presets',
+                  style: { gap: 8, marginBottom: 8, flexWrap: 'wrap' },
+                }, [
+                  h('span', { key: 'l', className: 'fleet-muted', style: { fontSize: 12 } }, t('memAutoPresetLabel')),
+                  h('div', { key: 'seg', className: 'fleet-pill-group' }, [
+                    ['saver', t('memAutoPresetSaver')],
+                    ['balanced', t('memAutoPresetBalanced')],
+                    ['multi_device', t('memAutoPresetMultiDevice')],
+                  ].map(([pKey, label]) => h('button', {
+                    key: pKey,
+                    type: 'button',
+                    className: 'fleet-pill',
+                    'data-testid': `fleet-mem-auto-preset-${pKey}`,
+                    style: { fontSize: 11.5, padding: '3px 8px' },
+                    'data-active': ma.presetHint === pKey ? 'true' : 'false',
+                    onClick: () => applyPreset(pKey),
+                  }, label))),
                 ]),
                 proHelpOpen ? h('div', {
                   key: 'help-box',
@@ -4056,42 +4598,389 @@ window.__ModuleLoader__.load({
                   h('div', { key: 'h', style: { marginBottom: 4 } }, t('assistantProactivityHint')),
                   h('div', { key: 'cost' }, t('assistantProactivityCostHint')),
                 ]) : null,
-                proEnabled ? h('div', { key: 'body', style: { display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 8 } }, [
-                  h('div', { key: 'qh-row', className: 'fleet-between', style: { gap: 8 } }, [
-                    h('span', { key: 'l', className: 'fleet-muted', style: { fontSize: 12 } }, t('assistantProactivityQuietHoursLabel')),
-                    h('input', {
-                      key: 'inp',
-                      className: 'fleet-input',
-                      style: { width: 150, padding: '4px 8px', fontSize: 12 },
-                      value: proCfg.quietHours ?? '23:00-08:00',
-                      placeholder: t('assistantProactivityQuietHoursPlaceholder'),
-                      onChange: (e) => updatePro({ quietHours: e.target.value }),
-                    }),
-                  ]),
-                  h('div', { key: 'cad-row', className: 'fleet-between', style: { gap: 8 } }, [
-                    h('span', { key: 'l', className: 'fleet-muted', style: { fontSize: 12 } }, t('assistantProactivityCadenceLabel')),
-                    h('div', { key: 'seg', className: 'fleet-pill-group' }, [
-                      ['off', t('assistantProactivityCadenceOff')],
-                      ['weekly', t('assistantProactivityCadenceWeekly')],
-                      ['daily', t('assistantProactivityCadenceDaily')],
-                    ].map(([cKey, label]) => h('button', {
-                      key: cKey,
-                      type: 'button',
-                      className: 'fleet-pill',
-                      style: { fontSize: 11.5, padding: '3px 8px' },
-                      'data-active': proCadence === cKey ? 'true' : 'false',
-                      onClick: () => updatePro({ cadence: cKey }),
-                    }, label))),
-                  ]),
-                  h('div', { key: 'nudge-row', className: 'fleet-between', style: { gap: 8 } }, [
-                    h('span', { key: 'l', className: 'fleet-muted', style: { fontSize: 12 } }, t('assistantProactivityNudgeLabel')),
-                    h(Switch, {
-                      key: 'sw',
-                      checked: proCfg.nudgeEnabled !== false,
+                proEnabled ? h('div', { key: 'body', style: { display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 8 } }, [
+                  // A. 整理专用模型（统一选择器：跟随助理 / DSH 辅助模型 / 模型档案 / 任意具体模型）
+                  h('div', {
+                    key: 'model-sec',
+                    'data-testid': 'fleet-mem-auto-model',
+                    style: { display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 10px', borderRadius: 8, background: T.bgLayer1, border: `1px solid ${T.border1}` },
+                  }, [
+                    h('span', { key: 'l', style: { fontSize: 12, fontWeight: 600 } }, t('memAutoModelLabel')),
+                    h(UnifiedModelPickerTrigger, {
+                      key: 'ump',
+                      t,
+                      catalog,
+                      profiles,
+                      strategies: [
+                        { key: 'follow_assistant', icon: '🧭', label: t('memAutoModelFollow') },
+                        { key: 'auxiliary', icon: '⚡', label: t('memAutoModelAuxiliary') },
+                      ],
+                      value: dreamModelMode === 'profile' && maModel.profileId
+                        ? { kind: 'profile', profileId: maModel.profileId }
+                        : (dreamModelMode === 'custom' && maModel.slot
+                          ? { kind: 'model', slot: maModel.slot }
+                          : { kind: 'strategy', key: dreamModelMode === 'auxiliary' ? 'auxiliary' : 'follow_assistant' }),
                       disabled: pending,
-                      label: t('assistantProactivityNudgeLabel'),
-                      onChange: (next) => updatePro({ nudgeEnabled: next }),
+                      testid: 'fleet-mem-auto-model-picker',
+                      pickerTitle: t('memAutoModelLabel'),
+                      placeholder: t('memAutoModelFollow'),
+                      onChange: (next) => {
+                        if (!next || next.kind === 'strategy') {
+                          updateDreamModel({
+                            mode: next?.key === 'auxiliary' ? 'auxiliary' : 'follow_assistant',
+                            profileId: null,
+                            slot: null,
+                          });
+                        } else if (next.kind === 'profile') {
+                          updateDreamModel({ mode: 'profile', profileId: next.profileId, slot: null });
+                        } else if (next.kind === 'model') {
+                          updateDreamModel({ mode: 'custom', profileId: null, slot: next.slot });
+                        }
+                      },
                     }),
+                  ]),
+
+                  // B. 触发时机（白天空闲 / 夜间深度整理 / 免打扰解耦）
+                  h('div', {
+                    key: 'sched-sec',
+                    style: { display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 10px', borderRadius: 8, background: T.bgLayer1, border: `1px solid ${T.border1}` },
+                  }, [
+                    h('div', { key: 'day-row', className: 'fleet-between', style: { gap: 8 } }, [
+                      h('span', { key: 'l', className: 'fleet-muted', style: { fontSize: 12 } }, t('memAutoDaytimeIdleLabel')),
+                      h(Switch, {
+                        key: 'sw',
+                        checked: maSched.daytimeIdleEnabled !== false,
+                        disabled: pending,
+                        label: t('memAutoDaytimeIdleLabel'),
+                        onChange: (next) => updateSched({ daytimeIdleEnabled: next }),
+                      }),
+                    ]),
+                    maSched.daytimeIdleEnabled !== false ? h('div', { key: 'day-nums', className: 'fleet-row', style: { gap: 10, flexWrap: 'wrap' } }, [
+                      h('label', { key: 'i', className: 'fleet-row', style: { gap: 4, fontSize: 11.5, color: T.label2 } }, [
+                        t('memAutoIdleMinLabel'),
+                        h('input', {
+                          type: 'number',
+                          min: 5,
+                          max: 240,
+                          className: 'fleet-input',
+                          style: { width: 64, padding: '2px 6px', fontSize: 12 },
+                          value: maSched.idleMinutes ?? 25,
+                          onChange: (e) => updateSched({ idleMinutes: Number(e.target.value) || 25 }),
+                        }),
+                      ]),
+                      h('label', { key: 'c', className: 'fleet-row', style: { gap: 4, fontSize: 11.5, color: T.label2 } }, [
+                        t('memAutoCooldownMinLabel'),
+                        h('input', {
+                          type: 'number',
+                          min: 15,
+                          max: 1440,
+                          className: 'fleet-input',
+                          style: { width: 72, padding: '2px 6px', fontSize: 12 },
+                          value: maSched.cooldownMinutes ?? 180,
+                          onChange: (e) => updateSched({ cooldownMinutes: Number(e.target.value) || 180 }),
+                        }),
+                      ]),
+                    ]) : null,
+                    h('div', { key: 'night-row', className: 'fleet-between', style: { gap: 8, marginTop: 2 } }, [
+                      h('span', { key: 'l', style: { fontSize: 12, fontWeight: 500 } }, t('memAutoNightlyLabel')),
+                      h(Switch, {
+                        key: 'sw',
+                        checked: maSched.nightlyEnabled !== false,
+                        disabled: pending,
+                        label: t('memAutoNightlyLabel'),
+                        onChange: (next) => updateSched({ nightlyEnabled: next }),
+                      }),
+                    ]),
+                    maSched.nightlyEnabled !== false ? h('div', { key: 'night-cfg', style: { display: 'flex', flexDirection: 'column', gap: 6, paddingLeft: 6 } }, [
+                      h('div', { key: 'mode-row', className: 'fleet-between', style: { gap: 8, flexWrap: 'wrap' } }, [
+                        h('div', { key: 'seg', className: 'fleet-pill-group' }, [
+                          ['scheduled', t('memAutoNightlyModeScheduled')],
+                          ['quiet_idle', t('memAutoNightlyModeQuietIdle')],
+                        ].map(([nKey, label]) => h('button', {
+                          key: nKey,
+                          type: 'button',
+                          className: 'fleet-pill',
+                          style: { fontSize: 11.5, padding: '2px 8px' },
+                          'data-active': (maSched.nightlyTriggerMode || 'scheduled') === nKey ? 'true' : 'false',
+                          onClick: () => updateSched({ nightlyTriggerMode: nKey }),
+                        }, label))),
+                        (maSched.nightlyTriggerMode || 'scheduled') === 'scheduled' ? h('label', { key: 'tm', className: 'fleet-row', style: { gap: 4, fontSize: 11.5, color: T.label2 } }, [
+                          t('memAutoNightlyTimeLabel'),
+                          h('input', {
+                            type: 'time',
+                            className: 'fleet-input',
+                            style: { width: 96, padding: '2px 6px', fontSize: 12 },
+                            value: maSched.nightlyTime || '02:00',
+                            onChange: (e) => updateSched({ nightlyTime: e.target.value || '02:00' }),
+                          }),
+                        ]) : null,
+                      ]),
+                      h('div', { key: 'cu-row', className: 'fleet-between', style: { gap: 8 } }, [
+                        h('span', { key: 'l', className: 'fleet-muted', style: { fontSize: 11.5 } }, t('memAutoCatchUpLabel')),
+                        h(Switch, {
+                          key: 'sw',
+                          checked: maSched.catchUpOnWake !== false,
+                          disabled: pending,
+                          label: t('memAutoCatchUpLabel'),
+                          onChange: (next) => updateSched({ catchUpOnWake: next }),
+                        }),
+                      ]),
+                    ]) : null,
+                    h('div', { key: 'qh-row', className: 'fleet-between', style: { gap: 8, marginTop: 2 } }, [
+                      h('span', { key: 'l', className: 'fleet-muted', style: { fontSize: 12 } }, t('assistantProactivityQuietHoursLabel')),
+                      h('input', {
+                        key: 'inp',
+                        className: 'fleet-input',
+                        style: { width: 150, padding: '4px 8px', fontSize: 12 },
+                        value: maSched.quietHours ?? '23:00-08:00',
+                        placeholder: t('assistantProactivityQuietHoursPlaceholder'),
+                        onChange: (e) => updateSched({ quietHours: e.target.value }),
+                      }),
+                    ]),
+                    h('div', { key: 'qh-note', className: 'fleet-muted', style: { fontSize: 11, lineHeight: 1.4 } }, t('memAutoQuietHoursHint')),
+                  ]),
+
+                  // C. 整理范围与能力开关
+                  h('div', {
+                    key: 'scope-sec',
+                    style: { display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 10px', borderRadius: 8, background: T.bgLayer1, border: `1px solid ${T.border1}` },
+                  }, [
+                    h('span', { key: 't', style: { fontSize: 12, fontWeight: 600 } }, t('memAutoScopesTitle')),
+                    ...[
+                      ['assistantMemory', t('memAutoScopeAssistant'), maScopes.assistantMemory !== false],
+                      ['workspaceMemory', t('memAutoScopeWorkspaces'), maScopes.workspaceMemory !== false],
+                      ['autoArchiveEpisodes', t('memAutoScopeEpisodes'), maScopes.autoArchiveEpisodes !== false],
+                      ['allowDecisionsAppend', t('memAutoScopeDecisions'), maScopes.allowDecisionsAppend === true],
+                      ['inboxPrep', t('memAutoScopeInboxPrep'), maScopes.inboxPrep !== false],
+                      ['nudgeEnabled', t('assistantProactivityNudgeLabel'), maScopes.nudgeEnabled !== false],
+                    ].map(([sKey, label, checked]) => h('div', { key: sKey, className: 'fleet-between', style: { gap: 8 } }, [
+                      h('span', { key: 'l', className: 'fleet-muted', style: { fontSize: 12 } }, label),
+                      h(Switch, {
+                        key: 'sw',
+                        checked,
+                        disabled: pending,
+                        label,
+                        onChange: (next) => updateScopes({ [sKey]: next }),
+                      }),
+                    ])),
+                    h('div', { key: 'cad-row', className: 'fleet-between', style: { gap: 8 } }, [
+                      h('span', { key: 'l', className: 'fleet-muted', style: { fontSize: 12 } }, t('assistantProactivityCadenceLabel')),
+                      h('div', { key: 'seg', className: 'fleet-pill-group' }, [
+                        ['off', t('assistantProactivityCadenceOff')],
+                        ['weekly', t('assistantProactivityCadenceWeekly')],
+                        ['daily', t('assistantProactivityCadenceDaily')],
+                      ].map(([cKey, label]) => h('button', {
+                        key: cKey,
+                        type: 'button',
+                        className: 'fleet-pill',
+                        style: { fontSize: 11.5, padding: '2px 8px' },
+                        'data-active': proCadence === cKey ? 'true' : 'false',
+                        onClick: () => updateScopes({ periodicReview: cKey }),
+                      }, label))),
+                    ]),
+                  ]),
+
+                  // D. Git 同步（AI 智能仓库同步开关 + 记忆默认同步）
+                  h('div', {
+                    key: 'git-sec',
+                    'data-testid': 'fleet-mem-auto-gitsync',
+                    style: { display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 10px', borderRadius: 8, background: T.bgLayer1, border: `1px solid ${T.border1}` },
+                  }, [
+                    h('span', { key: 't', style: { fontSize: 12, fontWeight: 600 } }, t('memAutoGitTitle')),
+                    h('div', {
+                      key: 'smart-box',
+                      style: { display: 'flex', flexDirection: 'column', gap: 4, padding: '6px 8px', borderRadius: 6, background: T.bgLayer2, border: `1px solid ${T.border1}` },
+                    }, [
+                      h('div', { key: 'smart-row', className: 'fleet-between', style: { gap: 8, flexWrap: 'wrap' } }, [
+                        h('span', { key: 'l', style: { fontSize: 12, fontWeight: 600, color: T.label } }, t('memAutoSmartSyncLabel')),
+                        h('div', { key: 'r', className: 'fleet-row', style: { gap: 6 } }, [
+                          h(Button, {
+                            key: 'run',
+                            small: true,
+                            ghost: true,
+                            pending: smartSyncRunning,
+                            disabled: pending || smartSyncRunning,
+                            testid: 'fleet-git-smart-sync-now-btn',
+                            onClick: runSmartSyncNow,
+                          }, smartSyncRunning ? t('memAutoSmartSyncRunning') : t('memAutoSmartSyncNowBtn')),
+                          h(Switch, {
+                            key: 'sw',
+                            checked: maGit.smartRepoSyncEnabled === true,
+                            disabled: pending,
+                            testid: 'fleet-mem-git-smart-sync',
+                            label: t('memAutoSmartSyncLabel'),
+                            onChange: (next) => updateGit({ smartRepoSyncEnabled: next }),
+                          }),
+                        ]),
+                      ]),
+                      h('span', { key: 'hint', className: 'fleet-muted', style: { fontSize: 11.5, lineHeight: 1.45 } }, t('memAutoSmartSyncHint')),
+                    ]),
+                    h('div', { key: 'pm-row', className: 'fleet-between', style: { gap: 8, flexWrap: 'wrap' } }, [
+                      h('span', { key: 'l', className: 'fleet-muted', style: { fontSize: 12 } }, t('memAutoGitPersonalLabel')),
+                      h('div', { key: 'seg', className: 'fleet-pill-group' }, [
+                        ['off', t('memAutoGitModeOff')],
+                        ['commit', t('memAutoGitModeCommit')],
+                        ['sync', t('memAutoGitModeSync')],
+                      ].map(([gKey, label]) => h('button', {
+                        key: gKey,
+                        type: 'button',
+                        className: 'fleet-pill',
+                        'data-testid': `fleet-mem-git-personal-${gKey}`,
+                        style: { fontSize: 11.5, padding: '2px 8px' },
+                        'data-active': (maGit.personalMemoryMode || 'commit') === gKey ? 'true' : 'false',
+                        onClick: () => updateGit({ personalMemoryMode: gKey }),
+                      }, label))),
+                    ]),
+                    h('div', { key: 'ws-row', className: 'fleet-between', style: { gap: 8, flexWrap: 'wrap' } }, [
+                      h('span', { key: 'l', className: 'fleet-muted', style: { fontSize: 12 } }, t('memAutoGitWorkspaceLabel')),
+                      h('div', { key: 'seg', className: 'fleet-pill-group' }, [
+                        ['off', t('memAutoGitModeOff')],
+                        ['commit', t('memAutoGitModeCommit')],
+                        ['sync', t('memAutoGitModeSync')],
+                      ].map(([gKey, label]) => h('button', {
+                        key: gKey,
+                        type: 'button',
+                        className: 'fleet-pill',
+                        'data-testid': `fleet-mem-git-workspace-${gKey}`,
+                        style: { fontSize: 11.5, padding: '2px 8px' },
+                        'data-active': (maGit.workspaceDefaultMode || 'commit') === gKey ? 'true' : 'false',
+                        onClick: () => updateGit({ workspaceDefaultMode: gKey }),
+                      }, label))),
+                    ]),
+                    h('div', { key: 'ep-row', className: 'fleet-between', style: { gap: 8 } }, [
+                      h('span', { key: 'l', className: 'fleet-muted', style: { fontSize: 12 } }, t('memAutoGitExcludeEpisodes')),
+                      h(Switch, {
+                        key: 'sw',
+                        checked: maGit.excludeEpisodesOnPush === true,
+                        disabled: pending,
+                        label: t('memAutoGitExcludeEpisodes'),
+                        onChange: (next) => updateGit({ excludeEpisodesOnPush: next }),
+                      }),
+                    ]),
+                  ]),
+
+                  // E. Token 预算与高级选项（默认折叠，渐进展开）
+                  h('div', { key: 'adv-wrap' }, [
+                    h(Button, {
+                      key: 'adv-toggle',
+                      small: true,
+                      ghost: true,
+                      testid: 'fleet-mem-auto-advanced-toggle',
+                      onClick: () => setDreamAdvancedOpen((v) => !v),
+                    }, dreamAdvancedOpen ? t('memAutoAdvancedToggleHide') : t('memAutoAdvancedToggleShow')),
+                    dreamAdvancedOpen ? h('div', {
+                      key: 'adv-box',
+                      style: { marginTop: 6, display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 10px', borderRadius: 8, background: T.bgLayer1, border: `1px solid ${T.border1}` },
+                    }, [
+                      h('div', { key: 'sd-row', className: 'fleet-between', style: { gap: 8 } }, [
+                        h('span', { key: 'l', className: 'fleet-muted', style: { fontSize: 12 } }, t('memAutoSkipNoDelta')),
+                        h(Switch, {
+                          key: 'sw',
+                          checked: maBudget.skipIfNoDelta !== false,
+                          disabled: pending,
+                          label: t('memAutoSkipNoDelta'),
+                          onChange: (next) => updateBudget({ skipIfNoDelta: next }),
+                        }),
+                      ]),
+                      h('div', { key: 'nums', className: 'fleet-row', style: { gap: 10, flexWrap: 'wrap' } }, [
+                        h('label', { key: 'mw', className: 'fleet-row', style: { gap: 4, fontSize: 11.5, color: T.label2 } }, [
+                          t('memAutoMaxWorkspaces'),
+                          h('input', {
+                            type: 'number',
+                            min: 1,
+                            max: 20,
+                            className: 'fleet-input',
+                            style: { width: 58, padding: '2px 6px', fontSize: 12 },
+                            value: maBudget.maxWorkspacesPerRun ?? 5,
+                            onChange: (e) => updateBudget({ maxWorkspacesPerRun: Number(e.target.value) || 5 }),
+                          }),
+                        ]),
+                        h('label', { key: 'ms', className: 'fleet-row', style: { gap: 4, fontSize: 11.5, color: T.label2 } }, [
+                          t('memAutoMaxSessions'),
+                          h('input', {
+                            type: 'number',
+                            min: 3,
+                            max: 40,
+                            className: 'fleet-input',
+                            style: { width: 58, padding: '2px 6px', fontSize: 12 },
+                            value: maBudget.maxSessionsPerRun ?? 15,
+                            onChange: (e) => updateBudget({ maxSessionsPerRun: Number(e.target.value) || 15 }),
+                          }),
+                        ]),
+                        h('label', { key: 'mt', className: 'fleet-row', style: { gap: 4, fontSize: 11.5, color: T.label2 } }, [
+                          t('memAutoMinEpisodeTurns'),
+                          h('input', {
+                            type: 'number',
+                            min: 2,
+                            max: 20,
+                            className: 'fleet-input',
+                            style: { width: 58, padding: '2px 6px', fontSize: 12 },
+                            value: maBudget.minSessionTurnsForEpisode ?? 3,
+                            onChange: (e) => updateBudget({ minSessionTurnsForEpisode: Number(e.target.value) || 3 }),
+                          }),
+                        ]),
+                      ]),
+                      h('div', { key: 'dirty-row', className: 'fleet-between', style: { gap: 8, flexWrap: 'wrap' } }, [
+                        h('span', { key: 'l', className: 'fleet-muted', style: { fontSize: 12 } }, t('memAutoGitDirtyLabel')),
+                        h('div', { key: 'seg', className: 'fleet-pill-group' }, [
+                          ['commit_memory', t('memAutoGitDirtyCommitMemory')],
+                          ['write_no_commit', t('memAutoGitDirtyWriteOnly')],
+                          ['skip', t('memAutoGitDirtySkip')],
+                        ].map(([dKey, label]) => h('button', {
+                          key: dKey,
+                          type: 'button',
+                          className: 'fleet-pill',
+                          style: { fontSize: 11.5, padding: '2px 8px' },
+                          'data-active': (maGit.dirtyRepoPolicy || 'commit_memory') === dKey ? 'true' : 'false',
+                          onClick: () => updateGit({ dirtyRepoPolicy: dKey }),
+                        }, label))),
+                      ]),
+                      h('div', { key: 'pref-row', className: 'fleet-between', style: { gap: 8 } }, [
+                        h('span', { key: 'l', className: 'fleet-muted', style: { fontSize: 12 } }, t('memAutoCommitPrefix')),
+                        h('input', {
+                          key: 'inp',
+                          className: 'fleet-input',
+                          style: { width: 160, padding: '3px 8px', fontSize: 12 },
+                          value: maGit.commitMessagePrefix || 'chore(memory):',
+                          onChange: (e) => updateGit({ commitMessagePrefix: e.target.value }),
+                        }),
+                      ]),
+                      h('div', { key: 'nov', style: { display: 'flex', flexDirection: 'column', gap: 4 } }, [
+                        h('span', { key: 'l', className: 'fleet-muted', style: { fontSize: 12 } }, t('memAutoNightlyOverrideLabel')),
+                        h(UnifiedModelPickerTrigger, {
+                          key: 'ump',
+                          t,
+                          catalog,
+                          profiles,
+                          strategies: [
+                            { key: 'same', icon: '↩️', label: t('memAutoNightlyOverrideClear') },
+                            { key: 'auxiliary', icon: '⚡', label: t('memAutoModelAuxiliary') },
+                          ],
+                          value: maModel.nightlyOverride?.mode === 'profile' && maModel.nightlyOverride?.profileId
+                            ? { kind: 'profile', profileId: maModel.nightlyOverride.profileId }
+                            : (maModel.nightlyOverride?.mode === 'custom' && maModel.nightlyOverride?.slot
+                              ? { kind: 'model', slot: maModel.nightlyOverride.slot }
+                              : (maModel.nightlyOverride?.mode === 'auxiliary'
+                                ? { kind: 'strategy', key: 'auxiliary' }
+                                : { kind: 'strategy', key: 'same' })),
+                          disabled: pending,
+                          testid: 'fleet-mem-auto-nightly-model-picker',
+                          pickerTitle: t('memAutoNightlyOverrideLabel'),
+                          placeholder: t('memAutoNightlyOverrideClear'),
+                          onChange: (next) => {
+                            if (!next || (next.kind === 'strategy' && next.key === 'same')) {
+                              updateDreamModel({ nightlyOverride: null });
+                            } else if (next.kind === 'strategy' && next.key === 'auxiliary') {
+                              updateDreamModel({ nightlyOverride: { mode: 'auxiliary', profileId: null, slot: null } });
+                            } else if (next.kind === 'profile') {
+                              updateDreamModel({ nightlyOverride: { mode: 'profile', profileId: next.profileId, slot: null } });
+                            } else if (next.kind === 'model') {
+                              updateDreamModel({ nightlyOverride: { mode: 'custom', profileId: null, slot: next.slot } });
+                            }
+                          },
+                        }),
+                      ]),
+                    ]) : null,
                   ]),
                 ]) : null,
                 h('div', { key: 'ft', className: 'fleet-between', style: { gap: 8, paddingTop: 4, flexWrap: 'wrap' } }, [
@@ -4162,10 +5051,72 @@ window.__ModuleLoader__.load({
                     t('assistantDreamHistorySources')
                       .replace('{sessions}', String(selectedDream.sessionCount || 0))
                       .replace('{memories}', String(selectedDream.memoryDocCount || 0)),
+                    selectedDream.modelUsed ? ` · ${t('memAutoHistoryModelPrefix')}${selectedDream.modelUsed}` : '',
                     Array.isArray(selectedDream.workspaces) && selectedDream.workspaces.length > 0
                       ? `${t('assistantDreamHistoryWorkspaces')}${selectedDream.workspaces.join(' / ')}`
                       : '',
                   ].join('')),
+                  Array.isArray(selectedDream.workspaceResults) && selectedDream.workspaceResults.length > 0 ? h('div', { key: 'ws-res', style: { marginBottom: 8 } }, [
+                    h('div', { key: 't', style: { fontSize: 11.5, fontWeight: 600, color: T.label2, marginBottom: 4 } }, t('memAutoHistoryWorkspaces')),
+                    h('div', { key: 'list', style: { display: 'flex', flexDirection: 'column', gap: 4 } }, selectedDream.workspaceResults.map((wr, i) => {
+                      const canUndo = Boolean(wr.commitHash || wr.backupId);
+                      const rKey = `ws:${wr.workspaceId}:${wr.commitHash || wr.backupId || i}`;
+                      const gitLabel = wr.gitStatus ? fmtGitSyncLabel(wr.gitStatus, wr.reason, wr.commitHash) : '';
+                      return h('div', { key: rKey, className: 'fleet-between', style: { gap: 8, fontSize: 12 } }, [
+                        h('span', { key: 's' }, [
+                          `${wr.workspaceName || wr.workspaceId}：`,
+                          wr.written?.length ? wr.written.join('、') : (gitLabel || wr.reason || wr.status),
+                          wr.written?.length && gitLabel ? `（${gitLabel}）` : '',
+                        ].join('')),
+                        canUndo ? h(Button, {
+                          key: 'rb',
+                          small: true,
+                          ghost: true,
+                          pending: rollbackBusyKey === rKey,
+                          disabled: Boolean(rollbackBusyKey),
+                          onClick: () => rollbackConsolidation({
+                            target: 'workspace',
+                            workspaceId: wr.workspaceId,
+                            commitHash: wr.commitHash || null,
+                            backupId: wr.backupId || null,
+                          }, rKey),
+                        }, t('memAutoRollbackBtn')) : null,
+                      ]);
+                    })),
+                  ]) : null,
+                  selectedDream.personalGitSync && selectedDream.personalGitSync.status && selectedDream.personalGitSync.status !== 'non_git' ? h('div', {
+                    key: 'pgit',
+                    className: 'fleet-between',
+                    style: { gap: 8, fontSize: 11.5, marginBottom: 8, color: T.label2 },
+                  }, [
+                    h('span', { key: 's' }, `${t('memAutoHistoryPersonalGit')}：${fmtGitSyncLabel(selectedDream.personalGitSync.status, selectedDream.personalGitSync.reason, selectedDream.personalGitSync.commitHash)}`),
+                    selectedDream.personalGitSync.commitHash ? h(Button, {
+                      key: 'rb',
+                      small: true,
+                      ghost: true,
+                      pending: rollbackBusyKey === `personal:${selectedDream.personalGitSync.commitHash}`,
+                      disabled: Boolean(rollbackBusyKey),
+                      onClick: () => rollbackConsolidation({
+                        target: 'personal',
+                        commitHash: selectedDream.personalGitSync.commitHash,
+                      }, `personal:${selectedDream.personalGitSync.commitHash}`),
+                    }, t('memAutoRollbackBtn')) : null,
+                  ]) : null,
+                  selectedDream.smartRepoSync && selectedDream.smartRepoSync.dispatched ? h('div', {
+                    key: 'sgit',
+                    className: 'fleet-between',
+                    style: { gap: 8, fontSize: 11.5, marginBottom: 8, color: T.label2 },
+                  }, [
+                    h('span', { key: 's' }, `${t('memAutoHistorySmartGit')}：${t('memAutoHistorySmartGitDesc').replace('{n}', String(selectedDream.smartRepoSync.repoCount || 0))}${selectedDream.smartRepoSync.repos?.length ? `（${selectedDream.smartRepoSync.repos.slice(0, 4).join('、')}）` : ''}`),
+                    selectedDream.smartRepoSync.sessionId ? h(Button, {
+                      key: 'open',
+                      small: true,
+                      ghost: true,
+                      onClick: () => navigateToSession(selectedDream.smartRepoSync.sessionId, {
+                        title: `🔄 Git 智能同步（${selectedDream.smartRepoSync.repoCount || 1}）`,
+                      }, showMessage),
+                    }, t('memAutoHistorySmartGitOpen')) : null,
+                  ]) : null,
                   (() => {
                     const sections = [
                       ['active', t('assistantDreamHistoryActive'), selectedDream.activeUpdates],
@@ -4176,7 +5127,7 @@ window.__ModuleLoader__.load({
                       ['stale', t('assistantDreamHistoryStale'), selectedDream.staleMemoryNotes],
                       ['blind', t('assistantDreamHistoryBlindspots'), selectedDream.blindspotNotes],
                     ].filter(([, , items]) => Array.isArray(items) && items.length > 0);
-                    if (sections.length === 0) {
+                    if (sections.length === 0 && !(selectedDream.workspaceResults?.length > 0) && !selectedDream.smartRepoSync?.dispatched) {
                       return h('div', { key: 'empty', className: 'fleet-muted', style: { fontSize: 11.5 } }, t('assistantDreamHistoryEmpty'));
                     }
                     return h('div', { key: 'secs', style: { display: 'flex', flexDirection: 'column', gap: 8 } }, [
@@ -4184,10 +5135,12 @@ window.__ModuleLoader__.load({
                         h('div', { key: 't', style: { fontSize: 11.5, fontWeight: 600, color: T.label2, marginBottom: 2 } }, title),
                         h('ul', { key: 'ul', style: { margin: 0, paddingLeft: 16, display: 'flex', flexDirection: 'column', gap: 2 } }, items.map((line, i) => h('li', { key: i, style: { fontSize: 12, color: T.label } }, line))),
                       ])),
-                      ((selectedDream.staleMemoryNotes?.length || 0) > 0
-                        || (selectedDream.inboxItems?.length || 0) > 0
-                        || (selectedDream.blindspotNotes?.length || 0) > 0)
-                        ? h('div', { key: 'rev-row', style: { display: 'flex', justifyContent: 'flex-end', paddingTop: 4 } }, [
+                      (() => {
+                        const pendingDecisionCount = (selectedDream.staleMemoryNotes?.length || 0)
+                          + (selectedDream.inboxItems?.length || 0)
+                          + (selectedDream.blindspotNotes?.length || 0);
+                        if (pendingDecisionCount === 0) return null;
+                        return h('div', { key: 'rev-row', style: { display: 'flex', justifyContent: 'flex-end', paddingTop: 4 } }, [
                           h(Button, {
                             key: 'rev-btn',
                             small: true,
@@ -4195,9 +5148,9 @@ window.__ModuleLoader__.load({
                             disabled: pending || dreamReviewPending,
                             testid: 'fleet-assistant-dream-review-btn',
                             onClick: () => openDreamReviewDraft(selectedDream),
-                          }, t('assistantDreamReviewBtn')),
-                        ])
-                        : null,
+                          }, t('assistantDreamReviewBtnCount').replace('{n}', String(pendingDecisionCount))),
+                        ]);
+                      })(),
                     ]);
                   })(),
                 ]) : null,
@@ -7278,10 +8231,110 @@ window.__ModuleLoader__.load({
         assistantDreamHistoryBlindspots: '👀 Observed habits & reminder candidates',
         assistantDreamHistoryEmpty: 'No new entries needed this run — your personal assistant memory is already up to date.',
         assistantDreamReviewBtn: '🧭 Review with assistant',
+        assistantDreamReviewBtnCount: '🧭 Discuss {n} pending items with assistant',
         assistantDreamReviewDraftHeader: 'Please help me review and resolve these items from the latest background organization — confirm each one with me in plain language before updating my notes and priorities:',
         assistantDreamReviewDraftStale: '[Needs reconciliation]',
         assistantDreamReviewDraftInbox: '[Ideas to triage]',
         assistantDreamReviewDraftBlindspots: '[Repeated habit reminders]',
+        memAutoPresetLabel: 'Quick preset',
+        memAutoPresetSaver: 'Saver (0 bg tokens)',
+        memAutoPresetBalanced: 'Balanced',
+        memAutoPresetMultiDevice: 'Multi-device sync',
+        memAutoPresetAppliedToast: 'Preset applied — remember to save settings.',
+        memAutoModelLabel: 'Consolidation model',
+        memAutoModelFollow: 'Follow assistant',
+        memAutoModelAuxiliary: 'DSH auxiliary (low cost)',
+        memAutoModelProfile: 'Profile',
+        memAutoModelCustom: 'Specific model',
+        memAutoNightlyOverrideLabel: 'Nightly strong model override (optional)',
+        memAutoNightlyOverrideClear: 'Same as default',
+        memAutoDaytimeIdleLabel: 'Daytime idle light consolidation',
+        memAutoIdleMinLabel: 'Idle (min)',
+        memAutoCooldownMinLabel: 'Cooldown (min)',
+        memAutoNightlyLabel: 'Nightly deep consolidation (runs even in quiet hours)',
+        memAutoNightlyModeScheduled: 'Fixed time',
+        memAutoNightlyModeQuietIdle: 'Idle in quiet hours',
+        memAutoNightlyTimeLabel: 'Run time',
+        memAutoCatchUpLabel: 'Catch up once after wake if missed overnight',
+        memAutoQuietHoursHint: 'Quiet hours only mute notifications & proactive chats; silent memory consolidation still runs on schedule.',
+        memAutoScopesTitle: 'Consolidation scope',
+        memAutoScopeAssistant: 'Update personal assistant memory',
+        memAutoScopeWorkspaces: 'Auto-update adopted project .memory/ docs',
+        memAutoScopeEpisodes: 'Auto-archive missed high-value chats to episodes/',
+        memAutoScopeDecisions: 'Allow appending new decisions (never alters old ones)',
+        memAutoScopeInboxPrep: 'Auto run read-only background prep for tagged tasks',
+        memAutoGitTitle: 'Git auto-sync (multi-device)',
+        memAutoSmartSyncLabel: 'Smart Git repo sync (AI handles code + memory together)',
+        memAutoSmartSyncHint: 'When repos have uncommitted changes, remote commits, or diverged branches, launches an assistant session to inspect diffs and safely handle pull / commit / push (never force-pushes or commits secrets).',
+        memAutoSmartSyncNowBtn: 'Smart sync now',
+        memAutoSmartSyncRunning: 'Scanning…',
+        memAutoSmartSyncAllClean: 'All adopted Git repos are clean and up to date.',
+        memAutoSmartSyncDispatched: 'Launched Smart Git Sync session for {n} repo(s).',
+        memAutoHistorySmartGit: '🤖 Smart Git repo sync',
+        memAutoHistorySmartGitDesc: 'Assistant session launched for {n} repo(s)',
+        memAutoHistorySmartGitOpen: 'Open chat',
+        memAutoGitPersonalLabel: 'Personal knowledge repo (global-memory)',
+        memAutoGitWorkspaceLabel: 'Project .memory/ default sync',
+        memAutoGitModeOff: 'Write only',
+        memAutoGitModeCommit: 'Local commit',
+        memAutoGitModeSync: 'Auto pull+commit+push',
+        memAutoGitDirtyLabel: 'When repo has uncommitted changes',
+        memAutoGitDirtyCommitMemory: 'Commit memory only (keep code untouched)',
+        memAutoGitDirtyWriteOnly: 'Update clean memory only (no commit)',
+        memAutoGitDirtySkip: 'Skip entire repo',
+        memAutoGitExcludeEpisodes: 'Exclude .memory/episodes/ when pushing (public repo guard)',
+        memAutoAdvancedToggleShow: 'Token budget & advanced ▾',
+        memAutoAdvancedToggleHide: 'Hide budget & advanced ▴',
+        memAutoSkipNoDelta: 'Skip at 0 tokens when no new commits/chats',
+        memAutoMaxWorkspaces: 'Max projects / run',
+        memAutoMaxSessions: 'Max chats / run',
+        memAutoMinEpisodeTurns: 'Min user turns for auto-episode',
+        memAutoCommitPrefix: 'Commit prefix',
+        memAutoHistoryWorkspaces: '🗂️ Project .memory/ updates',
+        memAutoHistoryPersonalGit: '🔄 Personal knowledge repo sync',
+        memAutoHistoryModelPrefix: 'Model: ',
+        memAutoRollbackBtn: 'Undo',
+        memAutoRollbackDone: 'Memory consolidation rolled back.',
+        wsMemPolicyTitle: 'Memory Auto-Consolidation & Git Sync (Override)',
+        wsMemPolicyAutoLabel: 'Background consolidation',
+        wsMemPolicyGitLabel: 'Git sync mode',
+        wsMemPolicyExcludeEpLabel: 'Exclude episodes/ on push',
+        wsMemPolicyInherit: 'Inherit global',
+        wsMemPolicyEnabled: 'Enable',
+        wsMemPolicyDisabled: 'Disable',
+        wsMemPolicyExclude: 'Exclude',
+        wsMemPolicyInclude: 'Include',
+        memAutoGitStatusSynced: 'Synced (pull+commit+push)',
+        memAutoGitStatusCommitted: 'Committed locally',
+        memAutoGitStatusCommittedLocal: 'Committed locally (remote sync skipped)',
+        memAutoGitStatusPushFailed: 'Committed locally, push failed (will retry)',
+        memAutoGitStatusDirtyWriteOnly: 'Uncommitted changes present; memory updated without commit',
+        memAutoGitStatusWriteOnly: 'Updated files only',
+        memAutoGitStatusDetached: 'Detached HEAD; updated files only',
+        memAutoGitStatusSkippedGitOp: 'Skipped for safety (Git operation in progress)',
+        memAutoGitStatusSkippedDirty: 'Skipped (uncommitted changes)',
+        memAutoGitStatusSkippedDiverged: 'Skipped (branch diverged from remote)',
+        memAutoGitStatusPullFailed: 'Skipped (pull --ff-only failed)',
+        memAutoGitStatusPulledNoChanges: 'Pulled latest; no new memory changes',
+        memAutoGitStatusNoChanges: 'No new changes',
+        memAutoGitReasonRebase: 'Git rebase in progress',
+        memAutoGitReasonMerge: 'Git merge in progress',
+        memAutoGitReasonCherryPick: 'Git cherry-pick in progress',
+        memAutoGitReasonDirtyNoCommit: 'Uncommitted changes present',
+        memAutoGitReasonDirtySkipped: 'Uncommitted changes skipped by policy',
+        memAutoGitReasonDirtyBehind: 'Uncommitted code while behind remote; committed locally only',
+        memAutoGitReasonDirtyDiverged: 'Uncommitted code on diverged branch; committed locally only',
+        memAutoGitReasonDiverged: 'Local and remote branches diverged',
+        memAutoGitReasonRebaseConflict: 'Auto-rebase hit a conflict; safely aborted',
+        memAutoGitReasonNoUpstream: 'No upstream remote configured',
+        memAutoGitReasonFetchFailed: 'Could not reach remote',
+        unifiedPickerSearchPlaceholder: 'Search policies, model profiles, or concrete models…',
+        unifiedPickerSecStrategies: 'Smart / Quick Policies',
+        unifiedPickerSecProfiles: '⭐ My Model Profiles',
+        unifiedPickerSecModels: 'All Concrete Models',
+        unifiedPickerTagStrategy: 'Policy',
+        unifiedPickerTagProfile: 'Profile',
+        unifiedPickerProfileAsSlotHint: 'Applies the model bound to this profile',
         notifSectionTitle: '🔔 Browser Notifications & External Push',
         notifSectionHint: 'Get real OS desktop alerts (and tab title badges) even when DSH is in another tab — 0 tokens, no unsolicited AI chats.',
         notifPermGranted: 'Authorized',
@@ -7853,10 +8906,110 @@ window.__ModuleLoader__.load({
         assistantDreamHistoryBlindspots: '👀 观察到的习惯与提醒候选',
         assistantDreamHistoryEmpty: '本次检查后没有需要新增的条目，个人助理记忆已是最新。',
         assistantDreamReviewBtn: '🧭 带给助理对账/消化',
+        assistantDreamReviewBtnCount: '🧭 有 {n} 项待你拍板，带给助理聊聊',
         assistantDreamReviewDraftHeader: '请帮我核对并处理这轮后台整理出来的几件事，用大白话逐项向我确认后再帮我更新个人重点和备忘：',
         assistantDreamReviewDraftStale: '【待对账项】',
         assistantDreamReviewDraftInbox: '【待筛选灵感】',
         assistantDreamReviewDraftBlindspots: '【多次留意到的习惯提醒】',
+        memAutoPresetLabel: '快捷预设',
+        memAutoPresetSaver: '省流模式',
+        memAutoPresetBalanced: '均衡模式',
+        memAutoPresetMultiDevice: '多设备全自动',
+        memAutoPresetAppliedToast: '已套用预设，记得点击下方保存生效。',
+        memAutoModelLabel: '整理专用模型',
+        memAutoModelFollow: '跟随助理',
+        memAutoModelAuxiliary: 'DSH 辅助模型（省流）',
+        memAutoModelProfile: '模型档案',
+        memAutoModelCustom: '指定模型',
+        memAutoNightlyOverrideLabel: '夜间深度整理单独指定模型（可选）',
+        memAutoNightlyOverrideClear: '与默认整理模型一致',
+        memAutoDaytimeIdleLabel: '白天空闲轻整理',
+        memAutoIdleMinLabel: '空闲(分)',
+        memAutoCooldownMinLabel: '冷却(分)',
+        memAutoNightlyLabel: '夜间深度整理（不受免打扰拦截）',
+        memAutoNightlyModeScheduled: '固定时间',
+        memAutoNightlyModeQuietIdle: '进免打扰空闲即跑',
+        memAutoNightlyTimeLabel: '执行时间',
+        memAutoCatchUpLabel: '昨晚合盖错过时次日唤醒补跑 1 次',
+        memAutoQuietHoursHint: '免打扰时段只静音桌面通知与主动打扰，不阻止夜间静默整理。',
+        memAutoScopesTitle: '整理范围与能力',
+        memAutoScopeAssistant: '自动更新个人助理 4 层记忆',
+        memAutoScopeWorkspaces: '自动更新已开启 .memory/ 的项目记忆',
+        memAutoScopeEpisodes: '夜间自动补捞漏网高价值讨论（episodes/）',
+        memAutoScopeDecisions: '允许夜间向 decisions.md 追加新拍板（绝不改旧定论）',
+        memAutoScopeInboxPrep: '自动为 [待调研]/[待备料] 事项发起后台只读调研',
+        memAutoGitTitle: 'Git 自动同步（跨设备无缝续接）',
+        memAutoSmartSyncLabel: 'Git 仓库智能同步（由 AI 综合处理代码与记忆）',
+        memAutoSmartSyncHint: '发现未提交改动、远端新提交或分支分叉时，拉起个人助理会话查看真实 diff，综合判断并连同 .memory/ 一起处理 pull / commit / push（绝不强推、拦截密钥）。',
+        memAutoSmartSyncNowBtn: '立即智能同步',
+        memAutoSmartSyncRunning: '扫描中…',
+        memAutoSmartSyncAllClean: '所有已接管 Git 仓库均已干净对齐，无需同步。',
+        memAutoSmartSyncDispatched: '已为 {n} 个仓库拉起智能同步会话。',
+        memAutoHistorySmartGit: '🤖 Git 仓库智能同步',
+        memAutoHistorySmartGitDesc: '已拉起助理会话综合处理 {n} 个仓库',
+        memAutoHistorySmartGitOpen: '查看会话',
+        memAutoGitPersonalLabel: '个人知识库（global-memory）',
+        memAutoGitWorkspaceLabel: '项目 .memory/ 记忆默认同步',
+        memAutoGitModeOff: '仅写文件',
+        memAutoGitModeCommit: '仅本地提交',
+        memAutoGitModeSync: '自动同步 pull+commit+push',
+        memAutoGitDirtyLabel: '仓库有未提交代码改动时',
+        memAutoGitDirtyCommitMemory: '仅独立提交记忆（不动业务改动）',
+        memAutoGitDirtyWriteOnly: '只更新未冲突记忆（不提交）',
+        memAutoGitDirtySkip: '跳过整个仓库',
+        memAutoGitExcludeEpisodes: '推送远端时排除 .memory/episodes/（公开仓隐私保护）',
+        memAutoAdvancedToggleShow: 'Token 预算与高级选项 ▾',
+        memAutoAdvancedToggleHide: '收起预算与高级选项 ▴',
+        memAutoSkipNoDelta: '无新增提交或对话时 0 消耗跳过',
+        memAutoMaxWorkspaces: '单次最多整理项目数',
+        memAutoMaxSessions: '单次最多消化会话数',
+        memAutoMinEpisodeTurns: '补捞原片最少有效轮数',
+        memAutoCommitPrefix: '记忆提交前缀',
+        memAutoHistoryWorkspaces: '🗂️ 自动更新的项目记忆',
+        memAutoHistoryPersonalGit: '🔄 个人知识库 Git 同步',
+        memAutoHistoryModelPrefix: '模型：',
+        memAutoRollbackBtn: '回退',
+        memAutoRollbackDone: '已回退该次记忆整理改动。',
+        wsMemPolicyTitle: '记忆自动整理与 Git 同步（单项目覆写）',
+        wsMemPolicyAutoLabel: '自动整理',
+        wsMemPolicyGitLabel: 'Git 同步',
+        wsMemPolicyExcludeEpLabel: '推远端排除原片',
+        wsMemPolicyInherit: '继承全局',
+        wsMemPolicyEnabled: '开启',
+        wsMemPolicyDisabled: '禁用',
+        wsMemPolicyExclude: '排除',
+        wsMemPolicyInclude: '包含',
+        memAutoGitStatusSynced: '已自动同步推送',
+        memAutoGitStatusCommitted: '已本地提交',
+        memAutoGitStatusCommittedLocal: '已本地提交（未推送远端）',
+        memAutoGitStatusPushFailed: '已本地提交，推送失败（下次自动重试）',
+        memAutoGitStatusDirtyWriteOnly: '有未提交改动，已更新记忆未提交',
+        memAutoGitStatusWriteOnly: '仅更新记忆文件',
+        memAutoGitStatusDetached: '游离分支，仅更新记忆文件',
+        memAutoGitStatusSkippedGitOp: '已安全跳过',
+        memAutoGitStatusSkippedDirty: '有未提交改动，按策略跳过',
+        memAutoGitStatusSkippedDiverged: '远端分支有分叉，已安全跳过',
+        memAutoGitStatusPullFailed: '拉取失败，已安全跳过',
+        memAutoGitStatusPulledNoChanges: '已拉取最新，无新增记忆变动',
+        memAutoGitStatusNoChanges: '无新增变动',
+        memAutoGitReasonRebase: '仓库正处于 Git 变基中',
+        memAutoGitReasonMerge: '仓库正处于 Git 合并中',
+        memAutoGitReasonCherryPick: '仓库正处于 Git 拣选中',
+        memAutoGitReasonDirtyNoCommit: '存在未提交改动',
+        memAutoGitReasonDirtySkipped: '存在未提交改动',
+        memAutoGitReasonDirtyBehind: '仓内有业务改动且落后远端，已仅本地提交',
+        memAutoGitReasonDirtyDiverged: '仓内有业务改动且分支分叉，已仅本地提交',
+        memAutoGitReasonDiverged: '本地与远端提交分叉',
+        memAutoGitReasonRebaseConflict: '自动变基存在冲突，已安全回滚还原',
+        memAutoGitReasonNoUpstream: '未绑定远端分支',
+        memAutoGitReasonFetchFailed: '暂时无法连上远端',
+        unifiedPickerSearchPlaceholder: '搜索策略、模型档案或具体模型…',
+        unifiedPickerSecStrategies: '智能 / 快捷策略',
+        unifiedPickerSecProfiles: '⭐ 我的模型档案',
+        unifiedPickerSecModels: '全部具体模型',
+        unifiedPickerTagStrategy: '策略',
+        unifiedPickerTagProfile: '档案',
+        unifiedPickerProfileAsSlotHint: '将直接填入该档案当前绑定的模型',
         notifSectionTitle: '🔔 桌面通知与外部推送',
         notifSectionHint: '即使浏览器切到其他窗口也能弹出系统桌面通知并更新标签页未读角标——纯 0 消耗，绝不擅自新建 AI 对话。',
         notifPermGranted: '已授权',

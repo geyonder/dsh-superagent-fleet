@@ -1,6 +1,6 @@
 {
   "name": "dsh-superagent-fleet",
-  "version": "0.16.0",
+  "version": "0.16.1",
   "description": "Add a personal assistant, smart workspace routing, and portable plain-Markdown .memory/ to DeepSeek Harness — zero dependencies, DSH 0.4+ only (pin @0.15.1 for DSH 0.3).",
   "keywords": [
     "dsh-plugin",
